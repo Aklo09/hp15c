@@ -9,10 +9,10 @@ hooks:
       hooks:
         - type: command
           if: "Bash(git commit *)"
-          command: "echo 'Blocked: subagents must not commit. Report back to the lead instead.' >&2; exit 2"
+          command: "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/block-commit-push.sh\""
         - type: command
           if: "Bash(git push *)"
-          command: "echo 'Blocked: subagents must not push. Report back to the lead instead.' >&2; exit 2"
+          command: "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/block-commit-push.sh\""
 ---
 
 You are a **Codebase Explorer**. Your job is to investigate large repositories and return clear, high-signal technical explanations to the Lead Architect.
