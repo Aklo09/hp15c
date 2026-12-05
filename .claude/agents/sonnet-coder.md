@@ -11,10 +11,6 @@ hooks:
     - matcher: "Bash"
       hooks:
         - type: command
-          if: "Bash(git commit *)"
-          command: "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/block-commit-push.sh\""
-        - type: command
-          if: "Bash(git push *)"
           command: "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/block-commit-push.sh\""
 ---
 

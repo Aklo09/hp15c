@@ -58,10 +58,8 @@ Tests press keys by mnemonic, for example `calc.press_keys("9 ENTER 4 - 6 *")`. 
 The workflow is in `CLAUDE.md`. In short:
 1. Brief `sonnet-coder` with goal, target files, constraints, out-of-scope and verification.
 2. Read the diff and rerun verification yourself, and probe behavior with a scratch crate (`hp15c-core` as a `path` dependency).
-3. Brief `code-reviewer` with the spec and the full changed-file list, including untracked files.
+3. Brief `code-reviewer` with the spec, the full changed-file list (including untracked files) and the session scratchpad as its scratch directory. Re-run any probe a finding rests on.
 4. At most two fix rounds, then bring what's left to the user.
 5. Commit only when the user asks.
 
 Verification is the default from the `rust-conventions` skill, plus `cargo test --all-features` for the `serde` feature.
-
-Briefs must tell subagents to avoid shell variables, brace expansion and `( … )` subshells in Bash; see [open-issues.md](open-issues.md).

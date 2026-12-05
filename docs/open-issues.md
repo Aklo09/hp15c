@@ -18,8 +18,9 @@ Known limits:
 
 ## Subagent workflow
 
-Both are filed on `Aklo09/claude-subagent-crew`:
-- **[#1](https://github.com/Aklo09/claude-subagent-crew/issues/1):** the agents' `git commit` / `git push` hooks block Bash commands containing shell variables, brace expansion or `( … )` subshells, with a misleading "must not push" message. Until it is fixed, every brief tells the agent to avoid those constructs.
-- **[#2](https://github.com/Aklo09/claude-subagent-crew/issues/2):** `code-reviewer` cannot build and run probe programs, so it reviews behavior only by reading code. The lead runs probes itself:
-  - **Probe location:** a scratch crate in the session scratchpad with `hp15c-core` as a `path` dependency.
-  - **Read-only gap:** the reviewer once wrote into the lead's probe folder. Its read-only rule covers only the repository.
+[#1](https://github.com/Aklo09/claude-subagent-crew/issues/1) (hooks blocking harmless Bash commands) and [#2](https://github.com/Aklo09/claude-subagent-crew/issues/2) (`code-reviewer` could not run probes) are fixed in this repository's `.claude/` files.
+
+Known limits of the commit/push hook, `.claude/hooks/block-commit-push.sh`:
+- It blocks any command whose text contains a `git commit` or `git push` call, even inside a string, such as `grep -rn "git push" docs`.
+- It misses a call it cannot see in the text, such as `g=git; $g push`.
+- If the script cannot run, for example because it was moved, the command is allowed.
