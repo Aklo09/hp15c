@@ -6,7 +6,7 @@
 |---|---|
 | 1. Foundation | Merged into `main` (PR #1) |
 | 2. Scientific functions | Merged into `main` (PR #1) |
-| 3. Programming | In progress on branch `programming`: step 1a and the stack-lift fix done; next is step 1b |
+| 3. Programming | In progress on branch `programming`: steps 1a and 1b and the stack-lift fix done; next is step 2 |
 | 4. Complex numbers | Not started |
 | 5. Matrices | Not started |
 | 6. SOLVE and ∫ | Not started |
@@ -14,8 +14,8 @@
 Milestone 3 steps:
 1. **1a, instruction set:** every programming instruction as an `Op`, its parsing, keycode listing and size in bytes. Done.
 2. **Stack lift fix:** `Op::lift_effect()` gives each instruction's effect from Appendix B; STO enables lift, CLEAR REG and CLEAR Σ are neutral. Done.
-3. **1b, registers:** R20–R65, DIM (i), (i) indirection, flags, x⇄, ISG/DSE.
-4. **2, program memory:** P/R mode, line editing, the memory pool and Error 4/10.
+3. **1b, registers:** R20–R65, DIM (i), (i) indirection, flags, x⇄, ISG/DSE, FIX/SCI/ENG I. Done. The skip results of ISG, DSE and F? are computed by `loop_step` and `flag_is_set` in `lib.rs` and are acted on in step 3.
+4. **2, program memory:** P/R mode, line editing, the memory pool and Error 4/10. `Memory::resize` (DIM (i)) must then give Error 10 when the registers it needs hold program lines.
 5. **3, execution:** labels, GTO/GSB/RTN, R/S, PSE, tests, SST in Run mode, USER mode, `step(max_ops)`.
 6. **4, end to end:** Owner's Handbook programs as integration tests.
 
@@ -42,14 +42,14 @@ crates/hp15c-core/src/
   parser.rs     Key presses → Op (f/g prefixes, pending STO/RCL/HYP arguments)
   entry.rs      digit entry (digits, ., EEX, CHS, ←)
   stack.rs      X Y Z T, LASTx, stack lift
-  memory.rs     R0–R9, R.0–R.9, I; statistics registers R2–R7
+  memory.rs     R0–R65 up to the highest allocated register (DIM (i)), and I; statistics registers R2–R7
   flags.rs      flags 0–9 (8 complex, 9 overflow)
   display.rs    FIX/SCI/ENG text, annunciators, RND rounding
   error.rs      HP errors 0–11
   math/         sci.rs, conv.rs, prob.rs, stats.rs: pure functions of Real
 crates/hp15c-core/tests/
   common/mod.rs        assert_display / assert_stack helpers
-  handbook_m1.rs, handbook_m2.rs
+  handbook_m1.rs, handbook_m2.rs, handbook_m3.rs
 ```
 
 Tests press keys by mnemonic, for example `calc.press_keys("9 ENTER 4 - 6 *")`. Mnemonics name the physical key by its primary label (`sqrt ex 10x yx 1/x CHS / SST GTO SIN COS TAN EEX * R/S GSB RDN x<>y BSP ENTER - ON f g STO RCL . S+ +` and the digits). Multi-digit numbers are separate keys: `1 0`, not `10`.

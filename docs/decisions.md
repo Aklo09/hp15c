@@ -55,7 +55,17 @@ Read this before changing number handling, stack behavior or display formatting.
 - **Digit entry** ends with every instruction except the digit-entry keys and CLEAR PREFIX, including SST, R/S, P/R, MEM and USER pressed from the keyboard. Source: Appendix B (p. 209). Whether MEM and P/R end it is *unverified*.
 - **Two-byte instructions** follow Appendix C (p. 218): LBL .n, GTO .n, SF/CF/F?, FIX/SCI/ENG, x⇄/DSE/ISG with R2–R.9, and STO/RCL arithmetic. GSB .n is one byte because the list omits it. *Unverified.*
 
+## Registers and flags
+
+- **Allocation:** `dd` is the highest allocated data register, from 1 to 65, and starts at 19 (R.9). Any register above `dd` is Error 3, whether it is named directly (`STO .5` after `10 f DIM (i)`) or reached through (i). I always exists. Source: Owner's Handbook pp. 76–77 and 215–217.
+- **DIM (i)** takes `dd` from the integer part of X, not from I. A value below 1 gives 1, and a value above 65 is Error 10. Shrinking discards the registers above `dd`; growing adds registers that hold zero. *Whether re-added registers hold zero is unverified.*
+- **R20–R65** are reached only through (i), so `Reg` holds only R0–R9, R.0–R.9 and I, and every `Op` can be keyed in and listed. `Calculator::register_by_number` reads any data register by its indirect number.
+- **Indirect numbers:** (i) and the indirect flag use the absolute value of the integer part of I (p. 106 and p. 109). Above 65, or above `dd`, (i) is Error 3; above 9 a flag is Error 6. FIX, SCI and ENG I clamp the digit count to 0–9 (p. 116).
+- **Statistics with `dd` below 7:** Σ+, Σ− and CLEAR Σ are Error 3 (p. 49). x̄, s, L.R. and ŷ,r give Error 3 too. *That they do is unverified.*
+- **ISG and DSE** read `±nnnnn.xxxyy` as the counter (the signed integer part), the limit `xxx` (decimals 1–3) and the step `yy` (decimals 4–5, with 0 meaning 1). Any decimals after the fifth are kept but ignored. The new counter is written back with the original fraction and its own sign: ISG on −1.00501 gives 0.00501. A negative value with a zero integer part, such as −0.00501, counts as counter 0, so ISG gives 1.00501. *Unverified.* The result is rounded to 10 digits like any other, so a large counter can lose fraction digits (ISG on 99999.00001 gives 100000), and the carry can even reach the counter (ISG on 0.9999999999 gives 100).
+- **Flag 9:** SF 9 starts the overflow blink and CF 9 stops it. Flag 8 is stored but does not yet switch on complex mode (Milestone 4).
+
 ## State
 
-- **The `serde` feature** serializes the whole `Calculator`. Deserializing checks the invariants of `Real`, `Entry`, `Reg`, `Label`, `FlagArg` and the digits of a pending GTO CHS, so bad saved state is rejected instead of causing a panic.
+- **The `serde` feature** serializes the whole `Calculator`. Deserializing checks the invariants of `Real`, `Entry`, `Reg`, `Label`, `FlagArg`, the digits of a pending GTO CHS and `Memory` (`dd` from 1 to 65, with exactly `dd + 1` data registers), so bad saved state is rejected instead of causing a panic.
 - **Format stability:** the format is not stable yet. State saved before Milestone 3 does not load, because the parser's state changed.

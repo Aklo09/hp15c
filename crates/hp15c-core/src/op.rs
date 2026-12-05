@@ -1,7 +1,7 @@
 //! Fully decoded calculator instructions.
 
 use crate::listing::{Field, Listing};
-use crate::memory::Reg;
+use crate::memory::{Reg, RegKind};
 use crate::number::Real;
 use std::cmp::Ordering;
 
@@ -227,9 +227,11 @@ pub enum Op {
     Dse(RegArg),
     /// `ISG r` (f 6): increment the loop counter in a register and skip the next line when it is above its limit.
     Isg(RegArg),
-    /// `DIM (i)` (f SIN, COS): set the number of registers to the value in I.
+    /// `DIM (i)` (f SIN, COS): set the highest data register to the integer part of X.
+    ///
+    /// A value below 1 gives R1; a value above 65 is Error 10.
     DimRegisters,
-    /// `RCL DIM (i)` (RCL SIN COS): recall the number of registers into X.
+    /// `RCL DIM (i)` (RCL SIN COS): recall the highest data register number, `dd`, into X.
     RclDim,
     /// `FIX I`, `SCI I` or `ENG I`: set the notation with the digit count taken from I.
     IndirectFormat(FormatKind),
@@ -355,7 +357,9 @@ impl Op {
 pub enum RegArg {
     /// A named register: R0 to R9, R.0 to R.9, or I.
     Direct(Reg),
-    /// `(i)` (the COS key): the register whose number is in I.
+    /// `(i)` (the COS key): the data register whose number is the absolute value of the
+    /// integer part of I (0 to 9 are R0 to R9, 10 to 19 are R.0 to R.9, 20 to 65 are
+    /// R20 to R65). R20 to R65 can be reached only this way.
     Indirect,
 }
 
@@ -608,10 +612,10 @@ fn test_codes(t: Test) -> &'static [u8] {
 
 fn reg_field(arg: RegArg) -> Field {
     match arg {
-        RegArg::Direct(reg) => match u8::try_from(reg.index()).unwrap_or(0) {
-            n @ 0..=9 => Field::Code(n),
-            n @ 10..=19 => Field::Dotted(n - 10),
-            _ => Field::Code(25),
+        RegArg::Direct(reg) => match reg.kind() {
+            RegKind::Numbered(n) => Field::Code(n),
+            RegKind::Dotted(n) => Field::Dotted(n),
+            RegKind::Index => Field::Code(25),
         },
         RegArg::Indirect => Field::Code(24),
     }
