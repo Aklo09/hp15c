@@ -16,6 +16,10 @@ Check these against a real HP-15C or the Owner's Handbook (see [reference.md](re
 - Whether registers added by DIM (i) hold zero.
 - Whether BST wraps from line 000 to the last line.
 - The spacing of the MEM display (`19 46 0-0`).
+- What a key pressed during a running program does besides stopping it.
+- Where R/S in a program leaves the current line, and whether GSB I with a negative I goes to a line.
+- Whether `f A` in P/R mode records GSB A, and whether the return stack survives GTO CHS nnn and program edits.
+- Whether GTO from the keyboard clears pending returns. Here it keeps them, so R/S after a keyboard GTO can still return to an earlier caller.
 
 Known limits:
 - RAD trig for |x| ≥ 10⁸ uses plain `f64`, so the last digits can be wrong there. Documented in `math/sci.rs` (`sin_cos`).

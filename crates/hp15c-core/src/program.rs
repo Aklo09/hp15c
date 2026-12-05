@@ -1,7 +1,7 @@
 //! Program memory: the stored instruction lines and the current line.
 
 use crate::error::Error;
-use crate::op::Op;
+use crate::op::{Label, Op};
 
 /// Bytes held by one register of the common pool.
 pub const BYTES_PER_REGISTER: usize = 7;
@@ -172,6 +172,19 @@ impl Program {
         Ok(())
     }
 
+    /// The line of the first `LBL label`, searching forward from the line after `from`,
+    /// wrapping through line 000 and ending with line `from` itself.
+    ///
+    /// Duplicate labels are allowed; the first one met wins. Returns `None` if no line
+    /// carries the label.
+    pub fn find_label(&self, label: Label, from: usize) -> Option<usize> {
+        let from = from.min(self.lines.len());
+        let target = Some(Op::Label(label));
+        (from + 1..=self.lines.len())
+            .chain(1..=from)
+            .find(|&n| self.line(n) == target)
+    }
+
     /// Moves to line 000, keeping the lines.
     pub fn rewind(&mut self) {
         self.current = 0;
@@ -251,6 +264,32 @@ mod tests {
         assert_eq!(p.current(), 2);
         assert_eq!(p.go_to(0), Ok(()));
         assert_eq!(Program::new().go_to(1), Err(Error::ImproperLine));
+    }
+
+    #[test]
+    fn find_label_searches_forward_and_wraps() {
+        let a = Label::letter(0).unwrap();
+        let one = Label::numbered(1).unwrap();
+        let mut p = Program::new();
+        assert_eq!(p.find_label(a, 0), None);
+        for op in [
+            Op::Label(a),
+            digit(1),
+            Op::Label(one),
+            digit(2),
+            Op::Label(a),
+        ] {
+            p.insert(op);
+        }
+        // From line 000 the first match wins; from line 1 the search moves on to line 5.
+        assert_eq!(p.find_label(a, 0), Some(1));
+        assert_eq!(p.find_label(a, 1), Some(5));
+        // From line 5 it wraps through 000 and finds line 1; label 1 is found from anywhere.
+        assert_eq!(p.find_label(a, 5), Some(1));
+        assert_eq!(p.find_label(one, 3), Some(3));
+        assert_eq!(p.find_label(Label::numbered(9).unwrap(), 2), None);
+        // A start beyond the end behaves like the last line.
+        assert_eq!(p.find_label(one, 99), Some(3));
     }
 
     #[test]
