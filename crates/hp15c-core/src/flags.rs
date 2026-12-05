@@ -5,12 +5,17 @@ use crate::error::Error;
 /// Number of flags (0 to 9).
 const FLAG_COUNT: usize = 10;
 
+/// Index of the complex-mode flag.
+pub const COMPLEX: u8 = 8;
+
 /// Index of the overflow flag.
 pub const OVERFLOW: u8 = 9;
 
 /// Flags 0 to 9.
 ///
-/// Flag 8 is complex mode and flag 9 is overflow; the others are plain storage.
+/// Flag 8 is complex mode and flag 9 is overflow; the others are plain storage. The flag
+/// is only the stored bit: [`Calculator`](crate::Calculator) sets and clears flag 8 together
+/// with the creation and discarding of the imaginary stack.
 /// Flag 9 is set when an operation overflows, which makes the display blink until `←`
 /// or ON is pressed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -44,6 +49,11 @@ impl Flags {
             .ok_or(Error::ImproperFlag)?;
         *bit = value;
         Ok(())
+    }
+
+    /// Whether the complex-mode flag (flag 8) is set.
+    pub fn complex(&self) -> bool {
+        self.get(COMPLEX).unwrap_or(false)
     }
 
     /// Whether the overflow flag (flag 9) is set.

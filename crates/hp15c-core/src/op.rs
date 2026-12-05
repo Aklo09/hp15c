@@ -254,6 +254,15 @@ pub enum Op {
     ClearProgram,
     /// `USER` (f RCL): toggle USER mode. Not programmable.
     UserMode,
+    /// `I` (f TAN): turn complex mode on, then build the complex number (real Y, real X)
+    /// in X. Imaginary X takes the old real X and real X takes the old real Y. Both
+    /// stacks drop.
+    MakeComplex,
+    /// `Re⇄Im` (f −): turn complex mode on, then exchange real X and imaginary X.
+    SwapReIm,
+    /// `(i)` (f COS): show imaginary X until the next key. Not programmable; Error 3
+    /// outside complex mode.
+    ShowImaginary,
 }
 
 /// How an instruction changes the stack-lift flag once it has executed.
@@ -275,7 +284,7 @@ impl Op {
     /// Handbook.
     ///
     /// ENTER, CLx, Σ+, Σ− and `←` disable lift. The display-format and angle settings,
-    /// BST, SST, MEM, USER, CLEAR PREFIX, CLEAR REG, CLEAR Σ, PSE, R/S, P/R and
+    /// BST, SST, MEM, `(i)`, USER, CLEAR PREFIX, CLEAR REG, CLEAR Σ, PSE, R/S, P/R and
     /// GTO CHS nnn leave it as it was. Every other instruction enables it.
     ///
     /// While a number is being keyed in, the digit-entry keys leave the flag unchanged
@@ -300,7 +309,8 @@ impl Op {
             | Op::Stat(StatFn::Clear)
             | Op::Pause
             | Op::RunStop
-            | Op::ProgramMode => LiftEffect::Neutral,
+            | Op::ProgramMode
+            | Op::ShowImaginary => LiftEffect::Neutral,
             Op::Digit(_)
             | Op::DecimalPoint
             | Op::Eex
@@ -340,6 +350,8 @@ impl Op {
             | Op::Isg(_)
             | Op::DimRegisters
             | Op::RclDim
+            | Op::MakeComplex
+            | Op::SwapReIm
             | Op::ClearProgram => LiftEffect::Enable,
         }
     }
@@ -713,6 +725,8 @@ impl Op {
             Op::IndirectFormat(FormatKind::Fix) => codes(&[42, 7, 25]),
             Op::IndirectFormat(FormatKind::Sci) => codes(&[42, 8, 25]),
             Op::IndirectFormat(FormatKind::Eng) => codes(&[42, 9, 25]),
+            Op::MakeComplex => codes(&[42, 25]),
+            Op::SwapReIm => codes(&[42, 30]),
             Op::Backspace
             | Op::ClearPrefix
             | Op::GotoLine(_)
@@ -721,13 +735,14 @@ impl Op {
             | Op::BackStep
             | Op::MemoryStatus
             | Op::ClearProgram
-            | Op::UserMode => None,
+            | Op::UserMode
+            | Op::ShowImaginary => None,
         }
     }
 
     /// Whether the instruction can be stored as a program line.
     ///
-    /// `←`, CLEAR PREFIX, GTO CHS nnn, P/R, SST, BST, MEM, CLEAR PRGM and USER cannot.
+    /// `←`, CLEAR PREFIX, GTO CHS nnn, P/R, SST, BST, MEM, CLEAR PRGM, USER and `(i)` cannot.
     pub fn is_programmable(self) -> bool {
         self.listing().is_some()
     }
@@ -898,6 +913,8 @@ mod tests {
             (Op::IndirectFormat(FormatKind::Fix), "42, 7,25"),
             (Op::IndirectFormat(FormatKind::Sci), "42, 8,25"),
             (Op::IndirectFormat(FormatKind::Eng), "42, 9,25"),
+            (Op::MakeComplex, "42 25"),
+            (Op::SwapReIm, "42 30"),
         ];
         for (op, text) in cases {
             assert_eq!(shown(op), text, "{op:?}");
@@ -916,6 +933,7 @@ mod tests {
             Op::MemoryStatus,
             Op::ClearProgram,
             Op::UserMode,
+            Op::ShowImaginary,
         ] {
             assert!(op.listing().is_none(), "{op:?}");
             assert!(!op.is_programmable());
@@ -976,6 +994,8 @@ mod tests {
             Op::Test(Test::XEqY),
             Op::DimRegisters,
             Op::RclDim,
+            Op::MakeComplex,
+            Op::SwapReIm,
             Op::Monadic(MonadicFn::Asinh),
             Op::Stat(StatFn::Estimate),
         ];
@@ -1066,6 +1086,7 @@ mod tests {
             Op::SingleStep,
             Op::MemoryStatus,
             Op::UserMode,
+            Op::ShowImaginary,
             Op::ClearPrefix,
             Op::ClearReg,
             Op::Stat(StatFn::Clear),
@@ -1115,6 +1136,8 @@ mod tests {
             Op::Isg(reg(1)),
             Op::DimRegisters,
             Op::RclDim,
+            Op::MakeComplex,
+            Op::SwapReIm,
             Op::ClearProgram,
         ];
         for (ops, effect) in [
