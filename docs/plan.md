@@ -6,7 +6,7 @@
 |---|---|
 | 1. Foundation | Merged into `main` (PR #1) |
 | 2. Scientific functions | Merged into `main` (PR #1) |
-| 3. Programming | In progress on branch `programming`: steps 1a, 1b, 2 and 3 and the stack-lift fix done; next is step 4 |
+| 3. Programming | In progress on branch `programming`: steps 1a to 4 and the stack-lift fix done; next is step 5 |
 | 4. Complex numbers | Not started |
 | 5. Matrices | Not started |
 | 6. SOLVE and ∫ | Not started |
@@ -17,7 +17,7 @@ Milestone 3 steps:
 3. **1b, registers:** R20–R65, DIM (i), (i) indirection, flags, x⇄, ISG/DSE, FIX/SCI/ENG I. Done. The skip results of ISG, DSE and F? are computed by `loop_step` and `flag_is_set` in `lib.rs` and are acted on in step 3.
 4. **2, program memory:** P/R mode, line editing, the memory pool and Error 4/10, MEM. Done. `Program` in `program.rs` gives the executor `len`, `line(n)`, `current` and `go_to`.
 5. **3, execution:** labels, GTO/GSB/RTN, R/S, PSE, tests, SST in Run mode, USER mode, `step(max_ops)`, the automatic RTN at the end of memory, and acting on the skip results of ISG, DSE and F?. Done; the executor is in `exec.rs`.
-6. **4, end to end:** Owner's Handbook programs as integration tests.
+6. **4, end to end:** Owner's Handbook programs as integration tests. Done: every program and answered problem in Sections 6–10 (pp. 66–117), in `tests/handbook_programs.rs` and `tests/handbook_m3.rs`.
 7. **5, program files:** save a program as text and load it back. The real HP-15C cannot do this.
    - **Format:** one line per instruction, as the Owner's Handbook lists programs: line number, keycodes (`001-42,21,11`) and an optional mnemonic column (`LBL A`) that loading ignores.
    - **Loading** presses each line's keys in P/R mode. Typed and loaded lines therefore go through the same parser and checks, and the parser stays the only decoder. The `f` that abbreviated sequences leave out, and dotted labels and registers (`.3` is `.` then `3`), are handled already.
@@ -57,7 +57,7 @@ crates/hp15c-core/src/
   math/         sci.rs, conv.rs, prob.rs, stats.rs: pure functions of Real
 crates/hp15c-core/tests/
   common/mod.rs        assert_display / assert_stack helpers
-  handbook_m1.rs, handbook_m2.rs, handbook_m3.rs
+  handbook_m1.rs, handbook_m2.rs, handbook_m3.rs, handbook_programs.rs
 ```
 
 Tests press keys by mnemonic, for example `calc.press_keys("9 ENTER 4 - 6 *")`. Mnemonics name the physical key by its primary label (`sqrt ex 10x yx 1/x CHS / SST GTO SIN COS TAN EEX * R/S GSB RDN x<>y BSP ENTER - ON f g STO RCL . S+ +` and the digits). Multi-digit numbers are separate keys: `1 0`, not `10`.

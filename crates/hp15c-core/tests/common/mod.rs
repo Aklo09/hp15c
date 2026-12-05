@@ -82,3 +82,22 @@ pub fn run_pauses(calc: &mut Calculator) -> Vec<String> {
 pub fn run_to_stop(calc: &mut Calculator) {
     run_pauses(calc);
 }
+
+/// Clears program memory and keys in a program in P/R mode, then returns to Run mode.
+///
+/// Each entry of `lines` is one program line: the keys that record it and its keycode
+/// listing as the Handbook prints it (`"44,40, 1"`, `"43 32"`). After each line the
+/// display must show the line number, a dash and the listing right-aligned in 8
+/// characters, so the line numbers and listings are checked as the program is keyed in.
+#[track_caller]
+pub fn key_in_program(calc: &mut Calculator, lines: &[(&str, &str)]) {
+    assert_display(calc, "g R/S", "000-");
+    assert_display(calc, "f RDN", "000-");
+    for (n, (keys, listing)) in lines.iter().enumerate() {
+        let expected = format!("{:03}-{listing:>8}", n + 1);
+        assert_display(calc, keys, &expected);
+    }
+    calc.press_keys("g R/S")
+        .unwrap_or_else(|e| panic!("cannot leave P/R mode: {e}"));
+    assert!(!calc.display().annunciators.prgm);
+}

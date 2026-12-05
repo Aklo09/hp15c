@@ -454,6 +454,23 @@ fn can_program_editing() {
         &mut c,
         &[("GTO CHS 0 1 8", "018-   43 32"), ("SST", "000-")],
     );
+    // Single-step the edited program in Run mode (p. 86): each SST runs one line.
+    c.press_keys("g R/S f x<>y").unwrap();
+    assert_display(&mut c, "GTO sqrt", "0.0000");
+    assert_eq!(c.current_line(), 1);
+    assert_display(&mut c, "8 STO 1", "8.0000");
+    assert_display(&mut c, "2 . 5", "2.5");
+    assert_steps(
+        &mut c,
+        &[
+            ("SST", "2.5000"),
+            ("SST", "2.5000"),
+            ("SST", "6.2500"),
+            ("SST", "3.1416"),
+            ("SST", "19.6350"),
+        ],
+    );
+    assert_eq!(c.current_line(), 6);
 }
 
 /// Stepping, deleting and going to a line at the edges of program memory, p. 82-87.
@@ -706,9 +723,25 @@ fn can_program_runs_with_stops_and_pauses() {
     assert_eq!(c.step(1000), RunState::Stopped);
     assert_eq!(c.display().text, "164.9336");
     assert_eq!(c.current_line(), 0);
+    // The program stopped at RTN, so R/S starts at line 000 and runs line 001 (the
+    // label). The rest of the run follows pp. 73-74.
     c.press_keys("4 R/S").unwrap();
-    // The program stopped at RTN, so R/S starts at line 000 and runs line 001 (the label).
     assert_eq!(c.run_state(), RunState::Running);
+    assert_eq!(c.step(1000), RunState::Stopped);
+    assert_eq!(c.display().text, "50.2655");
+    assert_display(&mut c, "1 0 . 5 R/S", "running");
+    assert_eq!(run_pauses(&mut c), ["527.7876"]);
+    assert_eq!(c.display().text, "364.4247");
+    assert_display(&mut c, "4 . 5 R/S", "running");
+    assert_eq!(run_pauses(&mut c), Vec::<String>::new());
+    assert_eq!(c.display().text, "63.6173");
+    assert_display(&mut c, "4 R/S", "running");
+    assert_eq!(run_pauses(&mut c), ["254.4690"]);
+    assert_eq!(c.display().text, "240.3318");
+    // The three sums: base areas in R1, volumes in R2, surface areas in R3.
+    assert_display(&mut c, "RCL 1", "133.5177");
+    assert_display(&mut c, "RCL 2", "939.3362");
+    assert_display(&mut c, "RCL 3", "769.6902");
 }
 
 /// The isotope-decay loop with a conditional test (pp. 93-94).
