@@ -11,6 +11,8 @@ Check these against a real HP-15C or the Owner's Handbook (see [reference.md](re
 - Digit entry: whether EEX after more than 7 typed digits shows them all.
 - Digit entry: whether f CLEAR PREFIX ends it.
 - Whether the HYP prefix lights an annunciator.
+- Stack lift after CLEAR REG and CLEAR Σ: Appendix B (p. 211) lists both as neutral, but the code makes both enable lift (see decisions.md).
+- Stack lift after STO: decisions.md makes it neutral, but the Owner's Handbook says STO enables lift (p. 43) and leaves it out of the neutral list (p. 211).
 
 Known limits:
 - RAD trig for |x| ≥ 10⁸ uses plain `f64`, so the last digits can be wrong there. Documented in `math/sci.rs` (`sin_cos`).

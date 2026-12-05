@@ -478,16 +478,16 @@ fn angle_mode_annunciators() {
 }
 
 #[test]
-fn unsupported_keys_are_ignored() {
+fn unmapped_gold_keys_are_ignored() {
+    // f with the A-E keys, CHS, EEX, ÷, × and − has no function yet: the key is ignored
+    // and the prefix is cleared.
     let mut calc = Calculator::new();
     calc.press_keys("5 ENTER f sqrt").unwrap();
     assert!(!calc.display().annunciators.f);
     assert_stack(&calc, [5.0, 5.0, 0.0, 0.0]);
-    calc.press_keys("R/S SST f SST g SST g R/S f R/S g GSB f SIN f COS")
+    calc.press_keys("f ex f 10x f yx f 1/x f CHS f EEX f / f * f -")
         .unwrap();
-    assert_stack(&calc, [5.0, 5.0, 0.0, 0.0]);
-    // The plain GTO and GSB keys are ignored too.
-    calc.press_keys("GTO GSB").unwrap();
+    assert!(!calc.display().annunciators.f);
     assert_stack(&calc, [5.0, 5.0, 0.0, 0.0]);
 }
 

@@ -4,14 +4,22 @@
 
 | Milestone | Status |
 |---|---|
-| 1. Foundation | Committed on branch `core-library` |
-| 2. Scientific functions | Committed on branch `core-library` |
-| 3. Programming | Not started. Wait for the user's go-ahead |
+| 1. Foundation | Merged into `main` (PR #1) |
+| 2. Scientific functions | Merged into `main` (PR #1) |
+| 3. Programming | In progress on branch `programming`: step 1a (instruction set) done |
 | 4. Complex numbers | Not started |
 | 5. Matrices | Not started |
 | 6. SOLVE and ∫ | Not started |
 
-Next step: start Milestone 3 only when the user says so. Ask before committing each milestone and before starting the next.
+Milestone 3 steps:
+1. **1a, instruction set:** every programming instruction as an `Op`, its parsing, keycode listing and size in bytes. Done.
+2. **Stack lift fix:** `Op::lift_effect()` gives each instruction's effect from Appendix B; STO enables lift, CLEAR REG and CLEAR Σ are neutral.
+3. **1b, registers:** R20–R65, DIM (i), (i) indirection, flags, x⇄, ISG/DSE.
+4. **2, program memory:** P/R mode, line editing, the memory pool and Error 4/10.
+5. **3, execution:** labels, GTO/GSB/RTN, R/S, PSE, tests, SST in Run mode, USER mode, `step(max_ops)`.
+6. **4, end to end:** Owner's Handbook programs as integration tests.
+
+Ask before committing each step or milestone and before starting the next milestone.
 
 ## Goal
 

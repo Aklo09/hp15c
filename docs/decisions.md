@@ -22,7 +22,7 @@ Read this before changing number handling, stack behavior or display formatting.
 - **Errors:** an operation that fails shows `Error N` and leaves the stack and registers unchanged. The next key only clears the error.
 - **Flag 9 (overflow blink):** it stays set until ← (which clears only the flag), ON, or CF 9. Other keys run normally and the display keeps blinking. A typed number that clamps sets flag 9 when entry ends.
 - **Register I** is STO/RCL followed by TAN, with or without `f`.
-- **A cancelled argument:** an invalid key after STO, RCL, FIX, SCI, ENG, HYP or HYP⁻¹ cancels the instruction and is ignored. After `STO f` the only valid key is TAN (I) or ENTER (RAN#).
+- **A cancelled argument:** a key that is not valid after an instruction waiting for its argument (STO, RCL, GTO, LBL, FIX, HYP, SF and the others) cancels the instruction and is itself ignored: `RCL . SIN` does nothing, and the next key starts afresh. After `STO f` the only valid keys are TAN (I), COS ((i)) and ENTER (RAN#); after `RCL f`, SIN (RCL DIM) as well.
 - **`press_keys`** parses the whole sequence first, so an unknown mnemonic presses nothing.
 
 ## Display
@@ -43,7 +43,15 @@ Read this before changing number handling, stack behavior or display formatting.
 - **→H.MS** can show 60 seconds when rounding to 10 digits produces it (1.999999999 → 1.596000000). *Unverified.*
 - **RAN#** uses seed′ = (1574352261·seed + 1017980433) mod 10¹⁰, initial seed 0. STO RAN# takes the 10 mantissa digits of |X|. *Unverified constants.*
 
+## Programming
+
+- **Listing format:** an instruction lists as one to three 2-character fields: a keycode right-aligned (` 2`, `43`) or `.n` for a dotted register or label. Two fields are joined by a space (`43 32`, `44  0`), three by commas (`42,21,11`, `44,40,.3`). The `f` of an abbreviated sequence such as `STO f TAN` is never listed. Source: the listings in the Owner's Handbook, sections 6–10.
+- **Abbreviated key sequences:** after a prefix that waits for its argument (STO, RCL, GTO, GSB, LBL, SF, CF, F?, TEST, x⇄, DSE, ISG, DIM, FIX/SCI/ENG), an `f` is accepted and ignored before TAN (I), COS ((i)), SIN (DIM), ENTER (RAN#) and the A–E keys. Any other key after that `f` cancels the instruction. Source: Owner's Handbook p. 78.
+- **Label numbers** follow the indirect-branching table (Owner's Handbook p. 107): 0–9 are labels 0–9, 10–19 are .0–.9, 20–24 are A–E. `Label` stores this number, so `GTO I` can use it directly.
+- **Digit entry** ends with every instruction except the digit-entry keys and CLEAR PREFIX, including SST, R/S, P/R, MEM and USER pressed from the keyboard. Source: Appendix B (p. 209). Whether MEM and P/R end it is *unverified*.
+- **Two-byte instructions** follow Appendix C (p. 218): LBL .n, GTO .n, SF/CF/F?, FIX/SCI/ENG, x⇄/DSE/ISG with R2–R.9, and STO/RCL arithmetic. GSB .n is one byte because the list omits it. *Unverified.*
+
 ## State
 
-- **The `serde` feature** serializes the whole `Calculator`. Deserializing checks the `Real`, `Entry` and `Reg` invariants, so bad saved state is rejected instead of causing a panic.
-- **Format stability:** the format is not stable yet. State saved before Milestone 2 does not load, because the random seed field is new.
+- **The `serde` feature** serializes the whole `Calculator`. Deserializing checks the invariants of `Real`, `Entry`, `Reg`, `Label`, `FlagArg` and the digits of a pending GTO CHS, so bad saved state is rejected instead of causing a panic.
+- **Format stability:** the format is not stable yet. State saved before Milestone 3 does not load, because the parser's state changed.

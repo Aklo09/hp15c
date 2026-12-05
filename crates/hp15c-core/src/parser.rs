@@ -2,7 +2,10 @@
 
 use crate::keys::Key;
 use crate::memory::Reg;
-use crate::op::{AngleMode, ArithOp, DyadicFn, MonadicFn, Op, StatFn};
+use crate::op::{
+    AngleMode, ArithOp, DyadicFn, FlagArg, FormatKind, Label, MonadicFn, Op, RegArg, StatFn,
+    Target, Test,
+};
 
 /// The shift state shown by the `f` and `g` annunciators.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -17,31 +20,121 @@ pub enum Prefix {
     G,
 }
 
+/// The instruction a pending flag argument belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-enum NotationKind {
-    Fix,
-    Sci,
-    Eng,
+enum FlagKind {
+    Set,
+    Clear,
+    Test,
+}
+
+/// The instruction a pending register argument belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+enum RegisterKind {
+    Exchange,
+    Dse,
+    Isg,
+}
+
+/// The digits of a GTO CHS line number typed so far: at most two, so `value` is at most 99.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "LineStateRepr"))]
+struct LineState {
+    digits: u8,
+    value: u16,
+}
+
+/// The shape of [`LineState`] before its range is checked.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+struct LineStateRepr {
+    digits: u8,
+    value: u16,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<LineStateRepr> for LineState {
+    type Error = String;
+
+    fn try_from(v: LineStateRepr) -> Result<Self, String> {
+        if v.digits <= 2 && v.value <= 99 {
+            Ok(LineState {
+                digits: v.digits,
+                value: v.value,
+            })
+        } else {
+            Err(format!(
+                "invalid line number state: {} digits, value {}",
+                v.digits, v.value
+            ))
+        }
+    }
 }
 
 /// An instruction that still waits for its argument.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 enum Pending {
-    /// FIX, SCI or ENG waiting for the digit count.
-    Notation(NotationKind),
+    /// FIX, SCI or ENG waiting for the digit count or I.
+    Notation(FormatKind),
     /// STO or RCL waiting for a register, after an optional operator and an optional `.`.
     Memory {
         recall: bool,
         arith: Option<ArithOp>,
         dot: bool,
-        /// `f` was pressed; only `I` (the TAN key) is valid next, and RAN# (the ENTER
-        /// key) for a plain STO or RCL.
-        gold: bool,
     },
+    /// RCL DIM waiting for `(i)`.
+    RclDim,
+    /// DIM waiting for `(i)`.
+    Dim,
     /// HYP (`inverse` false) or HYP⁻¹ waiting for SIN, COS or TAN.
     Hyp { inverse: bool },
+    /// GTO (`gsb` false) or GSB waiting for a label, after an optional `.`.
+    Target { gsb: bool, dot: bool },
+    /// GTO CHS waiting for the remaining digits of the line number.
+    Line(LineState),
+    /// LBL waiting for a label, after an optional `.`.
+    Label { dot: bool },
+    /// TEST waiting for its digit.
+    Test,
+    /// SF, CF or F? waiting for a flag number or I.
+    Flag(FlagKind),
+    /// x⇄, DSE or ISG waiting for a register, after an optional `.`.
+    Register { kind: RegisterKind, dot: bool },
+}
+
+impl Pending {
+    /// Whether an `f` key may come before the argument without changing it.
+    fn accepts_gold(self) -> bool {
+        match self {
+            Pending::Hyp { .. } | Pending::Line(_) => false,
+            Pending::Memory { dot, .. }
+            | Pending::Target { dot, .. }
+            | Pending::Label { dot }
+            | Pending::Register { dot, .. } => !dot,
+            _ => true,
+        }
+    }
+}
+
+/// Whether `key` is an argument key whose meaning is a gold function: I, (i), DIM,
+/// the labels A to E, and RAN#. Only these may follow the `f` of an abbreviated sequence.
+fn is_gold_function(key: Key) -> bool {
+    matches!(
+        key,
+        Key::Tan
+            | Key::Cos
+            | Key::Sin
+            | Key::Enter
+            | Key::Sqrt
+            | Key::Ex
+            | Key::TenX
+            | Key::Yx
+            | Key::Reciprocal
+    )
 }
 
 /// State machine that decodes key presses into [`Op`]s.
@@ -50,11 +143,16 @@ enum Pending {
 /// `STO`, `+`, `.`, `3`. [`Parser::feed`] returns the op once the last key arrives.
 /// A key that is not valid at the current point cancels the pending instruction and is
 /// itself ignored. Keys that have no function here are ignored and clear any prefix.
+///
+/// An instruction waiting for an argument accepts an `f` before a key that is a gold
+/// function (`STO f TAN` for `STO I`); the `f` has no other effect.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Parser {
     prefix: Prefix,
     pending: Option<Pending>,
+    /// `f` was pressed while `pending` waited for its argument.
+    gold: bool,
 }
 
 impl Parser {
@@ -68,11 +166,11 @@ impl Parser {
         self.prefix == Prefix::None && self.pending.is_none()
     }
 
-    /// Whether STO or RCL was followed by `f` and now waits for I or RAN#.
+    /// Whether an instruction waiting for its argument was followed by `f`.
     ///
     /// The calculator shows the `f` annunciator in this state.
     pub fn awaiting_gold_argument(&self) -> bool {
-        matches!(self.pending, Some(Pending::Memory { gold: true, .. }))
+        self.gold
     }
 
     /// Cancels any pending prefix and argument.
@@ -89,6 +187,15 @@ impl Parser {
             return None;
         }
         if let Some(pending) = self.pending.take() {
+            let gold = std::mem::take(&mut self.gold);
+            if key == Key::F && !gold && pending.accepts_gold() {
+                self.pending = Some(pending);
+                self.gold = true;
+                return None;
+            }
+            if gold && !is_gold_function(key) {
+                return None;
+            }
             return self.feed_pending(pending, key);
         }
         let prefix = std::mem::take(&mut self.prefix);
@@ -113,11 +220,14 @@ impl Parser {
     fn feed_pending(&mut self, pending: Pending, key: Key) -> Option<Op> {
         match pending {
             Pending::Notation(kind) => {
+                if key == Key::Tan {
+                    return Some(Op::IndirectFormat(kind));
+                }
                 let n = key.digit()?;
                 Some(match kind {
-                    NotationKind::Fix => Op::Fix(n),
-                    NotationKind::Sci => Op::Sci(n),
-                    NotationKind::Eng => Op::Eng(n),
+                    FormatKind::Fix => Op::Fix(n),
+                    FormatKind::Sci => Op::Sci(n),
+                    FormatKind::Eng => Op::Eng(n),
                 })
             }
             Pending::Hyp { inverse } => {
@@ -132,34 +242,21 @@ impl Parser {
                 };
                 Some(Op::Monadic(f))
             }
-            Pending::Memory {
-                recall,
-                arith,
-                dot,
-                gold,
-            } => {
-                if key == Key::Enter && arith.is_none() && !dot {
+            Pending::Memory { recall, arith, dot } => {
+                let plain = arith.is_none() && !dot;
+                if key == Key::Enter && plain {
                     return Some(if recall { Op::RclRandom } else { Op::StoRandom });
                 }
-                let reg = if gold {
-                    (key == Key::Tan).then_some(Reg::I)
-                } else if key == Key::Tan && !dot {
-                    Some(Reg::I)
-                } else {
-                    None
-                };
-                if let Some(reg) = reg {
-                    return Some(memory_op(recall, arith, reg));
-                }
-                if gold {
+                if key == Key::Sin && recall && plain {
+                    self.pending = Some(Pending::RclDim);
                     return None;
                 }
-                if let Some(n) = key.digit() {
-                    let reg = if dot {
-                        Reg::dotted(n)
-                    } else {
-                        Reg::numbered(n)
-                    }?;
+                let reg = match key {
+                    Key::Tan if !dot => Some(RegArg::Direct(Reg::I)),
+                    Key::Cos if !dot => Some(RegArg::Indirect),
+                    _ => key.digit().and_then(|n| digit_register(n, dot)),
+                };
+                if let Some(reg) = reg {
                     return Some(memory_op(recall, arith, reg));
                 }
                 match key {
@@ -168,30 +265,100 @@ impl Parser {
                             recall,
                             arith,
                             dot: true,
-                            gold: false,
                         });
                     }
-                    Key::F if !dot => {
-                        self.pending = Some(Pending::Memory {
-                            recall,
-                            arith,
-                            dot,
-                            gold: true,
-                        });
-                    }
-                    Key::Add | Key::Subtract | Key::Multiply | Key::Divide
-                        if arith.is_none() && !dot =>
-                    {
+                    Key::Add | Key::Subtract | Key::Multiply | Key::Divide if plain => {
                         self.pending = Some(Pending::Memory {
                             recall,
                             arith: arith_of(key),
                             dot,
-                            gold: false,
                         });
                     }
                     _ => {}
                 }
                 None
+            }
+            Pending::RclDim => (key == Key::Cos).then_some(Op::RclDim),
+            Pending::Dim => (key == Key::Cos).then_some(Op::DimRegisters),
+            Pending::Target { gsb, dot } => {
+                let make = |target| {
+                    if gsb {
+                        Op::Gsb(target)
+                    } else {
+                        Op::Gto(target)
+                    }
+                };
+                if let Some(label) = label_of(key, dot) {
+                    return Some(make(Target::Label(label)));
+                }
+                match key {
+                    Key::Tan if !dot => Some(make(Target::Indirect)),
+                    Key::Dot if !dot => {
+                        self.pending = Some(Pending::Target { gsb, dot: true });
+                        None
+                    }
+                    Key::Chs if !gsb && !dot => {
+                        self.pending = Some(Pending::Line(LineState {
+                            digits: 0,
+                            value: 0,
+                        }));
+                        None
+                    }
+                    _ => None,
+                }
+            }
+            Pending::Line(line) => {
+                let value = line
+                    .value
+                    .checked_mul(10)?
+                    .checked_add(u16::from(key.digit()?))?;
+                if line.digits >= 2 {
+                    Some(Op::GotoLine(value))
+                } else {
+                    self.pending = Some(Pending::Line(LineState {
+                        digits: line.digits + 1,
+                        value,
+                    }));
+                    None
+                }
+            }
+            Pending::Label { dot } => {
+                if let Some(label) = label_of(key, dot) {
+                    return Some(Op::Label(label));
+                }
+                if key == Key::Dot && !dot {
+                    self.pending = Some(Pending::Label { dot: true });
+                }
+                None
+            }
+            Pending::Test => Some(Op::Test(test_of(key.digit()?)?)),
+            Pending::Flag(kind) => {
+                let flag = if key == Key::Tan {
+                    FlagArg::Indirect
+                } else {
+                    FlagArg::number(key.digit()?)?
+                };
+                Some(match kind {
+                    FlagKind::Set => Op::SetFlag(flag),
+                    FlagKind::Clear => Op::ClearFlag(flag),
+                    FlagKind::Test => Op::TestFlag(flag),
+                })
+            }
+            Pending::Register { kind, dot } => {
+                let reg = match key {
+                    Key::Tan if !dot => RegArg::Direct(Reg::I),
+                    Key::Cos if !dot => RegArg::Indirect,
+                    Key::Dot if !dot => {
+                        self.pending = Some(Pending::Register { kind, dot: true });
+                        return None;
+                    }
+                    _ => digit_register(key.digit()?, dot)?,
+                };
+                Some(match kind {
+                    RegisterKind::Exchange => Op::Exchange(reg),
+                    RegisterKind::Dse => Op::Dse(reg),
+                    RegisterKind::Isg => Op::Isg(reg),
+                })
             }
         }
     }
@@ -218,12 +385,20 @@ impl Parser {
             Key::SwapXY => Some(Op::SwapXY),
             Key::RollDown => Some(Op::RollDown),
             Key::Backspace => Some(Op::Backspace),
+            Key::RunStop => Some(Op::RunStop),
+            Key::Sst => Some(Op::SingleStep),
+            Key::Gto | Key::Gsb => {
+                self.pending = Some(Pending::Target {
+                    gsb: key == Key::Gsb,
+                    dot: false,
+                });
+                None
+            }
             Key::Sto | Key::Rcl => {
                 self.pending = Some(Pending::Memory {
                     recall: key == Key::Rcl,
                     arith: None,
                     dot: false,
-                    gold: false,
                 });
                 None
             }
@@ -232,11 +407,25 @@ impl Parser {
     }
 
     fn gold(&mut self, key: Key) -> Option<Op> {
-        match key {
-            Key::D7 => self.pending = Some(Pending::Notation(NotationKind::Fix)),
-            Key::D8 => self.pending = Some(Pending::Notation(NotationKind::Sci)),
-            Key::D9 => self.pending = Some(Pending::Notation(NotationKind::Eng)),
-            Key::Gto => self.pending = Some(Pending::Hyp { inverse: false }),
+        let pending = match key {
+            Key::D7 => Pending::Notation(FormatKind::Fix),
+            Key::D8 => Pending::Notation(FormatKind::Sci),
+            Key::D9 => Pending::Notation(FormatKind::Eng),
+            Key::Gto => Pending::Hyp { inverse: false },
+            Key::Sst => Pending::Label { dot: false },
+            Key::Sin => Pending::Dim,
+            Key::D4 => Pending::Register {
+                kind: RegisterKind::Exchange,
+                dot: false,
+            },
+            Key::D5 => Pending::Register {
+                kind: RegisterKind::Dse,
+                dot: false,
+            },
+            Key::D6 => Pending::Register {
+                kind: RegisterKind::Isg,
+                dot: false,
+            },
             Key::Backspace => return Some(Op::ClearPrefix),
             Key::SwapXY => return Some(Op::ClearReg),
             Key::D0 => return Some(Op::Monadic(MonadicFn::Factorial)),
@@ -249,17 +438,26 @@ impl Parser {
             Key::Gsb => return Some(Op::Stat(StatFn::Clear)),
             Key::SigmaPlus => return Some(Op::Stat(StatFn::LinearRegression)),
             Key::Dot => return Some(Op::Stat(StatFn::Estimate)),
-            _ => {}
-        }
+            Key::RunStop => return Some(Op::Pause),
+            Key::RollDown => return Some(Op::ClearProgram),
+            Key::Rcl => return Some(Op::UserMode),
+            _ => return None,
+        };
+        self.pending = Some(pending);
         None
     }
 
     fn blue(&mut self, key: Key) -> Option<Op> {
-        if key == Key::Gto {
-            self.pending = Some(Pending::Hyp { inverse: true });
-            return None;
-        }
-        blue(key)
+        let pending = match key {
+            Key::Gto => Pending::Hyp { inverse: true },
+            Key::Subtract => Pending::Test,
+            Key::D4 => Pending::Flag(FlagKind::Set),
+            Key::D5 => Pending::Flag(FlagKind::Clear),
+            Key::D6 => Pending::Flag(FlagKind::Test),
+            _ => return blue(key),
+        };
+        self.pending = Some(pending);
+        None
     }
 }
 
@@ -290,11 +488,66 @@ fn blue(key: Key) -> Option<Op> {
         Key::RollDown => Some(Op::RollUp),
         Key::Backspace => Some(Op::ClearX),
         Key::Enter => Some(Op::LastX),
+        Key::Gsb => Some(Op::Rtn),
+        Key::Divide => Some(Op::Test(Test::XLeY)),
+        Key::Multiply => Some(Op::Test(Test::XEqZero)),
+        Key::RunStop => Some(Op::ProgramMode),
+        Key::Sst => Some(Op::BackStep),
+        Key::Rcl => Some(Op::MemoryStatus),
         _ => None,
     }
 }
 
-fn memory_op(recall: bool, arith: Option<ArithOp>, reg: Reg) -> Op {
+/// The register `n` or `.n` named by a digit key.
+fn digit_register(n: u8, dot: bool) -> Option<RegArg> {
+    let reg = if dot {
+        Reg::dotted(n)
+    } else {
+        Reg::numbered(n)
+    };
+    reg.map(RegArg::Direct)
+}
+
+/// The label named by a key: a digit (`.n` after a dot), or one of A to E.
+fn label_of(key: Key, dot: bool) -> Option<Label> {
+    if let Some(n) = key.digit() {
+        return if dot {
+            Label::dotted(n)
+        } else {
+            Label::numbered(n)
+        };
+    }
+    if dot {
+        return None;
+    }
+    match key {
+        Key::Sqrt => Label::letter(0),
+        Key::Ex => Label::letter(1),
+        Key::TenX => Label::letter(2),
+        Key::Yx => Label::letter(3),
+        Key::Reciprocal => Label::letter(4),
+        _ => None,
+    }
+}
+
+/// The test selected by `TEST n`.
+fn test_of(n: u8) -> Option<Test> {
+    Some(match n {
+        0 => Test::XNeZero,
+        1 => Test::XGtZero,
+        2 => Test::XLtZero,
+        3 => Test::XGeZero,
+        4 => Test::XLeZero,
+        5 => Test::XEqY,
+        6 => Test::XNeY,
+        7 => Test::XGtY,
+        8 => Test::XLtY,
+        9 => Test::XGeY,
+        _ => return None,
+    })
+}
+
+fn memory_op(recall: bool, arith: Option<ArithOp>, reg: RegArg) -> Op {
     match (recall, arith) {
         (false, None) => Op::Sto(reg),
         (false, Some(a)) => Op::StoArith(a, reg),
@@ -317,6 +570,27 @@ fn arith_of(key: Key) -> Option<ArithOp> {
 mod tests {
     use super::*;
 
+    type FlagOp = fn(FlagArg) -> Op;
+    type RegOp = fn(RegArg) -> Op;
+
+    const SQRT_KEYS: [Key; 5] = [Key::Sqrt, Key::Ex, Key::TenX, Key::Yx, Key::Reciprocal];
+
+    fn reg_n(n: u8) -> RegArg {
+        RegArg::Direct(Reg::numbered(n).unwrap())
+    }
+
+    fn reg_dot(n: u8) -> RegArg {
+        RegArg::Direct(Reg::dotted(n).unwrap())
+    }
+
+    fn lbl(n: u8) -> Label {
+        Label::numbered(n).unwrap()
+    }
+
+    fn lbl_letter(n: u8) -> Label {
+        Label::letter(n).unwrap()
+    }
+
     fn run(keys: &[Key]) -> Vec<Op> {
         let mut p = Parser::default();
         keys.iter().filter_map(|&k| p.feed(k)).collect()
@@ -324,15 +598,12 @@ mod tests {
 
     #[test]
     fn sto_arith_dot_register() {
-        let reg = Reg::dotted(3).unwrap();
+        let reg = RegArg::Direct(Reg::dotted(3).unwrap());
         assert_eq!(
             run(&[Key::Sto, Key::Add, Key::Dot, Key::D3]),
             vec![Op::StoArith(ArithOp::Add, reg)]
         );
-        assert_eq!(
-            run(&[Key::Rcl, Key::D2]),
-            vec![Op::Rcl(Reg::numbered(2).unwrap())]
-        );
+        assert_eq!(run(&[Key::Rcl, Key::D2]), vec![Op::Rcl(reg_n(2))]);
     }
 
     #[test]
@@ -348,13 +619,19 @@ mod tests {
         );
         assert_eq!(
             run(&[Key::Sto, Key::D1, Key::D2]),
-            vec![Op::Sto(Reg::numbered(1).unwrap()), Op::Digit(2)]
+            vec![Op::Sto(reg_n(1)), Op::Digit(2)]
         );
-        assert_eq!(run(&[Key::Sto, Key::Tan]), vec![Op::Sto(Reg::I)]);
-        assert_eq!(run(&[Key::Rcl, Key::F, Key::Tan]), vec![Op::Rcl(Reg::I)]);
+        assert_eq!(
+            run(&[Key::Sto, Key::Tan]),
+            vec![Op::Sto(RegArg::Direct(Reg::I))]
+        );
+        assert_eq!(
+            run(&[Key::Rcl, Key::F, Key::Tan]),
+            vec![Op::Rcl(RegArg::Direct(Reg::I))]
+        );
         assert_eq!(
             run(&[Key::Sto, Key::Add, Key::Tan]),
-            vec![Op::StoArith(ArithOp::Add, Reg::I)]
+            vec![Op::StoArith(ArithOp::Add, RegArg::Direct(Reg::I))]
         );
         assert_eq!(run(&[Key::F, Key::Backspace]), vec![Op::ClearPrefix]);
     }
@@ -401,5 +678,310 @@ mod tests {
     fn on_clears_pending() {
         assert_eq!(run(&[Key::Sto, Key::On, Key::D1]), vec![Op::Digit(1)]);
         assert_eq!(run(&[Key::F, Key::On, Key::D1]), vec![Op::Digit(1)]);
+    }
+
+    #[test]
+    fn goto_and_gosub_targets() {
+        for (gsb, make) in [
+            (false, Op::Gto as fn(Target) -> Op),
+            (true, Op::Gsb as fn(Target) -> Op),
+        ] {
+            let head = if gsb { Key::Gsb } else { Key::Gto };
+            assert_eq!(run(&[head, Key::D7]), vec![make(Target::Label(lbl(7)))]);
+            assert_eq!(
+                run(&[head, Key::Dot, Key::D3]),
+                vec![make(Target::Label(Label::dotted(3).unwrap()))]
+            );
+            for (i, k) in SQRT_KEYS.into_iter().enumerate() {
+                let want = make(Target::Label(lbl_letter(i as u8)));
+                assert_eq!(run(&[head, k]), vec![want]);
+                assert_eq!(run(&[head, Key::F, k]), vec![want]);
+            }
+            assert_eq!(run(&[head, Key::Tan]), vec![make(Target::Indirect)]);
+            assert_eq!(run(&[head, Key::F, Key::Tan]), vec![make(Target::Indirect)]);
+            // Invalid keys cancel and are ignored.
+            assert_eq!(run(&[head, Key::Cos, Key::D1]), vec![Op::Digit(1)]);
+            assert_eq!(
+                run(&[head, Key::Dot, Key::Tan, Key::D1]),
+                vec![Op::Digit(1)]
+            );
+            assert_eq!(run(&[head, Key::Dot, Key::Dot]), vec![]);
+            assert_eq!(run(&[head, Key::F, Key::D1, Key::D2]), vec![Op::Digit(2)]);
+            assert_eq!(run(&[head, Key::F, Key::F, Key::D2]), vec![Op::Digit(2)]);
+            assert_eq!(run(&[head, Key::Dot, Key::F, Key::D2]), vec![Op::Digit(2)]);
+        }
+        // CHS nnn is only for GTO.
+        assert_eq!(run(&[Key::Gsb, Key::Chs, Key::D1]), vec![Op::Digit(1)]);
+    }
+
+    #[test]
+    fn goto_line() {
+        assert_eq!(
+            run(&[Key::Gto, Key::Chs, Key::D0, Key::D1, Key::D2]),
+            vec![Op::GotoLine(12)]
+        );
+        assert_eq!(
+            run(&[Key::Gto, Key::Chs, Key::D9, Key::D9, Key::D9, Key::D5]),
+            vec![Op::GotoLine(999), Op::Digit(5)]
+        );
+        // A non-digit cancels, and is ignored.
+        assert_eq!(
+            run(&[Key::Gto, Key::Chs, Key::D1, Key::Tan, Key::D2]),
+            vec![Op::Digit(2)]
+        );
+        assert_eq!(
+            run(&[Key::Gto, Key::Chs, Key::F, Key::D1, Key::D2]),
+            vec![Op::Digit(1), Op::Digit(2)]
+        );
+    }
+
+    #[test]
+    fn labels() {
+        assert_eq!(run(&[Key::F, Key::Sst, Key::D4]), vec![Op::Label(lbl(4))]);
+        assert_eq!(
+            run(&[Key::F, Key::Sst, Key::Dot, Key::D1]),
+            vec![Op::Label(Label::dotted(1).unwrap())]
+        );
+        for (i, k) in SQRT_KEYS.into_iter().enumerate() {
+            let want = Op::Label(lbl_letter(i as u8));
+            assert_eq!(run(&[Key::F, Key::Sst, k]), vec![want]);
+            assert_eq!(run(&[Key::F, Key::Sst, Key::F, k]), vec![want]);
+        }
+        // I is not a label.
+        assert_eq!(
+            run(&[Key::F, Key::Sst, Key::Tan, Key::D1]),
+            vec![Op::Digit(1)]
+        );
+        assert_eq!(run(&[Key::F, Key::Sst, Key::F, Key::Tan]), vec![]);
+        assert_eq!(run(&[Key::F, Key::Sst, Key::Dot, Key::Sqrt]), vec![]);
+    }
+
+    #[test]
+    fn return_run_stop_pause_and_tests() {
+        assert_eq!(run(&[Key::G, Key::Gsb]), vec![Op::Rtn]);
+        assert_eq!(run(&[Key::RunStop]), vec![Op::RunStop]);
+        assert_eq!(run(&[Key::F, Key::RunStop]), vec![Op::Pause]);
+        assert_eq!(run(&[Key::G, Key::Divide]), vec![Op::Test(Test::XLeY)]);
+        assert_eq!(run(&[Key::G, Key::Multiply]), vec![Op::Test(Test::XEqZero)]);
+        let digits = [
+            Key::D0,
+            Key::D1,
+            Key::D2,
+            Key::D3,
+            Key::D4,
+            Key::D5,
+            Key::D6,
+            Key::D7,
+            Key::D8,
+            Key::D9,
+        ];
+        let tests = [
+            Test::XNeZero,
+            Test::XGtZero,
+            Test::XLtZero,
+            Test::XGeZero,
+            Test::XLeZero,
+            Test::XEqY,
+            Test::XNeY,
+            Test::XGtY,
+            Test::XLtY,
+            Test::XGeY,
+        ];
+        for (k, t) in digits.into_iter().zip(tests) {
+            assert_eq!(run(&[Key::G, Key::Subtract, k]), vec![Op::Test(t)]);
+        }
+        assert_eq!(
+            run(&[Key::G, Key::Subtract, Key::Tan, Key::D1]),
+            vec![Op::Digit(1)]
+        );
+        assert_eq!(run(&[Key::G, Key::Subtract, Key::F, Key::D1]), vec![]);
+    }
+
+    #[test]
+    fn flags() {
+        let kinds: [(Key, FlagOp); 3] = [
+            (Key::D4, Op::SetFlag),
+            (Key::D5, Op::ClearFlag),
+            (Key::D6, Op::TestFlag),
+        ];
+        for (key, make) in kinds {
+            assert_eq!(run(&[Key::G, key, Key::D3]), vec![make(FlagArg::Number(3))]);
+            assert_eq!(run(&[Key::G, key, Key::Tan]), vec![make(FlagArg::Indirect)]);
+            assert_eq!(
+                run(&[Key::G, key, Key::F, Key::Tan]),
+                vec![make(FlagArg::Indirect)]
+            );
+            assert_eq!(run(&[Key::G, key, Key::Cos, Key::D1]), vec![Op::Digit(1)]);
+            assert_eq!(run(&[Key::G, key, Key::Dot, Key::D1]), vec![Op::Digit(1)]);
+            assert_eq!(run(&[Key::G, key, Key::F, Key::D1]), vec![]);
+        }
+    }
+
+    #[test]
+    fn exchange_dse_isg() {
+        let kinds: [(Key, RegOp); 3] = [
+            (Key::D4, Op::Exchange),
+            (Key::D5, Op::Dse),
+            (Key::D6, Op::Isg),
+        ];
+        for (key, make) in kinds {
+            assert_eq!(run(&[Key::F, key, Key::D7]), vec![make(reg_n(7))]);
+            assert_eq!(
+                run(&[Key::F, key, Key::Dot, Key::D2]),
+                vec![make(reg_dot(2))]
+            );
+            assert_eq!(
+                run(&[Key::F, key, Key::Tan]),
+                vec![make(RegArg::Direct(Reg::I))]
+            );
+            assert_eq!(run(&[Key::F, key, Key::Cos]), vec![make(RegArg::Indirect)]);
+            assert_eq!(
+                run(&[Key::F, key, Key::F, Key::Tan]),
+                vec![make(RegArg::Direct(Reg::I))]
+            );
+            assert_eq!(
+                run(&[Key::F, key, Key::F, Key::Cos]),
+                vec![make(RegArg::Indirect)]
+            );
+            // Cancelled by an invalid key.
+            assert_eq!(run(&[Key::F, key, Key::Sqrt, Key::D1]), vec![Op::Digit(1)]);
+            assert_eq!(
+                run(&[Key::F, key, Key::Dot, Key::Tan, Key::D1]),
+                vec![Op::Digit(1)]
+            );
+            assert_eq!(run(&[Key::F, key, Key::Dot, Key::Cos]), vec![]);
+            assert_eq!(
+                run(&[Key::F, key, Key::F, Key::D1, Key::D2]),
+                vec![Op::Digit(2)]
+            );
+        }
+    }
+
+    #[test]
+    fn indirect_memory_registers() {
+        assert_eq!(run(&[Key::Sto, Key::Cos]), vec![Op::Sto(RegArg::Indirect)]);
+        assert_eq!(
+            run(&[Key::Sto, Key::F, Key::Cos]),
+            vec![Op::Sto(RegArg::Indirect)]
+        );
+        assert_eq!(run(&[Key::Rcl, Key::Cos]), vec![Op::Rcl(RegArg::Indirect)]);
+        assert_eq!(
+            run(&[Key::Sto, Key::Multiply, Key::Cos]),
+            vec![Op::StoArith(ArithOp::Mul, RegArg::Indirect)]
+        );
+        assert_eq!(
+            run(&[Key::Rcl, Key::Divide, Key::F, Key::Cos]),
+            vec![Op::RclArith(ArithOp::Div, RegArg::Indirect)]
+        );
+        // Not after a dot.
+        assert_eq!(
+            run(&[Key::Sto, Key::Dot, Key::Cos, Key::D1]),
+            vec![Op::Digit(1)]
+        );
+    }
+
+    #[test]
+    fn dim_and_recall_dim() {
+        assert_eq!(run(&[Key::F, Key::Sin, Key::Cos]), vec![Op::DimRegisters]);
+        assert_eq!(
+            run(&[Key::F, Key::Sin, Key::F, Key::Cos]),
+            vec![Op::DimRegisters]
+        );
+        assert_eq!(
+            run(&[Key::F, Key::Sin, Key::D1, Key::D2]),
+            vec![Op::Digit(2)]
+        );
+        assert_eq!(run(&[Key::F, Key::Sin, Key::Sqrt]), vec![]);
+        assert_eq!(run(&[Key::Rcl, Key::Sin, Key::Cos]), vec![Op::RclDim]);
+        assert_eq!(
+            run(&[Key::Rcl, Key::F, Key::Sin, Key::Cos]),
+            vec![Op::RclDim]
+        );
+        assert_eq!(
+            run(&[Key::Rcl, Key::Sin, Key::F, Key::Cos]),
+            vec![Op::RclDim]
+        );
+        assert_eq!(
+            run(&[Key::Rcl, Key::Sin, Key::Tan, Key::D1]),
+            vec![Op::Digit(1)]
+        );
+        // Not with an operator, a dot or STO.
+        assert_eq!(
+            run(&[Key::Rcl, Key::Add, Key::Sin, Key::Cos]),
+            vec![Op::Monadic(MonadicFn::Cos)]
+        );
+        assert_eq!(
+            run(&[Key::Rcl, Key::Dot, Key::Sin, Key::Cos]),
+            vec![Op::Monadic(MonadicFn::Cos)]
+        );
+        assert_eq!(
+            run(&[Key::Sto, Key::Sin, Key::Cos]),
+            vec![Op::Monadic(MonadicFn::Cos)]
+        );
+    }
+
+    #[test]
+    fn indirect_formats() {
+        assert_eq!(
+            run(&[Key::F, Key::D7, Key::Tan]),
+            vec![Op::IndirectFormat(FormatKind::Fix)]
+        );
+        assert_eq!(
+            run(&[Key::F, Key::D8, Key::Tan]),
+            vec![Op::IndirectFormat(FormatKind::Sci)]
+        );
+        assert_eq!(
+            run(&[Key::F, Key::D9, Key::F, Key::Tan]),
+            vec![Op::IndirectFormat(FormatKind::Eng)]
+        );
+        assert_eq!(
+            run(&[Key::F, Key::D7, Key::Cos, Key::D1]),
+            vec![Op::Digit(1)]
+        );
+        assert_eq!(run(&[Key::F, Key::D7, Key::F, Key::D1]), vec![]);
+    }
+
+    #[test]
+    fn non_programmable_keys() {
+        assert_eq!(run(&[Key::G, Key::RunStop]), vec![Op::ProgramMode]);
+        assert_eq!(run(&[Key::Sst]), vec![Op::SingleStep]);
+        assert_eq!(run(&[Key::G, Key::Sst]), vec![Op::BackStep]);
+        assert_eq!(run(&[Key::G, Key::Rcl]), vec![Op::MemoryStatus]);
+        assert_eq!(run(&[Key::F, Key::RollDown]), vec![Op::ClearProgram]);
+        assert_eq!(run(&[Key::F, Key::Rcl]), vec![Op::UserMode]);
+        // f with the A-E keys is still unmapped.
+        assert_eq!(run(&[Key::F, Key::Sqrt, Key::Enter]), vec![Op::Enter]);
+    }
+
+    #[test]
+    fn gold_flag_and_on() {
+        let mut p = Parser::default();
+        p.feed(Key::Gto);
+        p.feed(Key::F);
+        assert!(p.awaiting_gold_argument());
+        p.feed(Key::On);
+        assert!(!p.awaiting_gold_argument());
+        assert!(p.is_idle());
+        assert_eq!(run(&[Key::Gto, Key::On, Key::D1]), vec![Op::Digit(1)]);
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn tampered_line_state_is_rejected() {
+        let mut p = Parser::default();
+        p.feed(Key::Gto);
+        p.feed(Key::Chs);
+        let json = serde_json::to_string(&p).unwrap();
+        assert_eq!(serde_json::from_str::<Parser>(&json).unwrap(), p);
+        for bad in [
+            r#""Line":{"digits":0,"value":60000}"#,
+            r#""Line":{"digits":255,"value":0}"#,
+            r#""Line":{"digits":3,"value":0}"#,
+            r#""Line":{"digits":1,"value":100}"#,
+        ] {
+            let tampered = json.replace(r#""Line":{"digits":0,"value":0}"#, bad);
+            assert_ne!(tampered, json);
+            assert!(serde_json::from_str::<Parser>(&tampered).is_err(), "{bad}");
+        }
     }
 }
