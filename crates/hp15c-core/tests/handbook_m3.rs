@@ -1,0 +1,327 @@
+//! Register, flag and loop-counter operations checked against the HP-15C Owner's
+//! Handbook. Page numbers are the printed ones.
+
+mod common;
+
+use common::{assert_display, assert_stack, reg};
+use hp15c_core::{Calculator, Error};
+
+/// The value of data register `n` in indirect numbering.
+#[track_caller]
+fn num(calc: &Calculator, n: u8) -> f64 {
+    calc.register_by_number(n)
+        .expect("register exists")
+        .to_f64()
+}
+
+/// Presses `keys` and asserts that an error was shown, then clears it.
+#[track_caller]
+fn assert_error(calc: &mut Calculator, keys: &str, error: u8) {
+    assert_display(calc, keys, &format!("Error {error}"));
+    // The next key only clears the error.
+    calc.press_keys("ENTER").unwrap();
+}
+
+/// Like [`assert_error`] for keys that enter no digits, and checks that the stack is
+/// unchanged.
+#[track_caller]
+fn assert_op_error(calc: &mut Calculator, keys: &str, error: u8) {
+    let stack = [calc.x(), calc.y(), calc.z(), calc.t()];
+    assert_display(calc, keys, &format!("Error {error}"));
+    assert_eq!(
+        [calc.x(), calc.y(), calc.z(), calc.t()],
+        stack,
+        "after `{keys}`"
+    );
+    calc.press_keys("ENTER").unwrap();
+}
+
+/// DIM (i) and RCL DIM (i), pp. 76-77 and p. 216.
+#[test]
+fn dim_examples() {
+    let mut c = Calculator::new();
+    assert_eq!(c.highest_register(), 19);
+    assert_display(&mut c, "6 0 f SIN COS", "60.0000");
+    assert_eq!(c.highest_register(), 60);
+    assert_display(&mut c, "1 f SIN COS", "1.0000");
+    assert_eq!(c.highest_register(), 1);
+    // R1 and R0 are allocated; R2 is not.
+    assert_display(&mut c, "5 STO 1", "5.0000");
+    assert_op_error(&mut c, "STO 2", 3);
+    assert_display(&mut c, "1 9 f SIN COS", "19.0000");
+    assert_display(&mut c, "RCL SIN COS", "19.0000");
+    assert_stack(&c, [19.0, 19.0, 5.0, 1.0]);
+    assert_eq!(c.highest_register(), 19);
+    // A value of less than 1 allocates R1 (p. 216); above 65 is Error 10.
+    assert_display(&mut c, "0 f SIN COS", "0.0000");
+    assert_eq!(c.highest_register(), 1);
+    assert_display(&mut c, "6 5 f SIN COS", "65.0000");
+    assert_eq!(c.highest_register(), 65);
+    assert_error(&mut c, "6 6 f SIN COS", 10);
+    assert_eq!(c.highest_register(), 65);
+    assert_error(&mut c, "1 EEX 1 0 f SIN COS", 10);
+    // Only the integer part counts, and a negative value gives 1.
+    assert_display(&mut c, "3 0 . 9 f SIN COS", "30.9000");
+    assert_eq!(c.highest_register(), 30);
+    assert_display(&mut c, "5 CHS f SIN COS", "-5.0000");
+    assert_eq!(c.highest_register(), 1);
+}
+
+/// DIM (i) reads X, not I, and keeps the stack and LASTx.
+#[test]
+fn dim_uses_x_and_keeps_stack() {
+    let mut c = Calculator::new();
+    c.press_keys("4 0 STO TAN 7 ENTER 2 5").unwrap();
+    c.press_keys("f SIN COS").unwrap();
+    assert_eq!(c.highest_register(), 25);
+    assert_stack(&c, [25.0, 7.0, 40.0, 0.0]);
+    assert_eq!(c.index_register().to_f64(), 40.0);
+}
+
+/// Shrinking discards registers and growing adds zeros (p. 217).
+#[test]
+fn dim_shrink_and_grow() {
+    let mut c = Calculator::new();
+    c.press_keys("3 0 f SIN COS 9 STO TAN 8 STO COS").unwrap();
+    c.press_keys("5 STO 5").unwrap();
+    assert_eq!(c.highest_register(), 30);
+    c.press_keys("1 0 f SIN COS").unwrap();
+    assert_eq!(c.register_by_number(30), Err(Error::ImproperRegister));
+    assert_eq!(c.register_by_number(11), Err(Error::ImproperRegister));
+    assert_eq!(num(&c, 9), 8.0);
+    c.press_keys("4 0 f SIN COS").unwrap();
+    assert_eq!(num(&c, 30), 0.0);
+    assert_eq!(num(&c, 9), 8.0);
+    assert_eq!(reg(&c, 5, false), 5.0);
+}
+
+/// Direct registers above dd are Error 3 too (p. 217).
+#[test]
+fn direct_registers_follow_dim() {
+    let mut c = Calculator::new();
+    c.press_keys("1 0 f SIN COS").unwrap();
+    assert_error(&mut c, "7 STO . 5", 3);
+    assert_op_error(&mut c, "RCL . 5", 3);
+    assert_op_error(&mut c, "f 4 . 5", 3);
+    assert_op_error(&mut c, "STO + . 5", 3);
+    assert_op_error(&mut c, "f 6 . 5", 3);
+    assert!(c.register(hp15c_core::Reg::dotted(5).unwrap()).is_err());
+    assert_display(&mut c, "7 STO . 0", "7.0000");
+    assert_eq!(c.register_by_number(10).map(|r| r.to_f64()), Ok(7.0));
+}
+
+/// CLEAR REG zeroes R0 to Rdd and I but leaves dd (p. 76).
+#[test]
+fn clear_reg_keeps_dd() {
+    let mut c = Calculator::new();
+    c.press_keys("3 0 f SIN COS 5 STO TAN 2 0 STO TAN 9 STO COS")
+        .unwrap();
+    assert_eq!(num(&c, 20), 9.0);
+    c.press_keys("f x<>y").unwrap();
+    assert_eq!(c.highest_register(), 30);
+    assert_eq!(num(&c, 20), 0.0);
+    assert_eq!(c.index_register().to_f64(), 0.0);
+}
+
+/// Storing, recalling, exchanging and register arithmetic through I and (i), pp. 111-112.
+#[test]
+fn section_10_register_examples() {
+    let mut c = Calculator::new();
+    // Storing and recalling (p. 111).
+    c.press_keys("f x<>y").unwrap();
+    assert_display(&mut c, "1 2 . 3 4 5 6 STO TAN", "12.3456");
+    assert_display(&mut c, "7 sqrt", "2.6458");
+    assert_display(&mut c, "STO COS", "2.6458");
+    assert_display(&mut c, "RCL TAN", "12.3456");
+    assert_display(&mut c, "RCL COS", "2.6458");
+    assert_display(&mut c, "f 4 . 2", "2.6458");
+    // Exchanging the X-register (p. 112).
+    assert_display(&mut c, "f 4 TAN", "12.3456");
+    assert_display(&mut c, "RCL TAN", "2.6458");
+    assert_display(&mut c, "f 4 COS", "0.0000");
+    assert_display(&mut c, "RCL COS", "2.6458");
+    assert_display(&mut c, "f 4 2", "2.6458");
+    // Storage register arithmetic (p. 112).
+    assert_display(&mut c, "1 0 STO + TAN", "10.0000");
+    assert_display(&mut c, "RCL TAN", "12.6458");
+    assert_display(&mut c, "g EEX STO / COS", "3.1416");
+    assert_display(&mut c, "RCL COS", "0.8422");
+    assert_display(&mut c, "f 4 . 2", "0.8422");
+}
+
+/// x⇄ leaves LASTx alone and swaps with I.
+#[test]
+fn exchange_keeps_last_x() {
+    let mut c = Calculator::new();
+    c.press_keys("2 ENTER 3 + 7 STO TAN 9 f 4 TAN").unwrap();
+    assert_eq!(c.last_x().to_f64(), 3.0);
+    assert_eq!(c.x().to_f64(), 7.0);
+    assert_eq!(c.index_register().to_f64(), 9.0);
+}
+
+/// Indirect addressing reaches R20 to R65 and uses |integer part of I|.
+#[test]
+fn indirect_numbering() {
+    let mut c = Calculator::new();
+    c.press_keys("6 5 f SIN COS").unwrap();
+    c.press_keys("6 5 . 9 CHS STO TAN 4 2 STO COS").unwrap();
+    assert_eq!(num(&c, 65), 42.0);
+    assert_eq!(c.register_by_number(66), Err(Error::ImproperRegister));
+    c.press_keys("1 5 STO TAN 1 STO + COS RCL COS").unwrap();
+    assert_stack(&c, [1.0, 1.0, 15.0, 42.0]);
+    assert_eq!(reg(&c, 5, true), 1.0);
+    // I = 0.9 addresses R0.
+    c.press_keys("0 . 9 STO TAN 5 STO COS").unwrap();
+    assert_eq!(reg(&c, 0, false), 5.0);
+}
+
+/// An (i) beyond dd or beyond 65 is Error 3.
+#[test]
+fn indirect_errors() {
+    let mut c = Calculator::new();
+    c.press_keys("2 0 STO TAN").unwrap();
+    assert_op_error(&mut c, "RCL COS", 3);
+    assert_op_error(&mut c, "STO COS", 3);
+    assert_op_error(&mut c, "f 4 COS", 3);
+    assert_op_error(&mut c, "RCL * COS", 3);
+    assert_op_error(&mut c, "STO - COS", 3);
+    assert_op_error(&mut c, "f 5 COS", 3);
+    assert_op_error(&mut c, "f 6 COS", 3);
+    c.press_keys("6 6 STO TAN 6 5 f SIN COS").unwrap();
+    assert_op_error(&mut c, "RCL COS", 3);
+    c.press_keys("1 EEX 1 0 STO TAN").unwrap();
+    assert_op_error(&mut c, "RCL COS", 3);
+    // A failed register arithmetic leaves the register alone.
+    c.press_keys("1 9 f SIN COS 5 STO 3 2 0 STO TAN 2 ENTER")
+        .unwrap();
+    assert_error(&mut c, "STO / COS", 3);
+    assert_eq!(reg(&c, 3, false), 5.0);
+}
+
+/// ISG and DSE loop sequences, p. 111.
+#[test]
+fn isg_and_dse_sequences() {
+    let mut c = Calculator::new();
+    c.press_keys("0 . 0 0 6 0 2 STO 2").unwrap();
+    for expected in [2.00602, 4.00602, 6.00602, 8.00602] {
+        c.press_keys("f 6 2").unwrap();
+        assert_eq!(reg(&c, 2, false), expected);
+    }
+    c.press_keys("6 . 0 0 0 0 2 STO . 2").unwrap();
+    for expected in [4.00002, 2.00002, 0.00002] {
+        c.press_keys("f 5 . 2").unwrap();
+        assert_eq!(reg(&c, 2, true), expected);
+    }
+    // The stack is untouched.
+    assert_stack(&c, [6.00002, 0.00602, 0.0, 0.0]);
+}
+
+/// ISG and DSE through I and (i), and with a default step (p. 116).
+#[test]
+fn isg_and_dse_indirect() {
+    let mut c = Calculator::new();
+    // The control number in I itself; yy = 0 steps by 1.
+    c.press_keys("3 . 0 1 STO TAN f 6 TAN").unwrap();
+    assert_eq!(c.index_register().to_f64(), 4.01);
+    // Through (i): I = 25 addresses R25.
+    c.press_keys("3 0 f SIN COS 2 5 STO TAN 2 . 0 0 5 0 3 STO COS")
+        .unwrap();
+    c.press_keys("f 5 COS").unwrap();
+    assert_eq!(num(&c, 25), -1.00503);
+    assert_eq!(c.index_register().to_f64(), 25.0);
+}
+
+/// A counter that crosses zero moves the fraction to the new sign.
+#[test]
+fn isg_and_dse_cross_zero() {
+    let mut c = Calculator::new();
+    c.press_keys("1 . 0 0 5 0 1 CHS STO 1 f 6 1").unwrap();
+    assert_eq!(reg(&c, 1, false), 0.00501);
+    c.press_keys("f 5 1").unwrap();
+    assert_eq!(reg(&c, 1, false), -1.00501);
+    c.press_keys("f 5 1").unwrap();
+    assert_eq!(reg(&c, 1, false), -2.00501);
+    c.press_keys("f 6 1 f 6 1").unwrap();
+    assert_eq!(reg(&c, 1, false), 0.00501);
+}
+
+/// Indirect flags, p. 109.
+#[test]
+fn indirect_flags() {
+    let mut c = Calculator::new();
+    c.press_keys("3 STO TAN").unwrap();
+    c.press_keys("g 4 TAN").unwrap();
+    assert!(!c.display().blinking);
+    // Flag 9 through I is the overflow flag.
+    c.press_keys("9 . 5 STO TAN g 4 TAN").unwrap();
+    assert!(c.display().blinking);
+    c.press_keys("9 CHS STO TAN g 5 TAN").unwrap();
+    assert!(!c.display().blinking);
+    // F? from the keyboard does nothing visible.
+    assert_display(&mut c, "g 6 TAN", "-9.0000");
+    // SF 9 and CF 9 directly.
+    c.press_keys("g 4 9").unwrap();
+    assert!(c.display().blinking);
+    c.press_keys("g 5 9").unwrap();
+    assert!(!c.display().blinking);
+}
+
+/// A flag number above 9 in I is Error 6.
+#[test]
+fn indirect_flag_errors() {
+    let mut c = Calculator::new();
+    c.press_keys("1 0 STO TAN").unwrap();
+    assert_op_error(&mut c, "g 4 TAN", 6);
+    assert_op_error(&mut c, "g 5 TAN", 6);
+    assert_op_error(&mut c, "g 6 TAN", 6);
+    c.press_keys("1 EEX 1 5 STO TAN").unwrap();
+    assert_op_error(&mut c, "g 4 TAN", 6);
+}
+
+/// FIX I, SCI I and ENG I take n from I and clamp it to 0 to 9, p. 116.
+#[test]
+fn indirect_format_clamps() {
+    // Sets I, then shows 1/3 in the format named by `format`.
+    let show = |i: &str, format: &str| {
+        let mut c = Calculator::new();
+        c.press_keys(&format!("{i} STO TAN 1 ENTER 3 / {format} TAN"))
+            .unwrap();
+        c.display().text
+    };
+    assert_eq!(show("2 . 9", "f 7"), "0.33");
+    assert_eq!(show("2 . 9", "f 8"), "3.33 -01");
+    assert_eq!(show("2 . 9", "f 9"), "333. -03");
+    assert_eq!(show("0", "f 7"), "3. -01");
+    // Below zero acts as 0 (FIX 0) and above 9 acts as 9.
+    assert_eq!(show("5 CHS", "f 7"), "3. -01");
+    assert_eq!(show("0 . 5 CHS", "f 7"), "3. -01");
+    assert_eq!(show("9", "f 7"), "0.333333333");
+    assert_eq!(show("1 5", "f 7"), "0.333333333");
+    assert_eq!(show("1 EEX 1 2", "f 7"), "0.333333333");
+    assert_eq!(show("1 5", "f 8"), show("9", "f 8"));
+    assert_eq!(show("5 CHS", "f 8"), show("0", "f 8"));
+}
+
+/// The statistics registers R2 to R7 need dd of at least 7 (p. 49): every statistics
+/// operation is Error 3 and changes nothing.
+#[test]
+fn statistics_need_r7() {
+    // S+, S-, x-bar, s, L.R., y-hat r and CLEAR SIGMA.
+    for keys in ["S+", "g S+", "g 0", "g .", "f S+", "f .", "f GSB"] {
+        let mut c = Calculator::new();
+        c.press_keys("1 ENTER 2 S+ 3 ENTER 4 5 f SIN COS 6 f SIN COS")
+            .unwrap();
+        let stack = [c.x(), c.y(), c.z(), c.t()];
+        let last_x = c.last_x();
+        assert_display(&mut c, keys, "Error 3");
+        assert_eq!([c.x(), c.y(), c.z(), c.t()], stack, "after `{keys}`");
+        assert_eq!(c.last_x(), last_x, "after `{keys}`");
+    }
+    // With R7 allocated they work, and the sums survived the resize.
+    let mut c = Calculator::new();
+    c.press_keys("1 ENTER 2 S+ 3 ENTER 4 5 f SIN COS 7 f SIN COS")
+        .unwrap();
+    assert_eq!(reg(&c, 2, false), 1.0);
+    c.press_keys("5 ENTER 6 S+").unwrap();
+    assert_eq!(reg(&c, 2, false), 2.0);
+}

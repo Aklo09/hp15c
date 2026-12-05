@@ -11,6 +11,9 @@ Check these against a real HP-15C or the Owner's Handbook (see [reference.md](re
 - Digit entry: whether EEX after more than 7 typed digits shows them all.
 - Digit entry: whether f CLEAR PREFIX ends it.
 - Whether the HYP prefix lights an annunciator.
+- ISG and DSE on a negative control number with a zero integer part, such as −0.00501.
+- Whether x̄, s, L.R. and ŷ,r give Error 3 when R7 is not allocated (`dd` below 7).
+- Whether registers added by DIM (i) hold zero.
 
 Known limits:
 - RAD trig for |x| ≥ 10⁸ uses plain `f64`, so the last digits can be wrong there. Documented in `math/sci.rs` (`sin_cos`).

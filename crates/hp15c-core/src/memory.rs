@@ -1,11 +1,8 @@
-//! Data storage registers.
+//! Data storage registers: R0 to R9, R.0 to R.9, R20 to R65 and I.
 
 use crate::error::Error;
 use crate::number::Real;
 use std::fmt;
-
-/// Number of directly addressable registers: R0 to R9 and R.0 to R.9.
-const DIRECT_REGISTERS: usize = 20;
 
 /// Number of statistics registers (R2 to R7).
 pub const STAT_COUNT: usize = 6;
@@ -46,11 +43,29 @@ impl Reg {
     /// The index register I.
     pub const I: Reg = Reg(INDEX_ID);
 
-    /// Position in the register array: `n` for `Rn`, `10 + n` for `R.n`. For I this is
-    /// 20, one past the array; use [`Memory::get`] rather than indexing.
+    /// Internal number: `n` for `Rn`, `10 + n` for `R.n`, which is also the register's
+    /// number in indirect numbering. I is 20, which is the indirect number of R20, not
+    /// of I, so use [`Memory::get`] rather than treating this as a register number.
     pub fn index(self) -> usize {
         usize::from(self.0)
     }
+
+    /// Which kind of register this is, with its digit.
+    pub(crate) fn kind(self) -> RegKind {
+        match self.0 {
+            INDEX_ID => RegKind::Index,
+            n if n >= 10 => RegKind::Dotted(n - 10),
+            n => RegKind::Numbered(n),
+        }
+    }
+}
+
+/// The kind of a [`Reg`], with the digit `n` of `Rn` or `R.n`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RegKind {
+    Numbered(u8),
+    Dotted(u8),
+    Index,
 }
 
 impl fmt::Display for Reg {
@@ -66,19 +81,90 @@ impl fmt::Display for Reg {
     }
 }
 
-/// The storage registers R0 to R9 and R.0 to R.9, and the index register I.
+/// Where a register operand points: the index register I, or a data register by its
+/// number in indirect numbering (0 to 9 are R0 to R9, 10 to 19 are R.0 to R.9, 20 to 65
+/// are R20 to R65).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Slot {
+    /// The index register I.
+    Index,
+    /// A data register by its indirect number. It may be above the highest allocated one.
+    Number(u8),
+}
+
+impl From<Reg> for Slot {
+    fn from(reg: Reg) -> Slot {
+        match reg.kind() {
+            RegKind::Index => Slot::Index,
+            RegKind::Numbered(n) => Slot::Number(n),
+            RegKind::Dotted(n) => Slot::Number(n + 10),
+        }
+    }
+}
+
+/// The highest data register number the calculator can allocate (R65).
+pub const MAX_HIGHEST: u8 = 65;
+
+/// The highest data register after reset: R.9.
+const DEFAULT_HIGHEST: u8 = 19;
+
+/// The data registers and the index register I.
+///
+/// Data registers are numbered 0 to `dd` in indirect numbering: 0 to 9 are R0 to R9, 10
+/// to 19 are R.0 to R.9, and 20 to 65 are R20 to R65. `dd` is the highest allocated
+/// register, 1 to 65, and starts at 19. Reading or writing a register above `dd` is
+/// [`Error::ImproperRegister`]. I always exists.
+///
+/// With the `serde` feature, deserializing fails if `dd` is outside 1 to 65 or the
+/// number of stored registers is not `dd + 1`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "MemoryRepr"))]
 pub struct Memory {
-    registers: [Real; DIRECT_REGISTERS],
+    /// Registers 0 to `highest`, so its length is `highest + 1`.
+    registers: Vec<Real>,
     index: Real,
+    highest: u8,
+}
+
+/// The shape of [`Memory`] before its sizes are checked.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+struct MemoryRepr {
+    registers: Vec<Real>,
+    index: Real,
+    highest: u8,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<MemoryRepr> for Memory {
+    type Error = String;
+
+    fn try_from(v: MemoryRepr) -> Result<Self, String> {
+        if !(1..=MAX_HIGHEST).contains(&v.highest) {
+            return Err(format!("invalid highest register {}", v.highest));
+        }
+        if v.registers.len() != usize::from(v.highest) + 1 {
+            return Err(format!(
+                "{} registers stored, but the highest register is {}",
+                v.registers.len(),
+                v.highest
+            ));
+        }
+        Ok(Memory {
+            registers: v.registers,
+            index: v.index,
+            highest: v.highest,
+        })
+    }
 }
 
 impl Default for Memory {
     fn default() -> Self {
         Memory {
-            registers: [Real::ZERO; DIRECT_REGISTERS],
+            registers: vec![Real::ZERO; usize::from(DEFAULT_HIGHEST) + 1],
             index: Real::ZERO,
+            highest: DEFAULT_HIGHEST,
         }
     }
 }
@@ -88,46 +174,92 @@ impl Memory {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::ImproperRegister`] if the register does not exist.
+    /// Returns [`Error::ImproperRegister`] if the register is above the highest
+    /// allocated one.
     pub fn get(&self, reg: Reg) -> Result<Real, Error> {
-        if reg == Reg::I {
-            return Ok(self.index);
-        }
-        self.registers
-            .get(reg.index())
-            .copied()
-            .ok_or(Error::ImproperRegister)
+        self.read(reg.into())
     }
 
     /// Writes a register.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::ImproperRegister`] if the register does not exist.
+    /// Returns [`Error::ImproperRegister`] if the register is above the highest
+    /// allocated one.
     pub fn set(&mut self, reg: Reg, value: Real) -> Result<(), Error> {
-        if reg == Reg::I {
-            self.index = value;
-            return Ok(());
+        self.write(reg.into(), value)
+    }
+
+    /// Reads a register by slot. Fails with [`Error::ImproperRegister`] above `dd`.
+    pub(crate) fn read(&self, slot: Slot) -> Result<Real, Error> {
+        match slot {
+            Slot::Index => Ok(self.index),
+            Slot::Number(n) => self
+                .registers
+                .get(usize::from(n))
+                .copied()
+                .ok_or(Error::ImproperRegister),
         }
-        let slot = self
-            .registers
-            .get_mut(reg.index())
-            .ok_or(Error::ImproperRegister)?;
-        *slot = value;
+    }
+
+    /// Writes a register by slot. Fails with [`Error::ImproperRegister`] above `dd`.
+    pub(crate) fn write(&mut self, slot: Slot, value: Real) -> Result<(), Error> {
+        let target = match slot {
+            Slot::Index => &mut self.index,
+            Slot::Number(n) => self
+                .registers
+                .get_mut(usize::from(n))
+                .ok_or(Error::ImproperRegister)?,
+        };
+        *target = value;
+        Ok(())
+    }
+
+    /// The highest allocated data register, `dd` (1 to 65).
+    pub fn highest(&self) -> u8 {
+        self.highest
+    }
+
+    /// Sets the highest allocated data register to `dd`. Registers above `dd` are
+    /// discarded and new ones start at zero.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InsufficientMemory`] if `dd` is above 65. A `dd` of 0 is treated
+    /// as 1.
+    pub fn resize(&mut self, dd: u8) -> Result<(), Error> {
+        if dd > MAX_HIGHEST {
+            return Err(Error::InsufficientMemory);
+        }
+        let dd = dd.max(1);
+        self.registers.resize(usize::from(dd) + 1, Real::ZERO);
+        self.highest = dd;
         Ok(())
     }
 
     /// The statistics registers R2 to R7 (n, Σx, Σx², Σy, Σy², Σxy), in that order.
-    pub fn statistics(&self) -> [Real; STAT_COUNT] {
-        let [_, _, r2, r3, r4, r5, r6, r7, ..] = self.registers;
-        [r2, r3, r4, r5, r6, r7]
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::ImproperRegister`] if R7 is not allocated.
+    pub fn statistics(&self) -> Result<[Real; STAT_COUNT], Error> {
+        match self.registers.get(2..8) {
+            Some(&[r2, r3, r4, r5, r6, r7]) => Ok([r2, r3, r4, r5, r6, r7]),
+            _ => Err(Error::ImproperRegister),
+        }
     }
 
     /// Overwrites the statistics registers R2 to R7.
-    pub fn set_statistics(&mut self, values: [Real; STAT_COUNT]) {
-        let [_, _, r2, r3, r4, r5, r6, r7, ..] = &mut self.registers;
-        let [n, sx, sx2, sy, sy2, sxy] = values;
-        (*r2, *r3, *r4, *r5, *r6, *r7) = (n, sx, sx2, sy, sy2, sxy);
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::ImproperRegister`] if R7 is not allocated.
+    pub fn set_statistics(&mut self, values: [Real; STAT_COUNT]) -> Result<(), Error> {
+        self.registers
+            .get_mut(2..8)
+            .ok_or(Error::ImproperRegister)?
+            .copy_from_slice(&values);
+        Ok(())
     }
 
     /// The index register I.
@@ -135,9 +267,10 @@ impl Memory {
         self.index
     }
 
-    /// Sets all registers, including I, to zero.
+    /// Sets all registers R0 to R`dd`, and I, to zero. `dd` is unchanged.
     pub fn clear(&mut self) {
-        *self = Memory::default();
+        self.registers.fill(Real::ZERO);
+        self.index = Real::ZERO;
     }
 }
 
@@ -167,13 +300,45 @@ mod tests {
         let mut stats = [Real::ZERO; STAT_COUNT];
         stats[0] = v;
         stats[5] = v;
-        m.set_statistics(stats);
+        m.set_statistics(stats).unwrap();
         assert_eq!(m.get(Reg::numbered(2).unwrap()).unwrap(), v);
         assert_eq!(m.get(Reg::numbered(7).unwrap()).unwrap(), v);
-        assert_eq!(m.statistics(), stats);
+        assert_eq!(m.statistics(), Ok(stats));
         m.clear();
         assert_eq!(m.index_register(), Real::ZERO);
         assert_eq!(m.get(reg).unwrap(), Real::ZERO);
+    }
+
+    #[test]
+    fn resize_keeps_and_zeroes() {
+        let mut m = Memory::default();
+        assert_eq!(m.highest(), 19);
+        m.write(Slot::Number(19), Real::ONE).unwrap();
+        m.resize(10).unwrap();
+        assert_eq!(m.read(Slot::Number(19)), Err(Error::ImproperRegister));
+        assert_eq!(m.statistics().map(|s| s[0]), Ok(Real::ZERO));
+        m.resize(30).unwrap();
+        assert_eq!(m.read(Slot::Number(19)), Ok(Real::ZERO));
+        m.resize(0).unwrap();
+        assert_eq!(m.highest(), 1);
+        assert_eq!(m.statistics(), Err(Error::ImproperRegister));
+        assert_eq!(m.resize(66), Err(Error::InsufficientMemory));
+        assert_eq!(m.highest(), 1);
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn deserialize_rejects_inconsistent_memory() {
+        let m = Memory::default();
+        let json = serde_json::to_string(&m).unwrap();
+        assert_eq!(serde_json::from_str::<Memory>(&json).unwrap(), m);
+        let bad_dd = json.replace("\"highest\":19", "\"highest\":20");
+        assert_ne!(bad_dd, json);
+        assert!(serde_json::from_str::<Memory>(&bad_dd).is_err());
+        for dd in ["0", "66", "255"] {
+            let bad = json.replace("\"highest\":19", &format!("\"highest\":{dd}"));
+            assert!(serde_json::from_str::<Memory>(&bad).is_err(), "dd {dd}");
+        }
     }
 
     #[cfg(feature = "serde")]

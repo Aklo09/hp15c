@@ -9,7 +9,8 @@
 //! 3. [`Calculator`] executes the `Op` on its stack, registers and flags.
 //!
 //! It supports number entry, the stack, the four arithmetic operations,
-//! storage registers, FIX/SCI/ENG display, the DEG/RAD/GRAD mode setting, and the
+//! storage registers (R0 to R65, direct and indirect through I, with `DIM (i)`), flags,
+//! ISG and DSE, FIX/SCI/ENG display, the DEG/RAD/GRAD mode setting, and the
 //! scientific, conversion, probability and statistics functions. The functions
 //! themselves live in [`math`] and do not depend on [`Calculator`].
 
@@ -41,18 +42,10 @@ use entry::Entry;
 use flags::Flags;
 use math::prob::Rng;
 use math::stats::Sums;
-use memory::Memory;
+use memory::{Memory, Slot};
 use number::Arith;
 use parser::{Parser, Prefix};
 use stack::Stack;
-
-/// The register named by `arg`. Indirect addressing through I is not executed yet.
-fn direct(arg: RegArg) -> Result<Reg, Error> {
-    match arg {
-        RegArg::Direct(reg) => Ok(reg),
-        RegArg::Indirect => Err(Error::ImproperRegister),
-    }
-}
 
 /// An HP-15C calculator.
 ///
@@ -202,9 +195,44 @@ impl Calculator {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::ImproperRegister`] if the register does not exist.
+    /// Returns [`Error::ImproperRegister`] if the register is above the highest
+    /// allocated one ([`Calculator::highest_register`]).
     pub fn register(&self, reg: Reg) -> Result<Real, Error> {
         self.memory.get(reg)
+    }
+
+    /// The contents of data register `n` in indirect numbering: 0 to 9 are R0 to R9, 10
+    /// to 19 are R.0 to R.9, and 20 to 65 are R20 to R65.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::ImproperRegister`] if `n` is above 65 or above the highest
+    /// allocated register.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Calculator, Error};
+    ///
+    /// let mut calc = Calculator::new();
+    /// // 20 STO I, then 7 STO (i): R20 is not allocated yet.
+    /// calc.press_keys("2 0 STO TAN 7 STO COS").unwrap();
+    /// assert_eq!(calc.display().text, "Error 3");
+    /// assert_eq!(calc.register_by_number(20), Err(Error::ImproperRegister));
+    ///
+    /// // 30 DIM (i) allocates R0 to R30, so the same STO (i) now works.
+    /// calc.press_keys("ENTER 3 0 f SIN COS 7 STO COS").unwrap();
+    /// assert_eq!(calc.highest_register(), 30);
+    /// assert_eq!(calc.register_by_number(20).unwrap().to_f64(), 7.0);
+    /// ```
+    pub fn register_by_number(&self, n: u8) -> Result<Real, Error> {
+        self.memory.read(Slot::Number(n))
+    }
+
+    /// The highest allocated data register, `dd` (1 to 65). It starts at 19 (R.9) and
+    /// is changed by `DIM (i)`.
+    pub fn highest_register(&self) -> u8 {
+        self.memory.highest()
     }
 
     /// The index register I.
@@ -288,21 +316,77 @@ impl Calculator {
             Op::RollUp => self.stack.roll_up(),
             Op::ClearX => self.stack.clear_x(),
             Op::LastX => self.stack.recall_last_x(),
-            Op::Sto(reg) => self.memory.set(direct(reg)?, self.stack.x())?,
+            Op::Sto(reg) => {
+                let slot = self.resolve(reg)?;
+                self.memory.write(slot, self.stack.x())?;
+            }
             Op::StoArith(a, reg) => {
-                let reg = direct(reg)?;
-                let result = self.arith(a, self.memory.get(reg)?, self.stack.x())?;
-                self.memory.set(reg, result)?;
+                let slot = self.resolve(reg)?;
+                let result = self.arith(a, self.memory.read(slot)?, self.stack.x())?;
+                self.memory.write(slot, result)?;
             }
             Op::Rcl(reg) => {
-                let reg = direct(reg)?;
-                let value = self.memory.get(reg)?;
+                let slot = self.resolve(reg)?;
+                let value = self.memory.read(slot)?;
                 self.stack.push(value);
             }
             Op::RclArith(a, reg) => {
-                let reg = direct(reg)?;
-                let result = self.arith(a, self.stack.x(), self.memory.get(reg)?)?;
+                let slot = self.resolve(reg)?;
+                let result = self.arith(a, self.stack.x(), self.memory.read(slot)?)?;
                 self.stack.unary_result(result);
+            }
+            Op::Exchange(reg) => {
+                let slot = self.resolve(reg)?;
+                let value = self.memory.read(slot)?;
+                self.memory.write(slot, self.stack.x())?;
+                self.stack.set_x(value);
+            }
+            Op::Isg(reg) => {
+                self.loop_step(reg, true)?;
+            }
+            Op::Dse(reg) => {
+                self.loop_step(reg, false)?;
+            }
+            Op::SetFlag(flag) => {
+                let n = self.flag_number(flag)?;
+                self.flags.put(n, true)?;
+            }
+            Op::ClearFlag(flag) => {
+                let n = self.flag_number(flag)?;
+                self.flags.put(n, false)?;
+            }
+            Op::TestFlag(flag) => {
+                self.flag_is_set(flag)?;
+            }
+            Op::DimRegisters => {
+                let x = self.stack.x().trunc();
+                let dd = if x.is_negative() || x.is_zero() {
+                    1
+                } else {
+                    x.to_integer()
+                        .and_then(|n| u8::try_from(n).ok())
+                        .ok_or(Error::InsufficientMemory)?
+                };
+                self.memory.resize(dd)?;
+            }
+            Op::RclDim => {
+                let dd = Real::from_scaled(false, u64::from(self.memory.highest()), 0);
+                self.stack.push(dd);
+            }
+            Op::IndirectFormat(kind) => {
+                let i = self.memory.index_register().trunc();
+                let digits = if i.is_negative() {
+                    0
+                } else {
+                    i.to_integer()
+                        .and_then(|n| u8::try_from(n.min(9)).ok())
+                        .unwrap_or(9)
+                };
+                self.notation = match kind {
+                    FormatKind::Fix => Notation::Fix(digits),
+                    FormatKind::Sci => Notation::Sci(digits),
+                    FormatKind::Eng => Notation::Eng(digits),
+                };
             }
             Op::Label(_)
             | Op::Gto(_)
@@ -311,15 +395,6 @@ impl Calculator {
             | Op::RunStop
             | Op::Pause
             | Op::Test(_)
-            | Op::SetFlag(_)
-            | Op::ClearFlag(_)
-            | Op::TestFlag(_)
-            | Op::Exchange(_)
-            | Op::Dse(_)
-            | Op::Isg(_)
-            | Op::DimRegisters
-            | Op::RclDim
-            | Op::IndirectFormat(_)
             | Op::GotoLine(_)
             | Op::ProgramMode
             | Op::SingleStep
@@ -378,9 +453,101 @@ impl Calculator {
         Ok(())
     }
 
+    /// The integer part of |I|, saturating at `u64::MAX` for values of 11 or more digits.
+    fn index_magnitude(&self) -> u64 {
+        self.memory
+            .index_register()
+            .abs()
+            .trunc()
+            .to_integer()
+            .unwrap_or(u64::MAX)
+    }
+
+    /// The data register or I that `arg` names. For `(i)` this is the register whose
+    /// number is |integer part of I|.
+    ///
+    /// Whether the register is allocated is checked when it is read or written.
+    fn resolve(&self, arg: RegArg) -> Result<Slot, Error> {
+        match arg {
+            RegArg::Direct(reg) => Ok(reg.into()),
+            RegArg::Indirect => u8::try_from(self.index_magnitude())
+                .ok()
+                .filter(|&n| n <= memory::MAX_HIGHEST)
+                .map(Slot::Number)
+                .ok_or(Error::ImproperRegister),
+        }
+    }
+
+    /// The flag number `arg` names: 0 to 9, or |integer part of I| for `I`.
+    fn flag_number(&self, arg: FlagArg) -> Result<u8, Error> {
+        match arg {
+            FlagArg::Number(n) => Ok(n),
+            FlagArg::Indirect => u8::try_from(self.index_magnitude())
+                .ok()
+                .filter(|&n| n <= 9)
+                .ok_or(Error::ImproperFlag),
+        }
+    }
+
+    /// Whether the flag `arg` names is set. The `F?` test a program uses to decide
+    /// whether to skip the next line.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`Error::ImproperFlag`] if `I` holds a flag number above 9.
+    fn flag_is_set(&self, arg: FlagArg) -> Result<bool, Error> {
+        self.flags.get(self.flag_number(arg)?)
+    }
+
+    /// Runs ISG (`increment`) or DSE on the control number in a register and returns the
+    /// skip condition: for ISG the new counter is above the limit, for DSE it is at or
+    /// below it.
+    ///
+    /// The control number is `±nnnnn.xxxyy`: counter `nnnnn`, limit `xxx` and step `yy`
+    /// (0 means 1). The counter moves by the step, and the register keeps the fractional
+    /// digits, with the sign of the new counter. Nothing changes on error.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`Error::ImproperRegister`] if the register is above the highest
+    /// allocated one, or `(i)` points above 65.
+    fn loop_step(&mut self, reg: RegArg, increment: bool) -> Result<bool, Error> {
+        let slot = self.resolve(reg)?;
+        let control = self.memory.read(slot)?;
+        let counter = control.trunc();
+        let fraction = control.abs().fract();
+        // The first five digits after the point as an integer, from 0 to 99999. Later
+        // digits are kept in the register but do not affect the limit or the step. The
+        // fraction is below 1 and the product is exact, so `to_integer` cannot fail.
+        let digits = fraction
+            .times(Real::from_scaled(false, 100_000, 0))
+            .value
+            .trunc()
+            .to_integer()
+            .ok_or(Error::ImproperMath)?;
+        let limit = Real::from_scaled(false, digits / 100, 0);
+        let step = Real::from_scaled(false, (digits % 100).max(1), 0);
+        let counter = if increment {
+            counter.plus(step).value
+        } else {
+            counter.minus(step).value
+        };
+        let new = if counter.is_negative() {
+            counter.minus(fraction).value
+        } else {
+            counter.plus(fraction).value
+        };
+        self.memory.write(slot, new)?;
+        Ok(if increment {
+            counter > limit
+        } else {
+            counter <= limit
+        })
+    }
+
     /// Runs a statistics operation on R2 to R7. On error nothing has changed.
     fn statistics(&mut self, op: StatFn) -> Result<(), Error> {
-        let sums = Sums::from_array(self.memory.statistics());
+        let sums = Sums::from_array(self.memory.statistics()?);
         let (x, y) = (self.stack.x(), self.stack.y());
         match op {
             StatFn::Add | StatFn::Remove => {
@@ -391,11 +558,12 @@ impl Calculator {
                 };
                 self.flags
                     .set_overflow(self.flags.overflow() || out.overflow);
-                self.memory.set_statistics(out.value.to_array());
+                self.memory.set_statistics(out.value.to_array())?;
                 self.stack.sigma_result(out.value.n);
             }
             StatFn::Clear => {
-                self.memory.set_statistics([Real::ZERO; memory::STAT_COUNT]);
+                self.memory
+                    .set_statistics([Real::ZERO; memory::STAT_COUNT])?;
                 self.stack.clear_stack();
             }
             StatFn::Mean | StatFn::StdDev | StatFn::LinearRegression => {
@@ -457,5 +625,80 @@ impl Calculator {
             self.flags.set_overflow(true);
         }
         Ok(result.value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn real(n: u64) -> Real {
+        Real::from_scaled(false, n, 0)
+    }
+
+    fn slot(n: u8) -> RegArg {
+        RegArg::Direct(Reg::numbered(n).unwrap())
+    }
+
+    #[test]
+    fn loop_step_reports_skip_condition() {
+        let mut c = Calculator::new();
+        // ISG: 0.00602 -> 2.00602 -> ... -> 8.00602 skips (8 > 6).
+        c.memory
+            .set(Reg::numbered(1).unwrap(), Real::from_scaled(false, 602, -5))
+            .unwrap();
+        let skips: Vec<bool> = (0..4)
+            .map(|_| c.loop_step(slot(1), true).unwrap())
+            .collect();
+        assert_eq!(skips, [false, false, false, true]);
+        // DSE: 6.00002 -> 4 -> 2 -> 0 skips (0 <= 0).
+        c.memory
+            .set(
+                Reg::numbered(1).unwrap(),
+                Real::from_scaled(false, 600_002, -5),
+            )
+            .unwrap();
+        let skips: Vec<bool> = (0..3)
+            .map(|_| c.loop_step(slot(1), false).unwrap())
+            .collect();
+        assert_eq!(skips, [false, false, true]);
+        // Digits beyond yy do not change the limit (10) or the step (2).
+        c.memory
+            .set(
+                Reg::numbered(1).unwrap(),
+                Real::from_scaled(false, 10_021, -6),
+            )
+            .unwrap();
+        assert_eq!(c.loop_step(slot(1), true), Ok(false));
+        assert_eq!(
+            c.memory.get(Reg::numbered(1).unwrap()),
+            Ok(Real::from_scaled(false, 2_010_021, -6))
+        );
+        // A missing register fails and changes nothing.
+        c.memory.resize(1).unwrap();
+        assert_eq!(c.loop_step(slot(5), true), Err(Error::ImproperRegister));
+    }
+
+    #[test]
+    fn flag_test_reports_flag() {
+        let mut c = Calculator::new();
+        assert_eq!(c.flag_is_set(FlagArg::Number(3)), Ok(false));
+        c.flags.put(3, true).unwrap();
+        assert_eq!(c.flag_is_set(FlagArg::Number(3)), Ok(true));
+        c.memory.set(Reg::I, real(3)).unwrap();
+        assert_eq!(c.flag_is_set(FlagArg::Indirect), Ok(true));
+        c.memory.set(Reg::I, real(10)).unwrap();
+        assert_eq!(c.flag_is_set(FlagArg::Indirect), Err(Error::ImproperFlag));
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn deserialize_rejects_bad_register_count() {
+        let c = Calculator::new();
+        let json = serde_json::to_string(&c).unwrap();
+        assert!(serde_json::from_str::<Calculator>(&json).is_ok());
+        let bad = json.replace("\"highest\":19", "\"highest\":40");
+        assert_ne!(bad, json);
+        assert!(serde_json::from_str::<Calculator>(&bad).is_err());
     }
 }
