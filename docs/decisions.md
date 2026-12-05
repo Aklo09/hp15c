@@ -17,8 +17,12 @@ Read this before changing number handling, stack behavior or display formatting.
 
 ## Stack and entry
 
-- **Stack lift:** ENTER, CLx, ← (clearing X), Σ+ and Σ− disable lift. FIX/SCI/ENG, STO, DEG/RAD/GRAD, CLEAR PREFIX and CHS during entry are neutral. CHS on a finished number, and every other operation, enable it.
-- **Lift timing:** the lift happens when digit entry starts, so `2 ENTER STO 1 7` overwrites X, and `2 STO 1 7` lifts.
+- **Stack lift** follows Appendix B (pp. 209–211), through `Op::lift_effect()`:
+  - **Disable:** ENTER, CLx, ← (clearing X), Σ+ and Σ−.
+  - **Neutral:** FIX/SCI/ENG, DEG/RAD/GRAD, GTO CHS nnn, SST, BST, MEM, USER, CLEAR PREFIX, CLEAR REG, CLEAR Σ, PSE, R/S and P/R.
+  - **Enable:** every other operation, including STO, RCL and CHS on a finished number.
+  - While a number is being keyed in, the digit-entry keys (digits, `.`, EEX, CHS, ←) leave the flag as it is.
+- **Lift timing:** the lift happens when digit entry starts, so `2 ENTER 7` overwrites X, and `2 ENTER STO 1 7` lifts.
 - **Errors:** an operation that fails shows `Error N` and leaves the stack and registers unchanged. The next key only clears the error.
 - **Flag 9 (overflow blink):** it stays set until ← (which clears only the flag), ON, or CF 9. Other keys run normally and the display keeps blinking. A typed number that clamps sets flag 9 when entry ends.
 - **Register I** is STO/RCL followed by TAN, with or without `f`.
@@ -36,7 +40,7 @@ Read this before changing number handling, stack behavior or display formatting.
 ## Functions
 
 - **x̄, s and L.R.** leave LASTx alone. ŷ,r, Σ+, Σ−, →P and →R set it.
-- **CLEAR Σ** zeroes R2–R7 and X, Y, Z, T, but not LASTx, and enables lift.
+- **CLEAR Σ** zeroes R2–R7 and X, Y, Z, T, but not LASTx. It is neutral for stack lift.
 - **s** of identical values is 0, not an error.
 - **tan at an exact pole** (90°, 270°, 100 grad) overflows: positive for a positive angle, negative for a negative one. *Unverified.*
 - **Py,x and Cy,x** give Error 0 unless both arguments are integers in 0..10¹⁰ with x ≤ y.

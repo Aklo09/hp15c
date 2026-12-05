@@ -249,7 +249,94 @@ pub enum Op {
     UserMode,
 }
 
+/// How an instruction changes the stack-lift flag once it has executed.
+///
+/// The classification follows Appendix B of the HP-15C Owner's Handbook.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum LiftEffect {
+    /// The next number keyed in or recalled is lifted over X.
+    Enable,
+    /// The next number keyed in or recalled overwrites X.
+    Disable,
+    /// The flag keeps the value it had before the instruction.
+    Neutral,
+}
+
 impl Op {
+    /// The effect of this instruction on stack lift, per Appendix B of the HP-15C Owner's
+    /// Handbook.
+    ///
+    /// ENTER, CLx, Σ+, Σ− and `←` disable lift. The display-format and angle settings,
+    /// BST, SST, MEM, USER, CLEAR PREFIX, CLEAR REG, CLEAR Σ, PSE, R/S, P/R and
+    /// GTO CHS nnn leave it as it was. Every other instruction enables it.
+    ///
+    /// While a number is being keyed in, the digit-entry keys leave the flag unchanged
+    /// whatever this returns (Appendix B, footnote); [`Calculator`](crate::Calculator)
+    /// applies that rule.
+    pub fn lift_effect(self) -> LiftEffect {
+        match self {
+            Op::Enter | Op::ClearX | Op::Backspace => LiftEffect::Disable,
+            Op::Stat(StatFn::Add | StatFn::Remove) => LiftEffect::Disable,
+            Op::Fix(_)
+            | Op::Sci(_)
+            | Op::Eng(_)
+            | Op::IndirectFormat(_)
+            | Op::SetAngle(_)
+            | Op::GotoLine(_)
+            | Op::BackStep
+            | Op::SingleStep
+            | Op::MemoryStatus
+            | Op::UserMode
+            | Op::ClearPrefix
+            | Op::ClearReg
+            | Op::Stat(StatFn::Clear)
+            | Op::Pause
+            | Op::RunStop
+            | Op::ProgramMode => LiftEffect::Neutral,
+            Op::Digit(_)
+            | Op::DecimalPoint
+            | Op::Eex
+            | Op::Chs
+            | Op::Arith(_)
+            | Op::SwapXY
+            | Op::RollDown
+            | Op::RollUp
+            | Op::LastX
+            | Op::Sto(_)
+            | Op::StoArith(..)
+            | Op::Rcl(_)
+            | Op::RclArith(..)
+            | Op::Monadic(_)
+            | Op::Dyadic(_)
+            | Op::Percent
+            | Op::DeltaPercent
+            | Op::ToPolar
+            | Op::ToRect
+            | Op::Pi
+            | Op::Random
+            | Op::StoRandom
+            | Op::RclRandom
+            | Op::Stat(
+                StatFn::Mean | StatFn::StdDev | StatFn::LinearRegression | StatFn::Estimate,
+            )
+            | Op::Label(_)
+            | Op::Gto(_)
+            | Op::Gsb(_)
+            | Op::Rtn
+            | Op::Test(_)
+            | Op::SetFlag(_)
+            | Op::ClearFlag(_)
+            | Op::TestFlag(_)
+            | Op::Exchange(_)
+            | Op::Dse(_)
+            | Op::Isg(_)
+            | Op::DimRegisters
+            | Op::RclDim
+            | Op::ClearProgram => LiftEffect::Enable,
+        }
+    }
+
     /// Whether executing this op ends the number being keyed in.
     ///
     /// The keys that edit the number (digits, `.`, EEX, CHS, `←`) and CLEAR PREFIX
@@ -944,5 +1031,91 @@ mod tests {
         let json = serde_json::to_string(&op).unwrap();
         assert_eq!(serde_json::from_str::<Op>(&json).unwrap(), op);
         assert!(serde_json::from_str::<Op>(r#"{"SetFlag":{"Number":12}}"#).is_err());
+    }
+
+    #[test]
+    fn lift_effect_table() {
+        use ArithOp::Add;
+        use LiftEffect::*;
+        let ind = RegArg::Indirect;
+        let flag = FlagArg::Number(1);
+        let disable = [
+            Op::Enter,
+            Op::ClearX,
+            Op::Stat(StatFn::Add),
+            Op::Stat(StatFn::Remove),
+            Op::Backspace,
+        ];
+        let neutral = [
+            Op::Fix(2),
+            Op::Sci(2),
+            Op::Eng(2),
+            Op::IndirectFormat(FormatKind::Fix),
+            Op::SetAngle(AngleMode::Rad),
+            Op::GotoLine(5),
+            Op::BackStep,
+            Op::SingleStep,
+            Op::MemoryStatus,
+            Op::UserMode,
+            Op::ClearPrefix,
+            Op::ClearReg,
+            Op::Stat(StatFn::Clear),
+            Op::Pause,
+            Op::RunStop,
+            Op::ProgramMode,
+        ];
+        let enable = [
+            Op::Digit(1),
+            Op::DecimalPoint,
+            Op::Eex,
+            Op::Chs,
+            Op::Arith(Add),
+            Op::SwapXY,
+            Op::RollDown,
+            Op::RollUp,
+            Op::LastX,
+            Op::Sto(reg(1)),
+            Op::Sto(ind),
+            Op::StoArith(Add, reg(1)),
+            Op::Rcl(reg(1)),
+            Op::RclArith(Add, reg(1)),
+            Op::Monadic(MonadicFn::Sin),
+            Op::Dyadic(DyadicFn::Power),
+            Op::Percent,
+            Op::DeltaPercent,
+            Op::ToPolar,
+            Op::ToRect,
+            Op::Pi,
+            Op::Random,
+            Op::StoRandom,
+            Op::RclRandom,
+            Op::Stat(StatFn::Mean),
+            Op::Stat(StatFn::StdDev),
+            Op::Stat(StatFn::LinearRegression),
+            Op::Stat(StatFn::Estimate),
+            Op::Label(label(1)),
+            Op::Gto(Target::Indirect),
+            Op::Gsb(Target::Indirect),
+            Op::Rtn,
+            Op::Test(Test::XLeY),
+            Op::SetFlag(flag),
+            Op::ClearFlag(flag),
+            Op::TestFlag(flag),
+            Op::Exchange(reg(1)),
+            Op::Dse(reg(1)),
+            Op::Isg(reg(1)),
+            Op::DimRegisters,
+            Op::RclDim,
+            Op::ClearProgram,
+        ];
+        for (ops, effect) in [
+            (&disable[..], Disable),
+            (&neutral[..], Neutral),
+            (&enable[..], Enable),
+        ] {
+            for op in ops {
+                assert_eq!(op.lift_effect(), effect, "{op:?}");
+            }
+        }
     }
 }

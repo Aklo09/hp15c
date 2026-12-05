@@ -6,14 +6,14 @@
 |---|---|
 | 1. Foundation | Merged into `main` (PR #1) |
 | 2. Scientific functions | Merged into `main` (PR #1) |
-| 3. Programming | In progress on branch `programming`: step 1a (instruction set) done |
+| 3. Programming | In progress on branch `programming`: step 1a and the stack-lift fix done; next is step 1b |
 | 4. Complex numbers | Not started |
 | 5. Matrices | Not started |
 | 6. SOLVE and ∫ | Not started |
 
 Milestone 3 steps:
 1. **1a, instruction set:** every programming instruction as an `Op`, its parsing, keycode listing and size in bytes. Done.
-2. **Stack lift fix:** `Op::lift_effect()` gives each instruction's effect from Appendix B; STO enables lift, CLEAR REG and CLEAR Σ are neutral.
+2. **Stack lift fix:** `Op::lift_effect()` gives each instruction's effect from Appendix B; STO enables lift, CLEAR REG and CLEAR Σ are neutral. Done.
 3. **1b, registers:** R20–R65, DIM (i), (i) indirection, flags, x⇄, ISG/DSE.
 4. **2, program memory:** P/R mode, line editing, the memory pool and Error 4/10.
 5. **3, execution:** labels, GTO/GSB/RTN, R/S, PSE, tests, SST in Run mode, USER mode, `step(max_ops)`.
