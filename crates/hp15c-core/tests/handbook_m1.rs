@@ -66,10 +66,10 @@ fn stack_lift_after_enter_clx_and_operations() {
 
 #[test]
 fn neutral_operations_keep_lift_state() {
-    // After ENTER (lift off), STO and FIX leave it off.
+    // After ENTER (lift off), STO enables lift and FIX then leaves it on.
     let mut calc = Calculator::new();
     calc.press_keys("2 ENTER STO 1 f 7 2 7").unwrap();
-    assert_stack(&calc, [7.0, 2.0, 0.0, 0.0]);
+    assert_stack(&calc, [7.0, 2.0, 2.0, 0.0]);
 
     let mut calc = Calculator::new();
     calc.press_keys("2 ENTER CHS 7").unwrap();

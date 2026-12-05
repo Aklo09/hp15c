@@ -5,8 +5,8 @@ use crate::number::Real;
 /// Registers X, Y, Z and T, LASTx, and whether stack lift is enabled.
 ///
 /// When lift is enabled, keying in or recalling a number pushes the stack up (T is lost).
-/// When it is disabled, the new number overwrites X. See each method for how it changes
-/// the lift state.
+/// When it is disabled, the new number overwrites X. Only [`Stack::push`] and
+/// [`Stack::set_lift`] change the flag; the other methods leave it as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Stack {
@@ -79,99 +79,87 @@ impl Stack {
         self.x = value;
     }
 
-    /// ENTER: copies X into Y, lifting the stack, then disables lift.
+    /// ENTER: copies X into Y, lifting the stack.
     pub fn enter(&mut self) {
         self.t = self.z;
         self.z = self.y;
         self.y = self.x;
-        self.lift = false;
     }
 
     /// Finishes a two-number operation: LASTx takes the old X, X takes `result`, Y takes
-    /// Z, Z takes T (T keeps its value). Enables lift.
+    /// Z, Z takes T (T keeps its value).
     pub fn binary_result(&mut self, result: Real) {
         self.last_x = self.x;
         self.x = result;
         self.y = self.z;
         self.z = self.t;
-        self.lift = true;
     }
 
     /// Finishes an operation that only changes X: LASTx takes the old X, X takes
-    /// `result`. Enables lift.
+    /// `result`.
     pub fn unary_result(&mut self, result: Real) {
         self.last_x = self.x;
         self.x = result;
-        self.lift = true;
     }
 
     /// Finishes an operation with two results: LASTx takes the old X, X takes `x` and Y
-    /// takes `y`. Z and T are unchanged. Enables lift. Used by →P and →R.
+    /// takes `y`. Z and T are unchanged. Used by →P and →R.
     pub fn pair_result(&mut self, x: Real, y: Real) {
         self.last_x = self.x;
         self.x = x;
         self.y = y;
-        self.lift = true;
     }
 
     /// Finishes ŷ,r: LASTx takes the old X, the stack lifts once, X takes `yhat` and Y
-    /// takes `r`. Enables lift.
+    /// takes `r`.
     pub fn estimate_result(&mut self, yhat: Real, r: Real) {
         self.last_x = self.x;
         self.t = self.z;
         self.z = self.y;
         self.y = r;
         self.x = yhat;
-        self.lift = true;
     }
 
-    /// Finishes Σ+ and Σ−: LASTx takes the old X, X takes `n`, Y is unchanged. Disables
-    /// lift.
+    /// Finishes Σ+ and Σ−: LASTx takes the old X, X takes `n`, Y is unchanged.
     pub fn sigma_result(&mut self, n: Real) {
         self.last_x = self.x;
         self.x = n;
-        self.lift = false;
     }
 
-    /// Sets X, Y, Z and T to zero and enables lift. LASTx is unchanged.
+    /// Sets X, Y, Z and T to zero. LASTx is unchanged.
     pub fn clear_stack(&mut self) {
         self.x = Real::ZERO;
         self.y = Real::ZERO;
         self.z = Real::ZERO;
         self.t = Real::ZERO;
-        self.lift = true;
     }
 
-    /// `x⇄y`. Enables lift.
+    /// `x⇄y`.
     pub fn swap_xy(&mut self) {
         std::mem::swap(&mut self.x, &mut self.y);
-        self.lift = true;
     }
 
-    /// `R↓`: X←Y, Y←Z, Z←T, T←X. Enables lift.
+    /// `R↓`: X←Y, Y←Z, Z←T, T←X.
     pub fn roll_down(&mut self) {
         let x = self.x;
         self.x = self.y;
         self.y = self.z;
         self.z = self.t;
         self.t = x;
-        self.lift = true;
     }
 
-    /// `R↑`: T←Z, Z←Y, Y←X, X←T. Enables lift.
+    /// `R↑`: T←Z, Z←Y, Y←X, X←T.
     pub fn roll_up(&mut self) {
         let t = self.t;
         self.t = self.z;
         self.z = self.y;
         self.y = self.x;
         self.x = t;
-        self.lift = true;
     }
 
-    /// CLx: sets X to zero and disables lift. LASTx is unchanged.
+    /// CLx: sets X to zero. LASTx is unchanged.
     pub fn clear_x(&mut self) {
         self.x = Real::ZERO;
-        self.lift = false;
     }
 
     /// LSTx: recalls LASTx into X as a new number (see [`Stack::push`]).
@@ -180,9 +168,10 @@ impl Stack {
         self.push(v);
     }
 
-    /// Enables stack lift.
-    pub fn enable_lift(&mut self) {
-        self.lift = true;
+    /// Sets the stack-lift flag. The other methods, except [`Stack::push`], leave the flag
+    /// alone; the caller sets it after each instruction.
+    pub fn set_lift(&mut self, enabled: bool) {
+        self.lift = enabled;
     }
 }
 
@@ -209,6 +198,7 @@ mod tests {
         s.push(n(2));
         assert_eq!((s.x(), s.y()), (n(2), n(1)));
         s.enter();
+        s.set_lift(false);
         s.push(n(3));
         assert_eq!((s.x(), s.y(), s.z()), (n(3), n(2), n(1)));
     }
@@ -237,6 +227,7 @@ mod tests {
         assert_eq!((s.x(), s.y(), s.z(), s.t()), (n(8), n(9), n(3), n(2)));
         assert_eq!(s.last_x(), n(4));
         let mut s = filled();
+        s.set_lift(false);
         s.sigma_result(n(5));
         assert_eq!((s.x(), s.y(), s.z(), s.t()), (n(5), n(3), n(2), n(1)));
         assert!(!s.lift_enabled());

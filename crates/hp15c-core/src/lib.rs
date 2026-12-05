@@ -33,8 +33,8 @@ pub use listing::Listing;
 pub use memory::Reg;
 pub use number::Real;
 pub use op::{
-    AngleMode, ArithOp, DyadicFn, FlagArg, FormatKind, Label, MonadicFn, Op, RegArg, StatFn,
-    Target, Test,
+    AngleMode, ArithOp, DyadicFn, FlagArg, FormatKind, Label, LiftEffect, MonadicFn, Op, RegArg,
+    StatFn, Target, Test,
 };
 
 use entry::Entry;
@@ -222,14 +222,36 @@ impl Calculator {
         self.notation
     }
 
-    /// Runs one op. On error, only the entry state and flag 9 (if the ended entry overflowed) have changed.
+    /// Runs one op and then sets the stack-lift flag as [`Op::lift_effect`] says.
+    ///
+    /// While a number is still being keyed in after the op, the flag is left as it is.
+    /// On error, only the entry state and flag 9 (if the ended entry overflowed) have
+    /// changed.
     fn execute(&mut self, op: Op) -> Result<(), Error> {
+        let lift_before = self.stack.lift_enabled();
         if op.terminates_entry()
             && let Some(entry) = self.entry.take()
             && entry.value_checked().overflow
         {
             self.flags.set_overflow(true);
         }
+        self.apply(op)?;
+        if self.entry.is_none() {
+            let lift = match op.lift_effect() {
+                LiftEffect::Enable => true,
+                LiftEffect::Disable => false,
+                LiftEffect::Neutral => lift_before,
+            };
+            self.stack.set_lift(lift);
+        }
+        Ok(())
+    }
+
+    /// Performs the effect of an op on the stack, registers, flags and settings.
+    ///
+    /// Apart from [`Stack::push`] enabling stack lift when it puts a number in X, it leaves
+    /// the lift flag to [`Calculator::execute`], which sets it from [`Op::lift_effect`].
+    fn apply(&mut self, op: Op) -> Result<(), Error> {
         match op {
             Op::Digit(d) => self.edit_entry(|e| e.digit(d)),
             Op::DecimalPoint => self.edit_entry(Entry::point),
@@ -242,7 +264,6 @@ impl Calculator {
                 }
                 None => {
                     self.stack.set_x(self.stack.x().negated());
-                    self.stack.enable_lift();
                 }
             },
             Op::Backspace => match self.entry.take() {
@@ -308,7 +329,6 @@ impl Calculator {
             | Op::UserMode => {}
             Op::ClearReg => {
                 self.memory.clear();
-                self.stack.enable_lift();
             }
             Op::Fix(n) => self.notation = Notation::Fix(n),
             Op::Sci(n) => self.notation = Notation::Sci(n),

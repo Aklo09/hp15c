@@ -680,3 +680,41 @@ fn registers_r2_to_r7_are_ordinary_registers() {
     assert_eq!(reg(&calc, 2, false), 11.0);
     assert_eq!(calc.x().to_f64(), 11.0);
 }
+
+#[test]
+fn stack_lift_effects_follow_appendix_b() {
+    // STO enables lift, so 7 lifts over the copy of 2 that ENTER left in X.
+    let mut calc = Calculator::new();
+    calc.press_keys("2 ENTER STO 1 7").unwrap();
+    assert_eq!((calc.x().to_f64(), calc.y().to_f64()), (7.0, 2.0));
+    assert_eq!(calc.z().to_f64(), 2.0);
+
+    // CLEAR REG (f x<>y) is neutral: lift stays disabled after ENTER ...
+    let mut calc = Calculator::new();
+    calc.press_keys("2 ENTER f x<>y 7").unwrap();
+    assert_eq!((calc.x().to_f64(), calc.y().to_f64()), (7.0, 2.0));
+    assert_eq!(calc.z().to_f64(), 0.0);
+    // ... and stays enabled after an arithmetic result.
+    let mut calc = Calculator::new();
+    calc.press_keys("2 ENTER 3 + f x<>y 7").unwrap();
+    assert_eq!((calc.x().to_f64(), calc.y().to_f64()), (7.0, 5.0));
+
+    // FIX 2 is neutral in the same way.
+    let mut calc = Calculator::new();
+    calc.press_keys("2 ENTER f 7 2 7").unwrap();
+    assert_eq!((calc.x().to_f64(), calc.y().to_f64()), (7.0, 2.0));
+    assert_eq!(calc.z().to_f64(), 0.0);
+    let mut calc = Calculator::new();
+    calc.press_keys("2 ENTER 3 + f 7 2 7").unwrap();
+    assert_eq!((calc.x().to_f64(), calc.y().to_f64()), (7.0, 5.0));
+
+    // Deleting the only digit with <- disables lift: 7 replaces the cleared X.
+    let mut calc = Calculator::new();
+    calc.press_keys("5 BSP 7").unwrap();
+    assert_eq!((calc.x().to_f64(), calc.y().to_f64()), (7.0, 0.0));
+
+    // CHS during entry is neutral and entry continues.
+    let mut calc = Calculator::new();
+    calc.press_keys("5 ENTER 6 CHS 7").unwrap();
+    assert_eq!((calc.x().to_f64(), calc.y().to_f64()), (-67.0, 5.0));
+}
