@@ -2,7 +2,7 @@
 
 ## Emulator
 
-Check these against a real HP-15C or the Owner's Handbook:
+Check these against a real HP-15C or the Owner's Handbook (see [reference.md](reference.md)):
 - RAN# generator constants and the STO RAN# seed rule.
 - SCI 7–9 display: hidden digits cut or rounded.
 - Overflow shown in FIX 4 (`9.9999 99`).
