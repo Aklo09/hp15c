@@ -1,0 +1,533 @@
+//! Foundation behavior (number entry, stack, registers, display formats) checked against the HP-15C Owner's Handbook.
+
+mod common;
+
+use common::{assert_display, assert_stack, reg, run_table};
+use hp15c_core::{AngleMode, Calculator, Error, Key, Real};
+
+#[test]
+fn chain_arithmetic() {
+    run_table(&[
+        ("2 ENTER 3 +", "5.0000"),
+        ("9 ENTER 4 - 6 *", "30.0000"),
+        ("5 ENTER 3 /", "1.6667"),
+        ("4 ENTER 5 - ", "-1.0000"),
+        ("1 2 ENTER 4 /", "3.0000"),
+        // Handbook style chain: (3 + 4) x (5 - 2) with intermediate results on the stack.
+        ("3 ENTER 4 + 5 ENTER 2 - *", "21.0000"),
+        ("0 . 1 ENTER 0 . 2 +", "0.3000"),
+        ("2 ENTER 3 / 3 *", "2.0000"),
+        ("2 ENTER 3 / CHS", "-0.6667"),
+    ]);
+}
+
+#[test]
+fn rounding_does_not_change_stored_value() {
+    let mut calc = Calculator::new();
+    assert_display(&mut calc, "2 ENTER 3 /", "0.6667");
+    assert_eq!(calc.mantissa_digits(), "6666666667");
+    assert_display(&mut calc, "3 *", "2.0000");
+    assert_eq!(calc.mantissa_digits(), "2000000000");
+    // Changing the display format shows more of the same stored digits.
+    assert_display(&mut calc, "2 ENTER 3 / f 7 9", "0.666666667");
+}
+
+#[test]
+fn stack_lift_after_enter_clx_and_operations() {
+    // ENTER disables lift: the next number overwrites the copy of X in X, Y keeps the first.
+    let mut calc = Calculator::new();
+    calc.press_keys("5 ENTER 6").unwrap();
+    assert_stack(&calc, [6.0, 5.0, 0.0, 0.0]);
+
+    // Four numbers fill the stack; a fifth pushes T out.
+    let mut calc = Calculator::new();
+    calc.press_keys("1 ENTER 2 ENTER 3 ENTER 4").unwrap();
+    assert_stack(&calc, [4.0, 3.0, 2.0, 1.0]);
+    calc.press_keys("ENTER 5").unwrap();
+    assert_stack(&calc, [5.0, 4.0, 3.0, 2.0]);
+
+    // CLx disables lift: the next number replaces the cleared X.
+    let mut calc = Calculator::new();
+    calc.press_keys("1 ENTER 2 g BSP").unwrap();
+    assert_stack(&calc, [0.0, 1.0, 0.0, 0.0]);
+    calc.press_keys("3").unwrap();
+    assert_stack(&calc, [3.0, 1.0, 0.0, 0.0]);
+
+    // A completed operation enables lift: the next number is lifted over the result.
+    let mut calc = Calculator::new();
+    calc.press_keys("2 ENTER 3 + 4").unwrap();
+    assert_stack(&calc, [4.0, 5.0, 0.0, 0.0]);
+
+    // Operations drop the stack and T is copied into Z.
+    let mut calc = Calculator::new();
+    calc.press_keys("1 ENTER 2 ENTER 3 ENTER 4 +").unwrap();
+    assert_stack(&calc, [7.0, 2.0, 1.0, 1.0]);
+}
+
+#[test]
+fn neutral_operations_keep_lift_state() {
+    // After ENTER (lift off), STO and FIX leave it off.
+    let mut calc = Calculator::new();
+    calc.press_keys("2 ENTER STO 1 f 7 2 7").unwrap();
+    assert_stack(&calc, [7.0, 2.0, 0.0, 0.0]);
+
+    let mut calc = Calculator::new();
+    calc.press_keys("2 ENTER CHS 7").unwrap();
+    assert_stack(&calc, [7.0, -2.0, 2.0, 0.0]);
+
+    // After a number is keyed in (lift on), STO keeps it on.
+    let mut calc = Calculator::new();
+    calc.press_keys("2 STO 1 7").unwrap();
+    assert_stack(&calc, [7.0, 2.0, 0.0, 0.0]);
+
+    let mut calc = Calculator::new();
+    calc.press_keys("2 ENTER g 7 g 8 g 9 7").unwrap();
+    assert_stack(&calc, [7.0, 2.0, 0.0, 0.0]);
+}
+
+#[test]
+fn last_x() {
+    let mut calc = Calculator::new();
+    calc.press_keys("2 ENTER 3 +").unwrap();
+    assert_eq!(calc.last_x().to_f64(), 3.0);
+    // LSTx recalls with lift.
+    calc.press_keys("g ENTER").unwrap();
+    assert_stack(&calc, [3.0, 5.0, 0.0, 0.0]);
+
+    // Classic use: 4 ENTER 5 x then LSTx to reuse 5.
+    let mut calc = Calculator::new();
+    calc.press_keys("4 ENTER 5 * g ENTER +").unwrap();
+    assert_eq!(calc.x().to_f64(), 25.0);
+
+    // CLx does not touch LASTx.
+    let mut calc = Calculator::new();
+    calc.press_keys("6 ENTER 2 / g BSP").unwrap();
+    assert_eq!(calc.last_x().to_f64(), 2.0);
+}
+
+#[test]
+fn roll_and_exchange_check_all_registers() {
+    let mut calc = Calculator::new();
+    calc.press_keys("1 ENTER 2 ENTER 3 ENTER 4").unwrap();
+    assert_stack(&calc, [4.0, 3.0, 2.0, 1.0]);
+
+    calc.press_keys("RDN").unwrap();
+    assert_stack(&calc, [3.0, 2.0, 1.0, 4.0]);
+    calc.press_keys("RDN").unwrap();
+    assert_stack(&calc, [2.0, 1.0, 4.0, 3.0]);
+    // Four R-down presses restore the stack.
+    calc.press_keys("RDN RDN").unwrap();
+    assert_stack(&calc, [4.0, 3.0, 2.0, 1.0]);
+
+    calc.press_keys("g RDN").unwrap();
+    assert_stack(&calc, [1.0, 4.0, 3.0, 2.0]);
+    calc.press_keys("g RDN").unwrap();
+    assert_stack(&calc, [2.0, 1.0, 4.0, 3.0]);
+
+    let mut calc = Calculator::new();
+    calc.press_keys("1 ENTER 2 ENTER 3 ENTER 4 x<>y").unwrap();
+    assert_stack(&calc, [3.0, 4.0, 2.0, 1.0]);
+    calc.press_keys("x<>y").unwrap();
+    assert_stack(&calc, [4.0, 3.0, 2.0, 1.0]);
+
+    // x<>y and R-down enable stack lift.
+    let mut calc = Calculator::new();
+    calc.press_keys("1 ENTER 2 x<>y 5").unwrap();
+    assert_stack(&calc, [5.0, 1.0, 2.0, 0.0]);
+}
+
+#[test]
+fn sto_and_rcl() {
+    let mut calc = Calculator::new();
+    calc.press_keys("7 STO 0 8 STO 9 9 STO . 3").unwrap();
+    assert_eq!(reg(&calc, 0, false), 7.0);
+    assert_eq!(reg(&calc, 9, false), 8.0);
+    assert_eq!(reg(&calc, 3, true), 9.0);
+    assert_eq!(reg(&calc, 3, false), 0.0);
+    calc.press_keys("g BSP RCL 0").unwrap();
+    assert_eq!(calc.x().to_f64(), 7.0);
+    calc.press_keys("RCL . 3").unwrap();
+    // RCL lifts the stack and does not touch LASTx.
+    assert_stack(&calc, [9.0, 7.0, 8.0, 7.0]);
+    assert_eq!(calc.last_x().to_f64(), 0.0);
+}
+
+#[test]
+fn sto_arithmetic() {
+    let mut calc = Calculator::new();
+    calc.press_keys("1 0 STO 2 3 STO + 2").unwrap();
+    assert_eq!(reg(&calc, 2, false), 13.0);
+    calc.press_keys("4 STO - 2").unwrap();
+    assert_eq!(reg(&calc, 2, false), 9.0);
+    calc.press_keys("2 STO * 2").unwrap();
+    assert_eq!(reg(&calc, 2, false), 18.0);
+    calc.press_keys("4 STO / 2").unwrap();
+    assert_eq!(reg(&calc, 2, false), 4.5);
+    // X is unchanged by STO arithmetic.
+    assert_eq!(calc.x().to_f64(), 4.0);
+    calc.press_keys("5 STO + . 1").unwrap();
+    assert_eq!(reg(&calc, 1, true), 5.0);
+}
+
+#[test]
+fn rcl_arithmetic() {
+    let mut calc = Calculator::new();
+    calc.press_keys("6 STO 4 2 RCL * 4").unwrap();
+    assert_eq!(calc.x().to_f64(), 12.0);
+    assert_eq!(calc.last_x().to_f64(), 2.0);
+    calc.press_keys("RCL + 4").unwrap();
+    assert_eq!(calc.x().to_f64(), 18.0);
+    calc.press_keys("RCL - 4").unwrap();
+    assert_eq!(calc.x().to_f64(), 12.0);
+    calc.press_keys("RCL / 4").unwrap();
+    assert_eq!(calc.x().to_f64(), 2.0);
+    // The stack does not lift or drop for RCL arithmetic.
+    assert_eq!(calc.y().to_f64(), 6.0);
+}
+
+#[test]
+fn sto_with_invalid_argument_is_cancelled() {
+    let mut calc = Calculator::new();
+    calc.press_keys("5 ENTER STO f 1").unwrap();
+    assert_eq!(reg(&calc, 1, false), 0.0);
+    assert_stack(&calc, [5.0, 5.0, 0.0, 0.0]);
+    assert!(!calc.display().annunciators.f);
+    // f CLEAR PREFIX cancels a pending prefix.
+    let mut calc = Calculator::new();
+    calc.press_keys("f f BSP 7").unwrap();
+    assert!(!calc.display().annunciators.f);
+    assert_eq!(calc.x().to_f64(), 7.0);
+    // ON cancels a pending STO.
+    let mut calc = Calculator::new();
+    calc.press_keys("5 STO ON 1").unwrap();
+    assert_eq!(reg(&calc, 1, false), 0.0);
+}
+
+#[test]
+fn clear_registers() {
+    let mut calc = Calculator::new();
+    calc.press_keys("5 STO 1 6 STO . 2 f x<>y").unwrap();
+    assert_eq!(reg(&calc, 1, false), 0.0);
+    assert_eq!(reg(&calc, 2, true), 0.0);
+    // The stack is untouched.
+    assert_eq!(calc.x().to_f64(), 6.0);
+}
+
+#[test]
+fn fix_sci_eng() {
+    run_table(&[
+        ("f 7 2 1 2 3 4 5 ENTER", "12,345.00"),
+        ("f 7 0 2 5 EEX 1 CHS ENTER", "3."),
+        ("f 7 0 2 CHS 5 EEX 1 CHS ENTER", "-3."),
+        ("f 7 9 1 ENTER 3 /", "0.333333333"),
+        ("1 2 3 4 5 ENTER", "12,345.0000"),
+        ("1 2 3 4 5 6 ENTER f 8 4", "1.2346 05"),
+        ("1 2 3 4 5 6 CHS ENTER f 8 4", "-1.2346 05"),
+        ("1 2 3 4 5 6 EEX 1 5 CHS ENTER f 8 4", "1.2346 -10"),
+        ("2 ENTER 3 / f 8 4", "6.6667 -01"),
+        ("f 8 4 0 ENTER", "0.0000 00"),
+        ("f 8 0 5 ENTER", "5. 00"),
+        // SCI 9 rounds to 10 digits but only 6 decimals fit beside the exponent.
+        ("f 8 9 2 ENTER 3 /", "6.666666 -01"),
+        ("f 9 2 1 2 3 4 5 ENTER", "12.3 03"),
+        ("f 9 2 1 2 3 4 5 EEX 4 CHS ENTER", "1.23 00"),
+        ("f 9 2 1 2 3 4 5 EEX 9 CHS ENTER", "12.3 -06"),
+        ("f 9 2 0 ENTER", "0.00 00"),
+        ("f 9 4 1 EEX 5 ENTER", "100.00 03"),
+    ]);
+}
+
+#[test]
+fn fix_switches_to_sci_when_out_of_range() {
+    run_table(&[
+        // Too small: would round to all zeros.
+        ("1 EEX 5 CHS ENTER", "1.0000 -05"),
+        ("4 . 9 EEX 5 CHS ENTER", "4.9000 -05"),
+        // Smallest value that still shows in FIX 4.
+        ("5 EEX 5 CHS ENTER", "0.0001"),
+        // More than 10 integer digits.
+        ("1 EEX 1 0 ENTER", "1.0000 10"),
+        ("1 0 0 0 0 0 0 0 0 0 ENTER", "1,000,000,000."),
+        ("9 9 9 9 9 9 9 9 9 9 ENTER", "9,999,999,999."),
+        ("1 EEX 9 9 ENTER", "1.0000 99"),
+        ("f 7 2 1 EEX 4 CHS ENTER", "1.00 -04"),
+    ]);
+}
+
+#[test]
+fn fix_reduces_decimals_for_long_integer_parts() {
+    run_table(&[
+        ("1 2 3 4 5 6 7 8 9 ENTER", "123,456,789.0"),
+        ("1 2 3 4 5 6 7 8 ENTER", "12,345,678.00"),
+        ("1 2 3 4 5 6 7 ENTER", "1,234,567.000"),
+        ("1 2 3 4 5 6 7 8 9 0 ENTER", "1,234,567,890."),
+    ]);
+}
+
+#[test]
+fn comma_grouping() {
+    run_table(&[
+        ("1 2 3 4 . 5 6 7 8 ENTER", "1,234.5678"),
+        ("1 2 3 ENTER", "123.0000"),
+        ("1 2 3 4 ENTER", "1,234.0000"),
+        ("1 2 3 4 5 6 CHS ENTER", "-123,456.0000"),
+        ("1 2 3 4 5 6 7 CHS ENTER", "-1,234,567.000"),
+    ]);
+}
+
+#[test]
+fn digit_entry_display() {
+    run_table(&[
+        ("1 2 3 4 5", "12,345."),
+        ("1 2 3 .", "123."),
+        (".", "0."),
+        (". 5", "0.5"),
+        ("0", "0."),
+        ("0 0 5", "5."),
+        ("1 . 2 3 EEX 5", "1.23 05"),
+        ("1 . 2 3 EEX 5 CHS", "1.23 -05"),
+        ("1 . 2 3 EEX", "1.23 00"),
+        ("EEX", "1. 00"),
+        ("EEX 3", "1. 03"),
+        ("1 EEX 1 2 3", "1. 23"),
+        ("1 2 CHS", "-12."),
+        ("1 2 CHS CHS", "12."),
+        ("1 2 3 BSP", "12."),
+        ("1 . 5 BSP BSP", "1."),
+        ("1 2 . BSP", "12."),
+        ("1 EEX 5 BSP", "1. 00"),
+        ("1 EEX 5 BSP BSP", "1."),
+        ("1 2 3 4 5 6 7 8 9 0", "1,234,567,890."),
+        ("1 2 3 4 5 6 7 8 9 0 1 2", "1,234,567,890."),
+        ("1 2 . 3 . 4", "12.34"),
+        ("1 EEX . 5", "1. 05"),
+        ("1 EEX 5 EEX 6", "1. 56"),
+        ("1 2 EEX 3 CHS ENTER", "0.0120"),
+    ]);
+}
+
+#[test]
+fn backspace_when_not_entering_clears_x() {
+    let mut calc = Calculator::new();
+    calc.press_keys("1 ENTER 5 ENTER BSP").unwrap();
+    assert_stack(&calc, [0.0, 5.0, 1.0, 0.0]);
+    // Like CLx, it disables lift.
+    calc.press_keys("9").unwrap();
+    assert_stack(&calc, [9.0, 5.0, 1.0, 0.0]);
+
+    // Deleting every typed digit leaves X at zero with lift disabled.
+    let mut calc = Calculator::new();
+    calc.press_keys("1 ENTER 5 BSP").unwrap();
+    assert_eq!(calc.display().text, "0.0000");
+    calc.press_keys("7").unwrap();
+    assert_stack(&calc, [7.0, 1.0, 0.0, 0.0]);
+}
+
+#[test]
+fn entry_is_terminated_by_operations() {
+    let mut calc = Calculator::new();
+    assert_display(&mut calc, "1 2 3 ENTER", "123.0000");
+    assert_display(&mut calc, "4 5", "45.");
+    assert_display(&mut calc, "+", "168.0000");
+    assert_display(&mut calc, "1 . 5 CHS", "-1.5");
+    // CHS outside entry negates X.
+    assert_display(&mut calc, "+", "166.5000");
+    assert_display(&mut calc, "CHS", "-166.5000");
+}
+
+#[test]
+fn division_by_zero() {
+    let mut calc = Calculator::new();
+    assert_display(&mut calc, "5 ENTER 0 /", "Error 0");
+    // The failed operation leaves the stack unchanged.
+    assert_stack(&calc, [0.0, 5.0, 0.0, 0.0]);
+    assert_eq!(calc.last_x().to_f64(), 0.0);
+    // The next key only clears the error.
+    assert_display(&mut calc, "7", "0.0000");
+    assert_stack(&calc, [0.0, 5.0, 0.0, 0.0]);
+    assert_display(&mut calc, "7", "7.");
+    assert_display(&mut calc, "ENTER 0 /", "Error 0");
+    assert_display(&mut calc, "ON", "0.0000");
+
+    // The key that clears the error is not executed, so `f` does not become a prefix.
+    let mut calc = Calculator::new();
+    assert_display(&mut calc, "1 ENTER 0 /", "Error 0");
+    assert_display(&mut calc, "f", "0.0000");
+    assert!(!calc.display().annunciators.f);
+}
+
+#[test]
+fn failed_register_division_leaves_everything_unchanged() {
+    let mut calc = Calculator::new();
+    calc.press_keys("5 ENTER 0 STO / 1").unwrap();
+    assert_eq!(calc.display().text, "Error 0");
+    calc.press_keys("ON").unwrap();
+    assert_eq!(reg(&calc, 1, false), 0.0);
+    // Dividing a register by X = 0 fails; RCL / with a zero register fails too.
+    let mut calc = Calculator::new();
+    calc.press_keys("5 RCL / 1").unwrap();
+    assert_eq!(calc.display().text, "Error 0");
+    calc.press_keys("ON").unwrap();
+    assert_stack(&calc, [5.0, 0.0, 0.0, 0.0]);
+    assert_eq!(calc.last_x().to_f64(), 0.0);
+}
+
+#[test]
+fn overflow_clamps_and_blinks() {
+    let mut calc = Calculator::new();
+    calc.press_keys("1 EEX 9 9 ENTER").unwrap();
+    assert!(!calc.display().blinking);
+    calc.press_keys("*").unwrap();
+    let display = calc.display();
+    assert!(display.blinking);
+    assert_eq!(display.text, "9.9999 99");
+    assert_eq!(calc.mantissa_digits(), "9999999999");
+    assert_eq!(calc.x().exponent(), 99);
+    assert_eq!(calc.x().mantissa(), 9_999_999_999);
+    // Other keys execute and leave the flag set.
+    calc.press_keys("1").unwrap();
+    assert!(calc.display().blinking);
+    assert_eq!(calc.display().text, "1.");
+
+    // `<-` clears flag 9 only: X and lift are unchanged.
+    let mut calc = Calculator::new();
+    calc.press_keys("1 EEX 9 9 ENTER *").unwrap();
+    calc.press_keys("BSP").unwrap();
+    assert!(!calc.display().blinking);
+    assert_eq!(calc.mantissa_digits(), "9999999999");
+    assert_eq!(calc.x().exponent(), 99);
+    calc.press_keys("5").unwrap();
+    assert_stack(&calc, [5.0, 9.999999999e99, 0.0, 0.0]);
+
+    // ON clears it too.
+    let mut calc = Calculator::new();
+    calc.press_keys("1 EEX 9 9 ENTER * ON").unwrap();
+    assert!(!calc.display().blinking);
+
+    // A pending prefix makes `<-` CLEAR PREFIX instead.
+    let mut calc = Calculator::new();
+    calc.press_keys("1 EEX 9 9 ENTER * f BSP").unwrap();
+    assert!(calc.display().blinking);
+
+    // Typed overflow sets flag 9 when the entry ends.
+    let mut calc = Calculator::new();
+    calc.press_keys("9 9 9 EEX 9 9").unwrap();
+    assert!(!calc.display().blinking);
+    calc.press_keys("ENTER").unwrap();
+    assert!(calc.display().blinking);
+    assert_eq!(calc.mantissa_digits(), "9999999999");
+
+    // Negative overflow, and overflow through STO arithmetic.
+    let mut calc = Calculator::new();
+    calc.press_keys("1 CHS EEX 9 9 ENTER 1 EEX 9 9 *").unwrap();
+    assert!(calc.display().blinking);
+    assert!(calc.x().is_negative());
+
+    let mut calc = Calculator::new();
+    calc.press_keys("9 EEX 9 9 STO 1 STO + 1").unwrap();
+    assert!(calc.display().blinking);
+    assert_eq!(
+        reg(&calc, 1, false),
+        Real::from_scaled(false, 9_999_999_999, 90).to_f64()
+    );
+    calc.press_keys("ON").unwrap();
+    assert!(!calc.display().blinking);
+}
+
+#[test]
+fn underflow_gives_zero() {
+    run_table(&[("1 EEX 9 9 CHS ENTER 1 EEX 1 CHS *", "0.0000")]);
+    let mut calc = Calculator::new();
+    calc.press_keys("1 EEX 9 9 CHS ENTER 1 EEX 1 CHS *")
+        .unwrap();
+    assert!(!calc.display().blinking);
+}
+
+#[test]
+fn prefix_annunciators() {
+    let mut calc = Calculator::new();
+    calc.press_keys("f").unwrap();
+    assert!(calc.display().annunciators.f);
+    calc.press_keys("g").unwrap();
+    let a = calc.display().annunciators;
+    assert!(a.g && !a.f);
+    calc.press_keys("f").unwrap();
+    let a = calc.display().annunciators;
+    assert!(a.f && !a.g);
+    calc.press_keys("ON").unwrap();
+    let a = calc.display().annunciators;
+    assert!(!a.f && !a.g);
+    // Executing a function clears the prefix.
+    calc.press_keys("g ENTER").unwrap();
+    assert!(!calc.display().annunciators.g);
+}
+
+#[test]
+fn angle_mode_annunciators() {
+    let mut calc = Calculator::new();
+    assert_eq!(calc.angle_mode(), AngleMode::Deg);
+    calc.press_keys("g 8").unwrap();
+    assert_eq!(calc.angle_mode(), AngleMode::Rad);
+    assert!(calc.display().annunciators.rad);
+    calc.press_keys("g 9").unwrap();
+    let a = calc.display().annunciators;
+    assert!(a.grad && !a.rad);
+    calc.press_keys("g 7").unwrap();
+    let a = calc.display().annunciators;
+    assert!(!a.grad && !a.rad);
+}
+
+#[test]
+fn unsupported_keys_are_ignored() {
+    let mut calc = Calculator::new();
+    calc.press_keys("5 ENTER f sqrt").unwrap();
+    assert!(!calc.display().annunciators.f);
+    assert_stack(&calc, [5.0, 5.0, 0.0, 0.0]);
+    calc.press_keys("sqrt SIN GTO g sqrt R/S GSB S+ SST")
+        .unwrap();
+    assert_stack(&calc, [5.0, 5.0, 0.0, 0.0]);
+}
+
+#[test]
+fn unknown_mnemonic_is_an_error_and_presses_nothing() {
+    let mut calc = Calculator::new();
+    assert!(calc.press_keys("1 2 FOO 3").is_err());
+    assert_eq!(calc.display().text, "0.0000");
+    calc.press(Key::D1);
+    assert_eq!(calc.display().text, "1.");
+}
+
+#[test]
+fn error_type_is_exposed() {
+    assert_eq!(Error::ImproperMath.number(), 0);
+}
+
+#[test]
+fn index_register() {
+    let mut calc = Calculator::new();
+    calc.press_keys("7 STO TAN").unwrap();
+    assert_eq!(calc.index_register().to_f64(), 7.0);
+    calc.press_keys("3 STO + TAN").unwrap();
+    assert_eq!(calc.index_register().to_f64(), 10.0);
+    calc.press_keys("2 STO * f TAN").unwrap();
+    assert_eq!(calc.index_register().to_f64(), 20.0);
+    calc.press_keys("g BSP RCL TAN").unwrap();
+    assert_eq!(calc.x().to_f64(), 20.0);
+    calc.press_keys("4 RCL / f TAN").unwrap();
+    assert_eq!(calc.x().to_f64(), 0.2);
+    // f CLEAR REG clears I as well.
+    calc.press_keys("f x<>y").unwrap();
+    assert_eq!(calc.index_register().to_f64(), 0.0);
+    // Direct registers are untouched by I.
+    assert_eq!(reg(&calc, 0, false), 0.0);
+}
+
+#[test]
+fn eng_negative_and_carry() {
+    run_table(&[
+        ("f 9 2 1 2 3 4 5 CHS ENTER", "-12.3 03"),
+        ("f 9 2 1 2 3 4 5 CHS EEX 9 CHS ENTER", "-12.3 -06"),
+        ("f 9 2 9 9 9 . 9 6 ENTER", "1.00 03"),
+        ("f 9 2 9 9 9 . 9 6 CHS ENTER", "-1.00 03"),
+    ]);
+}

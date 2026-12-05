@@ -1,0 +1,548 @@
+//! The calculator's 10-significant-digit decimal number.
+
+use crate::error::Error;
+use std::fmt;
+
+const MANTISSA_MIN: u64 = 1_000_000_000;
+const MANTISSA_MAX: u64 = 9_999_999_999;
+const EXPONENT_MAX: i16 = 99;
+const EXPONENT_MIN: i16 = -99;
+
+/// A decimal number of 10 significant digits, as held in an HP-15C register.
+///
+/// The value is `±mantissa × 10^(exponent − 9)`. The mantissa is `0` or lies in
+/// `1_000_000_000..=9_999_999_999`, and the exponent lies in `-99..=99`. Zero is always
+/// stored as positive with exponent 0, so equal values compare equal.
+///
+/// Arithmetic is exact in integer arithmetic and rounds half away from zero to 10
+/// digits. A result above `9.999999999E99` clamps to that value and reports overflow;
+/// a result below `1E-99` in magnitude becomes zero.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::number::Real;
+///
+/// let two = Real::from_scaled(false, 2, 0);
+/// let three = Real::from_scaled(false, 3, 0);
+/// let two_thirds = two.divided_by(three).unwrap().value;
+/// assert_eq!(two_thirds.to_string(), "6.666666667E-1");
+/// // Rounding to 10 digits makes 2/3 × 3 exactly 2.
+/// assert_eq!(two_thirds.times(three).value, two);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "RealRepr"))]
+pub struct Real {
+    negative: bool,
+    mantissa: u64,
+    exponent: i16,
+}
+
+/// Unvalidated form of [`Real`] read by serde, checked by `TryFrom`.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+struct RealRepr {
+    negative: bool,
+    mantissa: u64,
+    exponent: i16,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<RealRepr> for Real {
+    type Error = String;
+
+    fn try_from(r: RealRepr) -> Result<Self, String> {
+        let valid = if r.mantissa == 0 {
+            !r.negative && r.exponent == 0
+        } else {
+            (MANTISSA_MIN..=MANTISSA_MAX).contains(&r.mantissa)
+                && (EXPONENT_MIN..=EXPONENT_MAX).contains(&r.exponent)
+        };
+        if valid {
+            Ok(Real {
+                negative: r.negative,
+                mantissa: r.mantissa,
+                exponent: r.exponent,
+            })
+        } else {
+            Err("invalid Real: mantissa must be 0 or 10 digits, exponent -99..=99".to_owned())
+        }
+    }
+}
+
+/// The result of an arithmetic operation together with its overflow status.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Arith {
+    /// The rounded (and, on overflow, clamped) result.
+    pub value: Real,
+    /// `true` if the exact result exceeded `9.999999999E99` in magnitude. The caller
+    /// sets flag 9 in that case.
+    pub overflow: bool,
+}
+
+fn pow10(n: u32) -> u128 {
+    10u128.saturating_pow(n)
+}
+
+fn to_i32(v: u32) -> i32 {
+    i32::try_from(v).unwrap_or(i32::MAX)
+}
+
+fn digit_count(v: u128) -> u32 {
+    v.checked_ilog10().map_or(0, |l| l + 1)
+}
+
+/// Integer square root (floor) of `n`, for `n < 2^124`.
+fn isqrt(n: u128) -> u128 {
+    let (mut lo, mut hi) = (0u128, 1u128 << 62);
+    while lo < hi {
+        let mid = lo + (hi - lo).div_ceil(2);
+        if mid * mid <= n {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    lo
+}
+
+/// Rounds `mag × 10^exp10` to 10 digits, half away from zero.
+fn normalize(negative: bool, mag: u128, exp10: i32) -> Arith {
+    let ok = |value| Arith {
+        value,
+        overflow: false,
+    };
+    if mag == 0 {
+        return ok(Real::ZERO);
+    }
+    let digits = digit_count(mag);
+    let mut q = mag;
+    let mut e10 = exp10;
+    if digits > 10 {
+        let drop = digits - 10;
+        let p = pow10(drop);
+        q = mag / p;
+        let r = mag % p;
+        if r >= p - r {
+            q += 1;
+        }
+        e10 = e10.saturating_add(to_i32(drop));
+        if q == u128::from(MANTISSA_MAX) + 1 {
+            q = u128::from(MANTISSA_MIN);
+            e10 = e10.saturating_add(1);
+        }
+    } else if digits < 10 {
+        let up = 10 - digits;
+        q = mag.saturating_mul(pow10(up));
+        e10 = e10.saturating_sub(to_i32(up));
+    }
+    let e = e10.saturating_add(9);
+    if e > i32::from(EXPONENT_MAX) {
+        return Arith {
+            value: Real {
+                negative,
+                mantissa: MANTISSA_MAX,
+                exponent: EXPONENT_MAX,
+            },
+            overflow: true,
+        };
+    }
+    if e < i32::from(EXPONENT_MIN) {
+        return ok(Real::ZERO);
+    }
+    ok(Real {
+        negative,
+        mantissa: u64::try_from(q).unwrap_or(MANTISSA_MAX),
+        exponent: i16::try_from(e).unwrap_or(0),
+    })
+}
+
+impl Real {
+    /// Zero.
+    pub const ZERO: Real = Real {
+        negative: false,
+        mantissa: 0,
+        exponent: 0,
+    };
+
+    /// Builds `±magnitude × 10^exp10`, rounded to 10 digits.
+    ///
+    /// Values above `9.999999999E99` clamp to it; values below `1E-99` become zero.
+    /// Digit entry uses this to turn typed digits into a number.
+    pub fn from_scaled(negative: bool, magnitude: u64, exp10: i32) -> Real {
+        Real::from_scaled_checked(negative, magnitude, exp10).value
+    }
+
+    /// Like [`Real::from_scaled`], but also reports whether the value overflowed.
+    pub fn from_scaled_checked(negative: bool, magnitude: u64, exp10: i32) -> Arith {
+        normalize(negative, u128::from(magnitude), exp10)
+    }
+
+    /// Converts a binary float, rounding to 10 significant digits.
+    ///
+    /// Infinities clamp to `±9.999999999E99` with `overflow` set. Functions
+    /// computed in `f64` can round back to a `Real` through here.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::ImproperMath`] for NaN.
+    pub fn from_f64(x: f64) -> Result<Arith, Error> {
+        if x.is_nan() {
+            return Err(Error::ImproperMath);
+        }
+        if x == 0.0 {
+            return Ok(Arith {
+                value: Real::ZERO,
+                overflow: false,
+            });
+        }
+        let negative = x.is_sign_negative();
+        if x.is_infinite() {
+            return Ok(normalize(negative, 1, i32::MAX));
+        }
+        let text = format!("{:.9e}", x.abs());
+        let (digits, exp) = text.split_once('e').ok_or(Error::ImproperMath)?;
+        let mag: u128 = digits
+            .replace('.', "")
+            .parse()
+            .map_err(|_| Error::ImproperMath)?;
+        let exp: i32 = exp.parse().map_err(|_| Error::ImproperMath)?;
+        Ok(normalize(negative, mag, exp - 9))
+    }
+
+    /// Converts to the nearest `f64`.
+    pub fn to_f64(self) -> f64 {
+        let text = format!(
+            "{}{}e{}",
+            if self.negative { "-" } else { "" },
+            self.mantissa,
+            i32::from(self.exponent) - 9
+        );
+        text.parse().unwrap_or(0.0)
+    }
+
+    /// `true` for zero.
+    pub fn is_zero(self) -> bool {
+        self.mantissa == 0
+    }
+
+    /// `true` for negative non-zero values.
+    pub fn is_negative(self) -> bool {
+        self.negative
+    }
+
+    /// The 10-digit mantissa as an integer (`0` or `1_000_000_000..=9_999_999_999`).
+    pub fn mantissa(self) -> u64 {
+        self.mantissa
+    }
+
+    /// The decimal exponent of the leading digit, in `-99..=99` (0 for zero).
+    pub fn exponent(self) -> i16 {
+        self.exponent
+    }
+
+    /// The 10 mantissa digits as text, for example `"6666666667"`. Zero gives ten zeros.
+    pub fn digits(self) -> String {
+        format!("{:010}", self.mantissa)
+    }
+
+    /// The value with its sign flipped. Zero stays zero.
+    pub fn negated(self) -> Real {
+        if self.is_zero() {
+            self
+        } else {
+            Real {
+                negative: !self.negative,
+                ..self
+            }
+        }
+    }
+
+    /// Returns `self + other`.
+    pub fn plus(self, other: Real) -> Arith {
+        let done = |value| Arith {
+            value,
+            overflow: false,
+        };
+        if self.is_zero() {
+            return done(other);
+        }
+        if other.is_zero() {
+            return done(self);
+        }
+        let (big, small) = if self.exponent >= other.exponent {
+            (self, other)
+        } else {
+            (other, self)
+        };
+        let diff =
+            u32::try_from(i32::from(big.exponent) - i32::from(small.exponent)).unwrap_or(u32::MAX);
+        if diff > 25 {
+            // `small` is far below half a unit in the last place of `big`.
+            return done(big);
+        }
+        let a = u128::from(big.mantissa) * pow10(diff);
+        let b = u128::from(small.mantissa);
+        let exp10 = i32::from(small.exponent) - 9;
+        if big.negative == small.negative {
+            normalize(big.negative, a + b, exp10)
+        } else if a >= b {
+            normalize(big.negative, a - b, exp10)
+        } else {
+            normalize(small.negative, b - a, exp10)
+        }
+    }
+
+    /// Returns `self − other`.
+    pub fn minus(self, other: Real) -> Arith {
+        self.plus(other.negated())
+    }
+
+    /// Returns `self × other`.
+    pub fn times(self, other: Real) -> Arith {
+        if self.is_zero() || other.is_zero() {
+            return Arith {
+                value: Real::ZERO,
+                overflow: false,
+            };
+        }
+        let mag = u128::from(self.mantissa) * u128::from(other.mantissa);
+        let exp10 = i32::from(self.exponent) + i32::from(other.exponent) - 18;
+        normalize(self.negative != other.negative, mag, exp10)
+    }
+
+    /// Returns `self ÷ other`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::ImproperMath`] (Error 0) if `other` is zero.
+    pub fn divided_by(self, other: Real) -> Result<Arith, Error> {
+        if other.is_zero() {
+            return Err(Error::ImproperMath);
+        }
+        if self.is_zero() {
+            return Ok(Arith {
+                value: Real::ZERO,
+                overflow: false,
+            });
+        }
+        let mag = u128::from(self.mantissa) * pow10(12) / u128::from(other.mantissa);
+        let exp10 = i32::from(self.exponent) - i32::from(other.exponent) - 12;
+        Ok(normalize(self.negative != other.negative, mag, exp10))
+    }
+
+    /// Returns the square root.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::ImproperMath`] (Error 0) for a negative value.
+    pub fn sqrt(self) -> Result<Real, Error> {
+        if self.negative {
+            return Err(Error::ImproperMath);
+        }
+        if self.is_zero() {
+            return Ok(Real::ZERO);
+        }
+        let mut m = u128::from(self.mantissa);
+        let mut e10 = i32::from(self.exponent) - 9;
+        if e10.rem_euclid(2) == 1 {
+            m *= 10;
+            e10 -= 1;
+        }
+        m *= pow10(20);
+        e10 -= 20;
+        Ok(normalize(false, isqrt(m), e10.div_euclid(2)).value)
+    }
+
+    /// Rounds to `sig` significant digits (clamped to 1..=10), half away from zero.
+    ///
+    /// Returns the digits as an integer with exactly `sig` digits, and the exponent of
+    /// the leading digit. A carry such as 9.99 to 10.0 raises the exponent; a carry past
+    /// `E99` clamps to all nines at `E99`. Zero gives `(0, 0)`. Display formatting uses
+    /// this.
+    pub fn round_sig(self, sig: u32) -> (u64, i32) {
+        if self.is_zero() {
+            return (0, 0);
+        }
+        let sig = sig.clamp(1, 10);
+        let p = 10u64.saturating_pow(10 - sig);
+        let mut q = self.mantissa / p;
+        let r = self.mantissa % p;
+        if r >= p - r {
+            q += 1;
+        }
+        let mut e = i32::from(self.exponent);
+        let top = 10u64.saturating_pow(sig);
+        if q == top {
+            q = top / 10;
+            e += 1;
+            if e > i32::from(EXPONENT_MAX) {
+                q = top - 1;
+                e = i32::from(EXPONENT_MAX);
+            }
+        }
+        (q, e)
+    }
+
+    /// Rounds the magnitude to `decimals` places and returns it as an integer, that is
+    /// `round(|x| × 10^decimals)`, half away from zero.
+    ///
+    /// Returns `None` when the integer would not fit in 128 bits (a very large value).
+    pub fn round_to_decimals(self, decimals: u32) -> Option<u128> {
+        let shift = i32::from(self.exponent) - 9 + to_i32(decimals);
+        let m = u128::from(self.mantissa);
+        if shift >= 0 {
+            m.checked_mul(pow10(u32::try_from(shift).ok()?))
+        } else {
+            let p = pow10(u32::try_from(-shift).ok()?);
+            let q = m / p;
+            let r = m % p;
+            Some(if r >= p - r { q + 1 } else { q })
+        }
+    }
+}
+
+impl fmt::Display for Real {
+    /// Formats as `-1.234567890E5`: all 10 digits, with no grouping or rounding.
+    /// Zero formats as `0`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.is_zero() {
+            return write!(f, "0");
+        }
+        let d = self.digits();
+        let (head, tail) = d.split_at(1);
+        write!(
+            f,
+            "{}{}.{}E{}",
+            if self.negative { "-" } else { "" },
+            head,
+            tail,
+            self.exponent
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(neg: bool, mag: u64, exp10: i32) -> Real {
+        Real::from_scaled(neg, mag, exp10)
+    }
+
+    #[test]
+    fn normalizes_zero() {
+        assert_eq!(r(true, 0, 5), Real::ZERO);
+        assert!(!Real::ZERO.negated().is_negative());
+    }
+
+    #[test]
+    fn add_and_sub() {
+        assert_eq!(r(false, 2, 0).plus(r(false, 3, 0)).value, r(false, 5, 0));
+        assert_eq!(r(false, 2, 0).minus(r(false, 3, 0)).value, r(true, 1, 0));
+        assert_eq!(r(false, 5, 0).minus(r(false, 5, 0)).value, Real::ZERO);
+        assert_eq!(
+            r(false, 1, 50).plus(r(false, 1, -50)).value,
+            r(false, 1, 50)
+        );
+        // 1 - 1E-12 rounds back to 1.
+        assert_eq!(r(false, 1, 0).minus(r(false, 1, -12)).value, r(false, 1, 0));
+    }
+
+    #[test]
+    fn mul_div_round() {
+        let third = r(false, 1, 0).divided_by(r(false, 3, 0)).unwrap().value;
+        assert_eq!(third.mantissa(), 3_333_333_333);
+        assert_eq!(third.exponent(), -1);
+        let two_thirds = r(false, 2, 0).divided_by(r(false, 3, 0)).unwrap().value;
+        assert_eq!(two_thirds.digits(), "6666666667");
+        assert_eq!(two_thirds.times(r(false, 3, 0)).value, r(false, 2, 0));
+        assert_eq!(r(true, 6, 0).times(r(false, 7, 0)).value, r(true, 42, 0));
+    }
+
+    #[test]
+    fn divide_by_zero() {
+        assert_eq!(
+            r(false, 1, 0).divided_by(Real::ZERO),
+            Err(Error::ImproperMath)
+        );
+    }
+
+    #[test]
+    fn overflow_clamps() {
+        let big = r(false, 1, 99);
+        let res = big.times(big);
+        assert!(res.overflow);
+        assert_eq!(res.value.mantissa(), 9_999_999_999);
+        assert_eq!(res.value.exponent(), 99);
+        let neg = big.negated().times(big);
+        assert!(neg.overflow && neg.value.is_negative());
+    }
+
+    #[test]
+    fn underflow_to_zero() {
+        let res = r(false, 1, -99).times(r(false, 1, -1));
+        assert!(!res.overflow);
+        assert_eq!(res.value, Real::ZERO);
+        assert_eq!(r(false, 1, -99).exponent(), -99);
+    }
+
+    #[test]
+    fn square_root() {
+        assert_eq!(r(false, 16, 0).sqrt().unwrap(), r(false, 4, 0));
+        assert_eq!(r(false, 2, 0).sqrt().unwrap().digits(), "1414213562");
+        assert_eq!(r(false, 1, -4).sqrt().unwrap(), r(false, 1, -2));
+        assert_eq!(r(false, 1, 99).sqrt().unwrap().exponent(), 49);
+        assert_eq!(r(true, 4, 0).sqrt(), Err(Error::ImproperMath));
+        assert_eq!(Real::ZERO.sqrt().unwrap(), Real::ZERO);
+    }
+
+    #[test]
+    fn f64_round_trip() {
+        let x = Real::from_f64(std::f64::consts::PI).unwrap();
+        assert_eq!(x.value.digits(), "3141592654");
+        assert_eq!(x.value.to_f64().to_string(), "3.141592654");
+        assert!(Real::from_f64(f64::INFINITY).unwrap().overflow);
+        assert_eq!(Real::from_f64(-0.0).unwrap().value, Real::ZERO);
+        assert_eq!(Real::from_f64(f64::NAN), Err(Error::ImproperMath));
+        assert_eq!(Real::from_f64(1e-120).unwrap().value, Real::ZERO);
+    }
+
+    #[test]
+    fn rounding_helpers() {
+        let x = r(false, 9_999_999_999, -5); // 99999.99999
+        assert_eq!(x.round_sig(3), (100, 5));
+        assert_eq!(x.round_to_decimals(2), Some(10_000_000));
+        let y = r(false, 25, -1); // 2.5
+        assert_eq!(y.round_to_decimals(0), Some(3));
+        assert_eq!(r(false, 4, -5).round_to_decimals(4), Some(0));
+        assert_eq!(r(false, 9_999_999_999, 99).round_sig(4), (9999, 99));
+    }
+
+    #[test]
+    fn display() {
+        assert_eq!(r(true, 12345, 0).to_string(), "-1.234500000E4");
+        assert_eq!(Real::ZERO.to_string(), "0");
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn deserialize_validates() {
+        let ok: Real =
+            serde_json::from_str(r#"{"negative":true,"mantissa":1234567890,"exponent":5}"#)
+                .unwrap();
+        assert_eq!(ok, r(true, 1234567890, -4));
+        let json = serde_json::to_string(&ok).unwrap();
+        assert_eq!(serde_json::from_str::<Real>(&json).unwrap(), ok);
+        for bad in [
+            r#"{"negative":false,"mantissa":5,"exponent":0}"#,
+            r#"{"negative":false,"mantissa":1234567890,"exponent":100}"#,
+            r#"{"negative":false,"mantissa":1234567890,"exponent":-100}"#,
+            r#"{"negative":false,"mantissa":99999999999,"exponent":0}"#,
+            r#"{"negative":true,"mantissa":0,"exponent":0}"#,
+        ] {
+            assert!(serde_json::from_str::<Real>(bad).is_err(), "{bad}");
+        }
+    }
+}
