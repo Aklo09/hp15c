@@ -34,6 +34,7 @@ A subagent knows only what is in its brief. Always pass the fields below.
 1. **Goal:** The original spec, so the reviewer can judge whether the change does what was asked, not only whether it is bug-free.
 2. **Changed Files:** The full list from the coder's report, including newly created files (`git diff` does not show untracked files).
 3. **Verification:** The same as in the coder's brief: `toolchain default` or the exact command.
+4. **Scratch Directory:** A directory outside the repository where the reviewer may build throwaway probes, if you have one. Without it the reviewer creates a temporary directory.
 
 Do not pass the coder's conclusions or your own opinion of the change to the reviewer. It should form an independent read.
 
@@ -51,6 +52,7 @@ Do not pass the coder's conclusions or your own opinion of the change to the rev
 
 ## Review Loop
 - If `code-reviewer` returns `CHANGES REQUESTED`, pass its blocking issues back to `sonnet-coder` unchanged, then review again.
+- The reviewer may write and run throwaway probes outside the repository to check runtime behavior, and lists each one in its report. Re-run a probe yourself before acting on a finding that rests on it.
 - Allow at most **two** fix rounds. If the verdict is still not `PASS`, stop and bring the outstanding issues to the user.
 - If `sonnet-coder` reports `BLOCKED`, resolve the cause (clarify the spec, widen the scope, or ask the user). Do not re-send the same brief.
 

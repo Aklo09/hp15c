@@ -1,0 +1,65 @@
+# HP-15C emulator: plan and status
+
+## Where things stand (2026-12-05)
+
+| Milestone | Status |
+|---|---|
+| 1. Foundation | Committed on branch `core-library` |
+| 2. Scientific functions | Committed on branch `core-library` |
+| 3. Programming | Not started. Wait for the user's go-ahead |
+| 4. Complex numbers | Not started |
+| 5. Matrices | Not started |
+| 6. SOLVE and ∫ | Not started |
+
+Next step: start Milestone 3 only when the user says so. Ask before committing each milestone and before starting the next.
+
+## Goal
+
+An HP-15C emulator written in Rust. The user chose:
+- **Approach:** reimplement the calculator's behavior directly. No ROM and no CPU emulation.
+- **Interface:** a core library only. A terminal, GUI or WASM front end can be added later as a sibling crate.
+- **Scope:** the full HP-15C feature set, built in milestones.
+
+The reference for behavior is the *HP-15C Owner's Handbook*. Its worked examples are the test suite.
+
+## Layout
+
+```
+Cargo.toml                    workspace; members = ["crates/hp15c-core"]
+crates/hp15c-core/src/
+  lib.rs        Calculator: press(), press_keys(), display(), the executor
+  number.rs     Real: 10-digit decimal (u64 mantissa, exponent −99..=99)
+  keys.rs       Key (39 keys, HP keycodes) and key mnemonics
+  op.rs         Op: one decoded instruction, a plain Copy value
+  parser.rs     Key presses → Op (f/g prefixes, pending STO/RCL/HYP arguments)
+  entry.rs      digit entry (digits, ., EEX, CHS, ←)
+  stack.rs      X Y Z T, LASTx, stack lift
+  memory.rs     R0–R9, R.0–R.9, I; statistics registers R2–R7
+  flags.rs      flags 0–9 (8 complex, 9 overflow)
+  display.rs    FIX/SCI/ENG text, annunciators, RND rounding
+  error.rs      HP errors 0–11
+  math/         sci.rs, conv.rs, prob.rs, stats.rs: pure functions of Real
+crates/hp15c-core/tests/
+  common/mod.rs        assert_display / assert_stack helpers
+  handbook_m1.rs, handbook_m2.rs
+```
+
+Tests press keys by mnemonic, for example `calc.press_keys("9 ENTER 4 - 6 *")`. Mnemonics name the physical key by its primary label (`sqrt ex 10x yx 1/x CHS / SST GTO SIN COS TAN EEX * R/S GSB RDN x<>y BSP ENTER - ON f g STO RCL . S+ +` and the digits). Multi-digit numbers are separate keys: `1 0`, not `10`.
+
+## Remaining milestones
+
+3. **Programming:** P/R mode and line editing, SST and BST, labels 0–9, .0–.9 and A–E, GTO, GSB and RTN (7 return levels), the 8 + 4 conditional tests, SF, CF and F?, ISG and DSE, register I and (i) indirection, PSE, R/S, USER mode, DIM (i) and the 64-register memory pool (7 program lines per register; Error 10 when it runs out), GTO CHS nnn. Program lines are stored `Op`s; their keycode listing (`001-42,21,11`) is derived from the `Op`. Execution is non-blocking: `step(max_ops) -> RunState`. End-to-end check: enter and run a Handbook program.
+4. **Complex numbers:** flag 8, the imaginary stack (5 registers from the pool), Re⇄Im, the I key, and complex versions of the arithmetic and scientific functions. The `math` functions take `Real` only, so complex versions sit beside them.
+5. **Matrices:** DIM A–E, descriptors, STO and RCL of elements (USER-mode auto-increment), RESULT, arithmetic, inverse, determinant, transpose, norms, MATRIX 0–9.
+6. **SOLVE and ∫:** these run the user's function through the program executor. Nesting one inside itself is Error 7; no root found is Error 8.
+
+## How each milestone is run
+
+The workflow is in `CLAUDE.md`. In short:
+1. Brief `sonnet-coder` with goal, target files, constraints, out-of-scope and verification.
+2. Read the diff and rerun verification yourself, and probe behavior with a scratch crate (`hp15c-core` as a `path` dependency).
+3. Brief `code-reviewer` with the spec, the full changed-file list (including untracked files) and the session scratchpad as its scratch directory. Re-run any probe a finding rests on.
+4. At most two fix rounds, then bring what's left to the user.
+5. Commit only when the user asks.
+
+Verification is the default from the `rust-conventions` skill, plus `cargo test --all-features` for the `serde` feature.

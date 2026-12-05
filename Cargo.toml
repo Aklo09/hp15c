@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/hp15c-core"]
+resolver = "2"

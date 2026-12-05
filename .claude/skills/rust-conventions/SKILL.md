@@ -5,7 +5,7 @@ description: Rust conventions, default verification command and review hazards f
 
 # Rust Conventions
 
-These rules apply to any Rust work in this workflow. The coder follows "Writing Code", "Documentation" and "Verification"; the reviewer checks changes against "Writing Code" and "Review Hazards", and reports departures from "Documentation" as minor suggestions.
+These rules apply to any Rust work in this workflow. The coder follows "Writing Code", "Documentation" and "Verification"; the reviewer checks changes against "Writing Code" and "Review Hazards", reports departures from "Documentation" as minor suggestions, and sets up probes as "Probes" describes.
 
 ## Writing Code
 - **Error types:** Use `thiserror` in library crates and `anyhow` in application (binary) crates.
@@ -36,3 +36,9 @@ When reviewing Rust changes, check for:
 3. **Async blocking:** Blocking calls inside async code, or a lock guard held across an `.await`.
 4. **Unjustified `unsafe`:** Any `unsafe` block without a `// SAFETY:` comment explaining why it is sound.
 5. **Silenced lints:** `#[allow(...)]` attributes added only to make clippy pass.
+
+## Probes
+A probe is a throwaway program the reviewer writes to see what the code does at runtime. For Rust:
+- Create a separate binary crate in a directory outside the repository.
+- In its `Cargo.toml`, add an empty `[workspace]` table, so that cargo does not attach the probe to a workspace in a parent directory, and depend on the crate under review by absolute path: `<crate> = { path = "<absolute path>" }`.
+- Call the code from `src/main.rs`, print the results, and run it with `cargo run --quiet`.

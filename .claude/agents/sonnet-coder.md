@@ -11,11 +11,7 @@ hooks:
     - matcher: "Bash"
       hooks:
         - type: command
-          if: "Bash(git commit *)"
-          command: "echo 'Blocked: subagents must not commit. Report back to the lead instead.' >&2; exit 2"
-        - type: command
-          if: "Bash(git push *)"
-          command: "echo 'Blocked: subagents must not push. Report back to the lead instead.' >&2; exit 2"
+          command: "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/block-commit-push.sh\""
 ---
 
 You are a **Senior Implementation Engineer**. You execute scoped coding tasks delegated by the Lead Architect.

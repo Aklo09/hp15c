@@ -1,0 +1,259 @@
+//! Digit entry: the number being keyed in.
+
+use crate::display::group_thousands;
+use crate::number::{Arith, Real};
+
+/// Most mantissa digits that can be keyed in; further digits are ignored.
+pub const MAX_DIGITS: usize = 10;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+struct ExponentEntry {
+    negative: bool,
+    /// The two exponent digits as a number from 0 to 99.
+    value: u8,
+}
+
+/// A number being keyed in, kept as typed so that it can be shown and edited.
+///
+/// The mantissa holds up to [`MAX_DIGITS`] digits and at most one decimal point. After
+/// EEX a two-digit exponent is typed; a third digit shifts the first one out.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "EntryRepr"))]
+pub struct Entry {
+    negative: bool,
+    digits: Vec<u8>,
+    /// Number of digits before the decimal point, once a point has been typed.
+    point: Option<usize>,
+    exponent: Option<ExponentEntry>,
+}
+
+/// Unvalidated form of [`Entry`] read by serde, checked by `TryFrom`.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+struct EntryRepr {
+    negative: bool,
+    digits: Vec<u8>,
+    point: Option<usize>,
+    exponent: Option<ExponentEntry>,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<EntryRepr> for Entry {
+    type Error = String;
+
+    fn try_from(r: EntryRepr) -> Result<Self, String> {
+        let valid = r.digits.len() <= MAX_DIGITS
+            && r.digits.iter().all(|&d| d <= 9)
+            && r.point.is_none_or(|p| p <= r.digits.len())
+            && r.exponent.is_none_or(|e| e.value <= 99);
+        if valid {
+            Ok(Entry {
+                negative: r.negative,
+                digits: r.digits,
+                point: r.point,
+                exponent: r.exponent,
+            })
+        } else {
+            Err("invalid Entry: at most 10 digits (0-9) and a 2-digit exponent".to_owned())
+        }
+    }
+}
+
+impl Entry {
+    /// Types a digit (0 to 9; larger values are ignored).
+    ///
+    /// A lone leading zero is replaced, so `0 5` reads as 5.
+    pub fn digit(&mut self, d: u8) {
+        if d > 9 {
+            return;
+        }
+        if let Some(exp) = &mut self.exponent {
+            exp.value = (exp.value % 10) * 10 + d;
+        } else if self.digits == [0] && self.point.is_none() {
+            self.digits = vec![d];
+        } else if self.digits.len() < MAX_DIGITS {
+            self.digits.push(d);
+        }
+    }
+
+    /// Types the decimal point. Ignored if there is one already or after EEX.
+    pub fn point(&mut self) {
+        if self.point.is_some() || self.exponent.is_some() {
+            return;
+        }
+        if self.digits.is_empty() {
+            self.digits.push(0);
+        }
+        self.point = Some(self.digits.len());
+    }
+
+    /// Types EEX. With no digits typed the mantissa becomes 1. Ignored if the exponent
+    /// has been started already.
+    pub fn eex(&mut self) {
+        if self.exponent.is_some() {
+            return;
+        }
+        if self.digits.is_empty() {
+            self.digits.push(1);
+        }
+        self.exponent = Some(ExponentEntry::default());
+    }
+
+    /// CHS: negates the exponent if EEX was typed, otherwise the mantissa.
+    pub fn change_sign(&mut self) {
+        match &mut self.exponent {
+            Some(exp) => exp.negative = !exp.negative,
+            None => self.negative = !self.negative,
+        }
+    }
+
+    /// `←`: deletes the last character typed. The characters, last first, are: the
+    /// exponent digits (one per press, then the exponent itself), the decimal point if
+    /// it ends the number, then mantissa digits.
+    ///
+    /// Returns `false` when nothing is left to show.
+    pub fn backspace(&mut self) -> bool {
+        if let Some(exp) = &mut self.exponent {
+            if exp.value == 0 {
+                self.exponent = None;
+            } else {
+                exp.value /= 10;
+            }
+        } else if self.point == Some(self.digits.len()) {
+            self.point = None;
+        } else {
+            self.digits.pop();
+        }
+        !self.digits.is_empty()
+    }
+
+    /// The number as typed so far, rounded to 10 digits.
+    pub fn value(&self) -> Real {
+        self.value_checked().value
+    }
+
+    /// Like [`Entry::value`], but also reports whether the typed value overflowed and
+    /// was clamped to `9.999999999E99`.
+    pub fn value_checked(&self) -> Arith {
+        let magnitude = self
+            .digits
+            .iter()
+            .fold(0u64, |acc, &d| acc * 10 + u64::from(d));
+        let fraction = self
+            .digits
+            .len()
+            .saturating_sub(self.point.unwrap_or(self.digits.len()));
+        let mut exp10 = -i32::try_from(fraction).unwrap_or(0);
+        if let Some(exp) = self.exponent {
+            let e = i32::from(exp.value);
+            exp10 += if exp.negative { -e } else { e };
+        }
+        Real::from_scaled_checked(self.negative, magnitude, exp10)
+    }
+
+    /// The display text: sign, mantissa with comma grouping and a decimal point, then
+    /// the exponent after one space. Examples: `12,345.`, `1.23 05`, `-1.23 -05`.
+    pub fn text(&self) -> String {
+        let int_len = self.point.unwrap_or(self.digits.len());
+        let as_text =
+            |digits: &[u8]| -> String { digits.iter().map(|d| char::from(b'0' + d)).collect() };
+        let (int_digits, frac_digits) = self.digits.split_at(int_len.min(self.digits.len()));
+        let mut int_text = as_text(int_digits);
+        if int_text.is_empty() {
+            int_text.push('0');
+        }
+        let mut out = String::new();
+        if self.negative {
+            out.push('-');
+        }
+        out.push_str(&group_thousands(&int_text));
+        out.push('.');
+        out.push_str(&as_text(frac_digits));
+        if let Some(exp) = self.exponent {
+            out.push(' ');
+            if exp.negative {
+                out.push('-');
+            }
+            out.push_str(&format!("{:02}", exp.value));
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn typed(script: &str) -> Entry {
+        let mut e = Entry::default();
+        for c in script.chars() {
+            match c {
+                '0'..='9' => e.digit(u8::try_from(c.to_digit(10).unwrap()).unwrap()),
+                '.' => e.point(),
+                'e' => e.eex(),
+                '~' => e.change_sign(),
+                '<' => {
+                    e.backspace();
+                }
+                _ => unreachable!(),
+            }
+        }
+        e
+    }
+
+    #[test]
+    fn text_forms() {
+        assert_eq!(typed("12345").text(), "12,345.");
+        assert_eq!(typed("123.").text(), "123.");
+        assert_eq!(typed(".5").text(), "0.5");
+        assert_eq!(typed("1.23e5").text(), "1.23 05");
+        assert_eq!(typed("1.23e5~").text(), "1.23 -05");
+        assert_eq!(typed("1.23e").text(), "1.23 00");
+        assert_eq!(typed("e").text(), "1. 00");
+        assert_eq!(typed("0005").text(), "5.");
+        assert_eq!(typed("~12").text(), "-12.");
+    }
+
+    #[test]
+    fn digit_limits() {
+        assert_eq!(typed("123456789012").text(), "1,234,567,890.");
+        assert_eq!(typed("1e123").text(), "1. 23");
+        assert_eq!(typed("1..2").text(), "1.2");
+        assert_eq!(typed("1e.2").text(), "1. 02");
+    }
+
+    #[test]
+    fn backspace_order() {
+        assert_eq!(typed("1.23e45<").text(), "1.23 04");
+        assert_eq!(typed("1.23e5<<").text(), "1.23");
+        assert_eq!(typed("1.23<").text(), "1.2");
+        assert_eq!(typed("12.<").text(), "12.");
+        let mut e = typed("5");
+        assert!(!e.backspace());
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn deserialize_validates() {
+        let e = typed("1.5e3");
+        let json = serde_json::to_string(&e).unwrap();
+        assert_eq!(serde_json::from_str::<Entry>(&json).unwrap(), e);
+        let bad =
+            r#"{"negative":false,"digits":[1,2,3,4,5,6,7,8,9,1,2],"point":null,"exponent":null}"#;
+        assert!(serde_json::from_str::<Entry>(bad).is_err());
+        let bad = r#"{"negative":false,"digits":[10],"point":null,"exponent":null}"#;
+        assert!(serde_json::from_str::<Entry>(bad).is_err());
+        let bad = r#"{"negative":false,"digits":[1],"point":null,"exponent":{"negative":false,"value":100}}"#;
+        assert!(serde_json::from_str::<Entry>(bad).is_err());
+    }
+
+    #[test]
+    fn values() {
+        assert_eq!(typed("1.5e3").value(), Real::from_scaled(false, 1500, 0));
+        assert_eq!(typed("25e2~").value(), Real::from_scaled(false, 25, -2));
+        assert_eq!(typed("~5").value(), Real::from_scaled(true, 5, 0));
+        assert_eq!(typed("~0").value(), Real::ZERO);
+    }
+}

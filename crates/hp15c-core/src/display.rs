@@ -1,0 +1,302 @@
+//! What the calculator's display shows: text, blinking and annunciators.
+
+use crate::number::Real;
+
+/// The number format selected by FIX, SCI or ENG, with the digit count `n` (0 to 9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum Notation {
+    /// Fixed point with `n` decimals.
+    Fix(u8),
+    /// Scientific: one integer digit, `n` decimals, exponent.
+    Sci(u8),
+    /// Engineering: exponent a multiple of 3, `n + 1` significant digits.
+    Eng(u8),
+}
+
+impl Default for Notation {
+    /// `FIX 4`.
+    fn default() -> Self {
+        Notation::Fix(4)
+    }
+}
+
+/// The annunciators below the display digits.
+///
+/// Only `f`, `g`, `rad` and `grad` are driven; the rest stay `false`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Annunciators {
+    /// USER mode.
+    pub user: bool,
+    /// The `f` prefix is pending.
+    pub f: bool,
+    /// The `g` prefix is pending.
+    pub g: bool,
+    /// Angle mode is radians.
+    pub rad: bool,
+    /// Angle mode is grads.
+    pub grad: bool,
+    /// Complex mode.
+    pub complex: bool,
+    /// Program mode.
+    pub prgm: bool,
+    /// Low battery star.
+    pub star: bool,
+}
+
+/// A snapshot of the display.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Display {
+    /// The digits as shown, for example `-1,234.5678`, `1.2346 05` or `Error 0`.
+    pub text: String,
+    /// `true` while the overflow flag (flag 9) is set; the display flashes.
+    pub blinking: bool,
+    /// The annunciators.
+    pub annunciators: Annunciators,
+}
+
+/// Inserts a comma every three digits of an unsigned integer string.
+///
+/// ```
+/// use hp15c_core::display::group_thousands;
+/// assert_eq!(group_thousands("1234567"), "1,234,567");
+/// ```
+pub fn group_thousands(int_digits: &str) -> String {
+    let len = int_digits.chars().count();
+    let mut out = String::with_capacity(len + len / 3);
+    for (i, c) in int_digits.chars().enumerate() {
+        if i > 0 && (len - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Formats `x` for the display in the given notation. Rounds for display only.
+///
+/// ```
+/// use hp15c_core::display::{format_real, Notation};
+/// use hp15c_core::number::Real;
+///
+/// let x = Real::from_scaled(false, 123456, 0);
+/// assert_eq!(format_real(x, Notation::Fix(4)), "123,456.0000");
+/// assert_eq!(format_real(x, Notation::Sci(4)), "1.2346 05");
+/// assert_eq!(format_real(x, Notation::Eng(2)), "123. 03");
+/// ```
+pub fn format_real(x: Real, notation: Notation) -> String {
+    match notation {
+        Notation::Fix(n) => fix(x, n).unwrap_or_else(|| sci(x, n)),
+        Notation::Sci(n) => sci(x, n),
+        Notation::Eng(n) => eng(x, n),
+    }
+}
+
+fn sign(x: Real) -> &'static str {
+    if x.is_negative() { "-" } else { "" }
+}
+
+fn exponent_text(e: i32) -> String {
+    format!("{}{:02}", if e < 0 { "-" } else { "" }, e.unsigned_abs())
+}
+
+/// For FIX `n`: the number of decimals shown and `|x|` rounded to them as an integer, or
+/// `None` when the number must be shown in SCI instead.
+fn fix_scaled(x: Real, n: u8) -> Option<(u32, u128)> {
+    let e = i32::from(x.exponent());
+    if e >= 10 {
+        return None;
+    }
+    // Digits left of the point (a lone leading zero counts as one); the display holds 10.
+    let int_digits = u32::try_from(e + 1).unwrap_or(1).max(1);
+    let decimals = u32::from(n.min(9)).min(10 - int_digits);
+    let scaled = x.round_to_decimals(decimals)?;
+    if scaled == 0 {
+        return None;
+    }
+    Some((decimals, scaled))
+}
+
+/// FIX format, or `None` when the number must be shown in SCI instead.
+fn fix(x: Real, n: u8) -> Option<String> {
+    if x.is_zero() {
+        return Some(format!("0.{}", "0".repeat(usize::from(n.min(9)))));
+    }
+    let (decimals, scaled) = fix_scaled(x, n)?;
+    let decimals = usize::try_from(decimals).ok()?;
+    let text = format!("{scaled:0>width$}", width = decimals + 1);
+    if text.len() > decimals + 10 {
+        return None;
+    }
+    let (int_part, frac_part) = text.split_at(text.len() - decimals);
+    Some(format!(
+        "{}{}.{}",
+        sign(x),
+        group_thousands(int_part),
+        frac_part
+    ))
+}
+
+/// Rounds `x` to the value the display shows for `notation`, as RND does.
+///
+/// FIX `n` rounds to `n` decimals (fewer when the integer part leaves no room, as the
+/// display does). SCI `n` and ENG `n` round to `n + 1` significant digits. A FIX
+/// number that the display shows in scientific form is rounded like SCI `n`.
+///
+/// ```
+/// use hp15c_core::display::{round_to_notation, Notation};
+/// use hp15c_core::number::Real;
+///
+/// let x = Real::from_scaled(false, 123456789, -4); // 12345.6789
+/// assert_eq!(round_to_notation(x, Notation::Fix(2)).to_string(), "1.234568000E4");
+/// assert_eq!(round_to_notation(x, Notation::Sci(2)).to_string(), "1.230000000E4");
+/// ```
+pub fn round_to_notation(x: Real, notation: Notation) -> Real {
+    if x.is_zero() {
+        return x;
+    }
+    let rounded = match notation {
+        Notation::Fix(n) => match fix_scaled(x, n) {
+            Some((decimals, scaled)) => u64::try_from(scaled).ok().map(|m| {
+                Real::from_scaled(x.is_negative(), m, -i32::try_from(decimals).unwrap_or(0))
+            }),
+            None => round_significant(x, n),
+        },
+        Notation::Sci(n) | Notation::Eng(n) => round_significant(x, n),
+    };
+    rounded.unwrap_or(x)
+}
+
+/// Rounds to `n + 1` significant digits.
+fn round_significant(x: Real, n: u8) -> Option<Real> {
+    let sig = u32::from(n.min(9)) + 1;
+    let (q, e) = x.round_sig(sig);
+    let scale = e - i32::try_from(sig).ok()? + 1;
+    Some(Real::from_scaled(x.is_negative(), q, scale))
+}
+
+/// Digits of the mantissa as text, padded with zeros on the right to `width`.
+fn mantissa_text(q: u64, width: usize) -> String {
+    let mut s = q.to_string();
+    while s.len() < width {
+        s.push('0');
+    }
+    s
+}
+
+fn sci(x: Real, n: u8) -> String {
+    let n = usize::from(n.min(9));
+    let (q, e) = x.round_sig(u32::try_from(n + 1).unwrap_or(10));
+    let digits = mantissa_text(if x.is_zero() { 0 } else { q }, n + 1);
+    // Only six decimals fit beside the exponent.
+    let shown: String = digits.chars().take(n.min(6) + 1).collect();
+    let (head, tail) = shown.split_at(1);
+    format!("{}{}.{} {}", sign(x), head, tail, exponent_text(e))
+}
+
+fn eng(x: Real, n: u8) -> String {
+    let n = usize::from(n.min(9));
+    let (q, e) = x.round_sig(u32::try_from(n + 1).unwrap_or(10));
+    let eng_exp = 3 * e.div_euclid(3);
+    let int_len = usize::try_from(e - eng_exp + 1).unwrap_or(1);
+    let digits = mantissa_text(if x.is_zero() { 0 } else { q }, (n + 1).max(int_len));
+    let int_part: String = digits.chars().take(int_len).collect();
+    let frac_part: String = digits.chars().skip(int_len).take(6).collect();
+    format!(
+        "{}{}.{} {}",
+        sign(x),
+        int_part,
+        frac_part,
+        exponent_text(eng_exp)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(neg: bool, mag: u64, exp10: i32) -> Real {
+        Real::from_scaled(neg, mag, exp10)
+    }
+
+    #[test]
+    fn grouping() {
+        assert_eq!(group_thousands("1"), "1");
+        assert_eq!(group_thousands("123"), "123");
+        assert_eq!(group_thousands("1234"), "1,234");
+        assert_eq!(group_thousands("123456"), "123,456");
+    }
+
+    #[test]
+    fn fix_format() {
+        let f4 = Notation::Fix(4);
+        assert_eq!(format_real(Real::ZERO, f4), "0.0000");
+        assert_eq!(format_real(r(true, 5, 0), f4), "-5.0000");
+        assert_eq!(format_real(r(false, 12345678, -4), f4), "1,234.5678");
+        assert_eq!(format_real(r(false, 123456789, 0), f4), "123,456,789.0");
+        assert_eq!(format_real(r(false, 1, 10), f4), "1.0000 10");
+        assert_eq!(format_real(r(false, 1, -5), f4), "1.0000 -05");
+        assert_eq!(format_real(r(false, 5, -5), f4), "0.0001");
+        assert_eq!(format_real(r(false, 25, -1), Notation::Fix(0)), "3.");
+        assert_eq!(format_real(r(true, 25, -1), Notation::Fix(0)), "-3.");
+        assert_eq!(
+            format_real(r(false, 9_999_999_999, 0), Notation::Fix(0)),
+            "9,999,999,999."
+        );
+        assert_eq!(
+            format_real(r(false, 99_999_999_995, -1), Notation::Fix(0)),
+            "1. 10"
+        );
+    }
+
+    #[test]
+    fn rounding_matches_display() {
+        let x = r(false, 123456789, -4); // 12345.6789
+        assert_eq!(
+            round_to_notation(x, Notation::Fix(2)),
+            r(false, 1234568, -2)
+        );
+        assert_eq!(round_to_notation(x, Notation::Fix(0)), r(false, 12346, 0));
+        assert_eq!(round_to_notation(x, Notation::Sci(2)), r(false, 123, 2));
+        assert_eq!(round_to_notation(x, Notation::Eng(1)), r(false, 12, 3));
+        assert_eq!(
+            round_to_notation(r(true, 25, -1), Notation::Fix(0)),
+            r(true, 3, 0)
+        );
+        // Too small for FIX: shown, and so rounded, as SCI.
+        assert_eq!(
+            round_to_notation(r(false, 123456, -10), Notation::Fix(4)),
+            r(false, 12346, -9)
+        );
+        // A carry moves the exponent.
+        assert_eq!(
+            round_to_notation(r(false, 99996, -4), Notation::Sci(3)),
+            r(false, 1, 1)
+        );
+        assert_eq!(round_to_notation(Real::ZERO, Notation::Sci(3)), Real::ZERO);
+    }
+
+    #[test]
+    fn sci_format() {
+        let s4 = Notation::Sci(4);
+        assert_eq!(format_real(r(false, 123456, 0), s4), "1.2346 05");
+        assert_eq!(format_real(r(true, 123456, -10), s4), "-1.2346 -05");
+        assert_eq!(format_real(Real::ZERO, s4), "0.0000 00");
+        assert_eq!(
+            format_real(r(false, 1234567891, -9), Notation::Sci(9)),
+            "1.234567 00"
+        );
+        assert_eq!(format_real(r(false, 9_999_999_999, 90), s4), "9.9999 99");
+    }
+
+    #[test]
+    fn eng_format() {
+        let e2 = Notation::Eng(2);
+        assert_eq!(format_real(r(false, 12345, 0), e2), "12.3 03");
+        assert_eq!(format_real(r(false, 12345, -7), e2), "1.23 -03");
+        assert_eq!(format_real(r(false, 12345, -9), e2), "12.3 -06");
+        assert_eq!(format_real(Real::ZERO, e2), "0.00 00");
+        assert_eq!(format_real(r(false, 5, 0), Notation::Eng(0)), "5. 00");
+        assert_eq!(format_real(r(false, 12345, 0), Notation::Eng(0)), "10. 03");
+    }
+}
