@@ -141,6 +141,13 @@ impl Program {
         }
     }
 
+    /// Replaces every line with `lines` and moves to line 000. Memory limits are not
+    /// checked here.
+    pub(crate) fn replace_lines(&mut self, lines: Vec<Op>) {
+        self.lines = lines;
+        self.current = 0;
+    }
+
     /// Moves forward one line; from the last line this wraps to line 000.
     pub fn step_forward(&mut self) {
         self.current = if self.current >= self.lines.len() {
