@@ -1,0 +1,521 @@
+//! Saving programs as text and loading them back.
+
+mod common;
+
+use hp15c_core::Key;
+use hp15c_core::parser::Parser;
+
+use common::{assert_display, key_in_program, run_to_stop};
+use hp15c_core::{
+    ArithOp, Calculator, DyadicFn, FlagArg, FormatKind, Label, MonadicFn, Op, ProgramTextError,
+    ProgramTextErrorKind as Kind, Reg, RegArg, RunState, StatFn, Target, Test,
+};
+
+fn r(n: u8) -> RegArg {
+    RegArg::Direct(Reg::numbered(n).unwrap())
+}
+
+fn rd(n: u8) -> RegArg {
+    RegArg::Direct(Reg::dotted(n).unwrap())
+}
+
+fn ri() -> RegArg {
+    RegArg::Direct(Reg::I)
+}
+
+fn flag(n: u8) -> FlagArg {
+    FlagArg::number(n).unwrap()
+}
+
+/// Every programmable op the parser can produce from key sequences of up to 4 keys.
+fn all_ops() -> Vec<Op> {
+    fn walk(parser: &Parser, depth: usize, ops: &mut Vec<Op>) {
+        for key in Key::ALL {
+            let mut next = parser.clone();
+            match next.feed(key) {
+                Some(op) => {
+                    if op.listing().is_some() && !ops.contains(&op) {
+                        ops.push(op);
+                    }
+                }
+                None if depth < 4 && !next.is_idle() => walk(&next, depth + 1, ops),
+                None => {}
+            }
+        }
+    }
+    let mut ops = Vec::new();
+    walk(&Parser::default(), 1, &mut ops);
+    ops
+}
+
+/// The text of `ops` the way the listings print them, without line numbers.
+fn bare_text(ops: &[Op]) -> String {
+    ops.iter()
+        .map(|op| format!("{}\n", op.listing().unwrap()))
+        .collect()
+}
+
+/// Loads `ops` in chunks small enough to fit, checking that they come back unchanged and
+/// that saving then loading into a fresh calculator gives the same lines.
+#[test]
+fn every_programmable_op_round_trips() {
+    let ops = all_ops();
+    assert!(ops.len() > 500, "{} ops", ops.len());
+    for chunk in ops.chunks(100) {
+        let mut calc = Calculator::new();
+        calc.load_program(&bare_text(chunk)).unwrap();
+        assert_eq!(calc.program_lines(), chunk);
+
+        let text = calc.save_program();
+        let mut fresh = Calculator::new();
+        fresh.load_program(&text).unwrap();
+        assert_eq!(fresh.program_lines(), chunk);
+        assert_eq!(fresh.save_program(), text);
+        for (line, op) in text.lines().skip(1).zip(chunk) {
+            assert!(line.contains("  # "), "no mnemonic in {line:?}");
+            assert!(!line.ends_with("# "), "empty mnemonic in {line:?}");
+            assert_eq!(*op, chunk[line[..3].parse::<usize>().unwrap() - 1]);
+        }
+    }
+}
+
+#[test]
+fn saved_text_format() {
+    let mut calc = Calculator::new();
+    assert_eq!(calc.save_program(), "# HP-15C program: 0 lines, 0 bytes\n");
+    key_in_program(
+        &mut calc,
+        &[
+            ("f SST . 1", "42,21,.1"),
+            ("f 7 2", "42, 7, 2"),
+            ("1", "1"),
+            (".", "48"),
+            ("STO + 1", "44,40, 1"),
+        ],
+    );
+    let expected = "\
+# HP-15C program: 5 lines, 8 bytes
+001-42,21,.1  # LBL .1
+002-42, 7, 2  # FIX 2
+003-       1  # 1
+004-      48  # .
+005-44,40, 1  # STO + 1
+";
+    assert_eq!(calc.save_program(), expected);
+}
+
+#[test]
+fn mnemonics_use_key_labels() {
+    let ops = [
+        Op::Label(Label::letter(0).unwrap()),
+        Op::Gsb(Target::Label(Label::dotted(1).unwrap())),
+        Op::Gto(Target::Indirect),
+        Op::StoArith(ArithOp::Add, r(1)),
+        Op::Rcl(RegArg::Indirect),
+        Op::Exchange(rd(3)),
+        Op::Isg(r(2)),
+        Op::Dse(ri()),
+        Op::SetFlag(flag(0)),
+        Op::TestFlag(FlagArg::Indirect),
+        Op::Fix(2),
+        Op::IndirectFormat(FormatKind::Sci),
+        Op::Monadic(MonadicFn::Sqrt),
+        Op::Monadic(MonadicFn::Square),
+        Op::Dyadic(DyadicFn::Power),
+        Op::Monadic(MonadicFn::Reciprocal),
+        Op::SwapXY,
+        Op::RollDown,
+        Op::RollUp,
+        Op::Test(Test::XLeY),
+        Op::Test(Test::XEqZero),
+        Op::Test(Test::XEqY),
+        Op::Enter,
+        Op::Chs,
+        Op::Eex,
+        Op::DecimalPoint,
+        Op::Digit(7),
+        Op::Rtn,
+        Op::RunStop,
+        Op::Pause,
+        Op::DimRegisters,
+        Op::RclDim,
+        Op::ClearReg,
+        Op::Stat(StatFn::Clear),
+    ];
+    let names = [
+        "LBL A",
+        "GSB .1",
+        "GTO I",
+        "STO + 1",
+        "RCL (i)",
+        "x⇄ .3",
+        "ISG 2",
+        "DSE I",
+        "SF 0",
+        "F? I",
+        "FIX 2",
+        "SCI I",
+        "√x",
+        "x²",
+        "yˣ",
+        "1/x",
+        "x⇄y",
+        "R↓",
+        "R↑",
+        "x≤y",
+        "x=0",
+        "TEST 5",
+        "ENTER",
+        "CHS",
+        "EEX",
+        ".",
+        "7",
+        "RTN",
+        "R/S",
+        "PSE",
+        "DIM (i)",
+        "RCL DIM (i)",
+        "CLEAR REG",
+        "CLEAR Σ",
+    ];
+    assert_eq!(ops.len(), names.len());
+    for (op, name) in ops.iter().zip(names) {
+        assert_eq!(hp15c_core::program_text::mnemonic(*op), name);
+    }
+}
+
+/// The sound level program of the Handbook (p. 81), saved and run from the loaded copy.
+#[test]
+fn handbook_program_saved_and_reloaded() {
+    let mut calc = Calculator::new();
+    key_in_program(
+        &mut calc,
+        &[
+            ("f SST 10x", "42,21,13"),
+            ("3", "3"),
+            (".", "48"),
+            ("2", "2"),
+            ("/", "10"),
+            ("g 10x", "43 13"),
+            ("2", "2"),
+            ("0", "0"),
+            ("*", "20"),
+            ("CHS", "16"),
+            ("1", "1"),
+            ("3", "3"),
+            ("8", "8"),
+            ("+", "40"),
+            ("g GSB", "43 32"),
+        ],
+    );
+    let text = calc.save_program();
+    assert!(text.starts_with("# HP-15C program: 15 lines, 15 bytes\n"));
+    let mut fresh = Calculator::new();
+    fresh.load_program(&text).unwrap();
+    assert_eq!(fresh.program_lines(), calc.program_lines());
+    fresh.press_keys("3 0 0 0 f 10x").unwrap();
+    run_to_stop(&mut fresh);
+    assert_eq!(fresh.display().text, "78.5606");
+}
+
+#[test]
+fn hand_written_text_without_line_numbers() {
+    let mut calc = Calculator::new();
+    // LBL A, x², RTN, with comments, blank lines and mixed separators.
+    let text = "\
+# squares X
+
+42,21,11   # LBL A
+  43 11
+43,32 # RTN   # extra # signs
+";
+    calc.load_program(text).unwrap();
+    assert_eq!(calc.program_lines().len(), 3);
+    calc.press_keys("7 f sqrt").unwrap();
+    run_to_stop(&mut calc);
+    assert_eq!(calc.display().text, "49.0000");
+}
+
+#[test]
+fn line_numbers_are_optional_and_checked() {
+    let mut calc = Calculator::new();
+    calc.load_program("000-\n001 42 21 11\n002-   43 11\n003 43 32\n")
+        .unwrap();
+    assert_eq!(calc.program_lines().len(), 3);
+    // A mix of numbered and unnumbered lines. `43 32` is not a number: it has two digits.
+    calc.load_program("42,21,11\n002-43 11\n43 32\n").unwrap();
+    assert_eq!(calc.program_lines().len(), 3);
+    // The line numbers 1 to 3 digits long before a dash are numbers too.
+    assert_eq!(
+        calc.load_program("1-1\n2-2\n")
+            .map(|()| calc.program_lines().len()),
+        Ok(2)
+    );
+    // A wrong number is an error.
+    assert!(calc.load_program("001 42 21 11\n004-43 32\n").is_err());
+}
+
+#[test]
+fn abbreviated_sequences_decode_like_typing() {
+    let mut calc = Calculator::new();
+    // 44 25 is STO f TAN, which is STO I; 45 24 is RCL (i).
+    calc.load_program("44 25\n45 24\n44 40 25\n").unwrap();
+    assert_eq!(
+        calc.program_lines(),
+        [
+            Op::Sto(ri()),
+            Op::Rcl(RegArg::Indirect),
+            Op::StoArith(ArithOp::Add, ri())
+        ]
+    );
+    // It is listed the way the calculator lists it.
+    assert!(calc.save_program().contains("001-   44 25  # STO I"));
+}
+
+#[test]
+fn abbreviated_program_runs() {
+    let mut calc = Calculator::new();
+    calc.load_program("42 21 1\n44 25\n45 25\n43 32\n").unwrap();
+    // Store 5 in I through the program, then recall it.
+    calc.press_keys("5 GTO 1 R/S").unwrap();
+    // GTO moves only; R/S runs.
+    run_to_stop(&mut calc);
+    assert_eq!(calc.index_register().to_f64(), 5.0);
+}
+
+fn load_err(text: &str) -> ProgramTextError {
+    let mut calc = Calculator::new();
+    calc.load_program(text).unwrap_err()
+}
+
+#[test]
+fn each_error_kind_names_its_line() {
+    let e = load_err("42 21 11\n\n99\n");
+    assert_eq!(
+        (e.line, e.kind.clone()),
+        (3, Kind::UnknownKeycode("99".into()))
+    );
+    assert_eq!(e.to_string(), "line 3: unknown keycode 99");
+    assert!(matches!(load_err("1\n.x\n").kind, Kind::UnknownKeycode(_)));
+    assert!(matches!(
+        load_err("1\n123\n").kind,
+        Kind::WrongLineNumber { .. }
+    ));
+    assert!(matches!(
+        load_err("1\n100,2\n").kind,
+        Kind::UnknownKeycode(_)
+    ));
+
+    // Nothing, half an instruction, and two instructions.
+    assert_eq!(load_err("1\n002-\n").kind, Kind::NotOneInstruction);
+    assert_eq!(load_err("1\n42\n").line, 2);
+    assert_eq!(load_err("42 21\n").kind, Kind::NotOneInstruction);
+    assert_eq!(load_err("1\n1 2\n").kind, Kind::NotOneInstruction);
+    assert_eq!(load_err("1 2 3 4 5 6\n").kind, Kind::NotOneInstruction);
+    assert_eq!(load_err("41\n").kind, Kind::NotOneInstruction);
+
+    // Backspace, SST and P/R are not programmable.
+    for text in ["35", "21", "43 21"] {
+        assert_eq!(
+            load_err(&format!("1\n{text}\n")).kind,
+            Kind::NotProgrammable
+        );
+    }
+
+    // 42 11 would be GSB A, which is listed 32 11.
+    let e = load_err("1\n2\n42 11\n");
+    assert_eq!(e.line, 3);
+    assert_eq!(
+        e.kind,
+        Kind::ListingMismatch {
+            listed: "32 11".into()
+        }
+    );
+    assert!(matches!(
+        load_err("44 48 3\n").kind,
+        Kind::ListingMismatch { .. }
+    ));
+
+    // A repeated and a missing line.
+    let e = load_err("001-1\n001-2\n");
+    assert_eq!(e.line, 2);
+    assert_eq!(
+        e.kind,
+        Kind::WrongLineNumber {
+            expected: 2,
+            found: 1
+        }
+    );
+    let e = load_err("# header\n001-1\n003-2\n");
+    assert_eq!(e.line, 3);
+    assert_eq!(
+        e.kind,
+        Kind::WrongLineNumber {
+            expected: 2,
+            found: 3
+        }
+    );
+    assert!(matches!(
+        load_err("99999999999999999999999-1\n").kind,
+        Kind::WrongLineNumber {
+            found: u64::MAX,
+            ..
+        }
+    ));
+    // 000 is skipped only before the first line.
+    assert!(matches!(
+        load_err("1\n000-\n").kind,
+        Kind::WrongLineNumber { .. }
+    ));
+    assert!(matches!(
+        load_err("000-1\n").kind,
+        Kind::WrongLineNumber { .. }
+    ));
+}
+
+#[test]
+fn failed_load_changes_nothing() {
+    let mut calc = Calculator::new();
+    key_in_program(&mut calc, &[("1", "1"), ("2", "2"), ("3", "3")]);
+    calc.press_keys("g R/S").unwrap();
+    calc.press_keys("GTO CHS 0 0 2").unwrap();
+    calc.press_keys("g R/S").unwrap();
+    let before = calc.clone();
+    let lines = calc.program_lines().to_vec();
+    assert!(calc.load_program("1\n2\n99\n").is_err());
+    assert_eq!(calc.program_lines(), lines);
+    assert_eq!(calc.current_line(), 2);
+    assert_eq!(calc.save_program(), before.save_program());
+    assert_eq!(calc.display(), before.display());
+}
+
+#[test]
+fn successful_load_keeps_the_rest_of_the_state() {
+    let mut calc = Calculator::new();
+    calc.press_keys("7 STO 3 5 ENTER 6 g 4 2 f RCL").unwrap();
+    assert!(calc.display().annunciators.user);
+    calc.press_keys("g R/S").unwrap();
+    let (x, y) = (calc.x(), calc.y());
+    calc.load_program("42 21 11\n43 32\n").unwrap();
+    assert_eq!(calc.program_lines().len(), 2);
+    assert_eq!(calc.current_line(), 0);
+    assert!(calc.is_program_mode());
+    assert!(calc.display().annunciators.user);
+    assert_eq!((calc.x(), calc.y()), (x, y));
+    assert_eq!(
+        calc.register(Reg::numbered(3).unwrap()).unwrap().to_f64(),
+        7.0
+    );
+}
+
+#[test]
+fn load_in_program_mode_and_stops_a_running_program() {
+    let mut calc = Calculator::new();
+    calc.load_program("42 21 11\n1\n22 11\n").unwrap();
+    // A program that loops forever, started and then replaced.
+    calc.press_keys("f sqrt").unwrap();
+    assert_eq!(calc.step(10), RunState::Running);
+    calc.load_program("1\n").unwrap();
+    assert_eq!(calc.run_state(), RunState::Stopped);
+    assert_eq!(calc.current_line(), 0);
+    assert_eq!(calc.program_lines(), [Op::Digit(1)]);
+
+    // P/R mode stays on.
+    let mut calc = Calculator::new();
+    assert_display(&mut calc, "g R/S", "000-");
+    calc.load_program("1\n2\n").unwrap();
+    assert!(calc.is_program_mode());
+    assert_eq!(calc.display().text, "000-");
+}
+
+#[test]
+fn fit_check_depends_on_dd() {
+    // 300 one-byte lines take 43 registers. With dd = 19 there are 46 free; with
+    // dd = 30 only 35 are, which hold 245 bytes.
+    let text = "1\n".repeat(300);
+    let mut calc = Calculator::new();
+    calc.load_program(&text).unwrap();
+    assert_eq!(calc.program_lines().len(), 300);
+
+    let mut small = Calculator::new();
+    small.press_keys("3 0 f SIN COS").unwrap();
+    let e = small.load_program(&text).unwrap_err();
+    assert_eq!(e.line, 246);
+    assert_eq!(
+        e.kind,
+        Kind::DoesNotFit {
+            bytes: 246,
+            available: 245
+        }
+    );
+    assert_eq!(small.program_lines().len(), 0);
+    small.load_program(&"1\n".repeat(245)).unwrap();
+    assert_eq!(small.program_lines().len(), 245);
+
+    // Shrinking the data registers makes room again.
+    small.press_keys("1 f SIN COS").unwrap();
+    small.load_program(&text).unwrap();
+    assert_eq!(small.program_lines().len(), 300);
+}
+
+#[test]
+fn garbage_never_panics() {
+    let long = "9".repeat(100_000);
+    let many = "1,".repeat(100_000);
+    let inputs = [
+        "".to_string(),
+        "\0\0\0".into(),
+        "é\n日本語\n42 21 11 ☃\n".into(),
+        "-\n--\n,,,\n..\n.\n.é\n#\n###\n".into(),
+        "999999999999999999999999999999999999-1".into(),
+        "255\n256\n-1\n+1\n1e5\n0x10\n".into(),
+        "100 101 102\n".into(),
+        long.clone(),
+        format!("{long}-{long}"),
+        format!("1 {long}"),
+        many,
+        "\r\n\r\n1\r\n".into(),
+        "42 21 11 # é".into(),
+        "é-1".into(),
+        "001é 1".into(),
+    ];
+    for text in &inputs {
+        let mut calc = Calculator::new();
+        let _ = calc.load_program(text);
+    }
+    // Every two-field line of keycodes 0 to 99 either loads or fails cleanly.
+    for a in 0..100 {
+        for b in 0..100 {
+            let mut calc = Calculator::new();
+            if calc.load_program(&format!("{a} {b}")).is_ok() {
+                let saved = calc.save_program();
+                let mut again = Calculator::new();
+                again.load_program(&saved).unwrap();
+                assert_eq!(again.program_lines(), calc.program_lines());
+            }
+        }
+    }
+}
+
+#[test]
+fn failed_load_keeps_a_running_program_and_its_returns() {
+    let mut calc = Calculator::new();
+    // LBL A, GSB B, GTO A, LBL B, PSE, RTN: nests one return, then pauses.
+    calc.load_program("42,21,11\n32 12\n22 11\n42,21,12\n42 31\n43 32\n")
+        .unwrap();
+    calc.press_keys("f sqrt").unwrap();
+    assert_eq!(calc.step(10), RunState::Paused);
+    let before = calc.clone();
+    let line = calc.current_line();
+    assert!(calc.load_program("1\n99\n").is_err());
+    assert_eq!(calc.run_state(), RunState::Paused);
+    assert_eq!(calc.current_line(), line);
+    assert_eq!(calc.program_lines(), before.program_lines());
+    // The pause ends and the program returns through the pending GSB as before.
+    let mut a = calc.clone();
+    let mut b = before;
+    for _ in 0..5 {
+        assert_eq!(a.step(3), b.step(3));
+        assert_eq!(a.current_line(), b.current_line());
+    }
+}

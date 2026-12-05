@@ -15,7 +15,9 @@
 //! (labels, GTO, GSB, RTN with 7 return levels, R/S, PSE, the conditional tests, SST in
 //! Run mode and USER mode) through [`Calculator::step`], FIX/SCI/ENG display,
 //! the DEG/RAD/GRAD mode setting, and the scientific, conversion, probability and
-//! statistics functions. The functions themselves live in [`math`] and do not depend on
+//! statistics functions. A program can also be saved as text and loaded back with
+//! [`Calculator::save_program`] and [`Calculator::load_program`], which the real
+//! calculator cannot do. The functions themselves live in [`math`] and do not depend on
 //! [`Calculator`].
 
 pub mod display;
@@ -31,6 +33,7 @@ pub mod number;
 pub mod op;
 pub mod parser;
 pub mod program;
+pub mod program_text;
 pub mod stack;
 
 pub use display::{Annunciators, Display, Notation};
@@ -45,6 +48,7 @@ pub use op::{
     StatFn, Target, Test,
 };
 pub use program::Program;
+pub use program_text::{ProgramTextError, ProgramTextErrorKind};
 
 use entry::Entry;
 use exec::ReturnStack;
@@ -373,6 +377,59 @@ impl Calculator {
     /// instruction and is not included.
     pub fn program_lines(&self) -> &[Op] {
         self.program.lines()
+    }
+
+    /// Writes the whole program memory as text, one line per program line, in the format
+    /// described in [`program_text`]. An empty program gives only the header comment.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Calculator, RunState};
+    ///
+    /// // Key in LBL A, x², RTN in P/R mode.
+    /// let mut calc = Calculator::new();
+    /// calc.press_keys("g R/S f SST sqrt g sqrt g GSB g R/S").unwrap();
+    /// let text = calc.save_program();
+    /// assert_eq!(
+    ///     text,
+    ///     "# HP-15C program: 3 lines, 3 bytes\n\
+    ///      001-42,21,11  # LBL A\n\
+    ///      002-   43 11  # x²\n\
+    ///      003-   43 32  # RTN\n"
+    /// );
+    ///
+    /// // Load it into a fresh calculator and run it: 5 f A squares 5.
+    /// let mut other = Calculator::new();
+    /// other.load_program(&text).unwrap();
+    /// other.press_keys("5 f sqrt").unwrap();
+    /// while other.step(1000) != RunState::Stopped {}
+    /// assert_eq!(other.display().text, "25.0000");
+    /// ```
+    pub fn save_program(&self) -> String {
+        program_text::save(self.program.lines())
+    }
+
+    /// Replaces program memory with the program in `text`, which is in the format
+    /// described in [`program_text`].
+    ///
+    /// Afterwards the current line is 000, the return stack is empty and a running or
+    /// paused program is stopped. P/R mode, USER mode, the registers, the stack and the
+    /// flags are unchanged. See [`Calculator::save_program`] for an example.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ProgramTextError`] naming the first bad line of `text`, if a line
+    /// cannot be read or the program does not fit in the register pool next to the
+    /// current data registers. Nothing changes in that case.
+    pub fn load_program(&mut self, text: &str) -> Result<(), ProgramTextError> {
+        let lines = program_text::load(text, self.memory.highest())?;
+        self.program.replace_lines(lines);
+        self.returns.clear();
+        if self.run != RunState::Stopped {
+            self.stop();
+        }
+        Ok(())
     }
 
     /// The memory allocation that MEM (`g RCL`) shows: the data registers, the free

@@ -84,6 +84,14 @@ Read this before changing number handling, stack behavior or display formatting.
 - **The return stack is cleared** by RTN, GSB and CLEAR PRGM from the keyboard, by GTO CHS nnn, and by any edit in P/R mode, so a return line can never point into a changed program. *The real calculator may keep it after an edit or GTO CHS.*
 - **`f A`–`f E`** run programs A–E (p. 69), and in P/R mode record `GSB A`–`GSB E` (`32 11`). *Recording GSB is unverified.* In USER mode (p. 79) the unshifted keys call the labels and `f` gives the printed functions. USER mode applies in P/R mode too, and ON keeps it.
 
+## Program files
+
+- **Saving and loading programs as text** is an addition: the real HP-15C cannot do it. `Calculator::save_program` and `Calculator::load_program` work on text; reading and writing files is left to front ends.
+- **The format** is the Owner's Handbook listing, one line per instruction, with the mnemonic as a comment: `001-42,21,11  # LBL A`. A `#` header comment gives the line and byte counts. `#` starts a comment anywhere, and blank lines are ignored.
+- **Loading is lenient where it is safe.** Line numbers are optional; when present they must count up from 001, so a missing or repeated line is caught. A `000-` line before the first instruction is skipped. Fields are separated by commas or spaces. A line number is digits followed by `-`, or three or more digits followed by whitespace or the end of the line; so `43 32` is never read as a line number, and `100,2` is an unknown keycode.
+- **Decoding goes through the parser:** each line's keycodes are pressed into a fresh parser with USER mode off. The line must give exactly one programmable instruction whose own listing equals the line, so `44 25` loads as STO I and `42 11` is rejected.
+- **A load replaces all of program memory,** moves to line 000, clears the return stack and stops a running program. Registers, stack, flags, P/R mode and USER mode are unchanged. A program that does not fit the pool with the current `dd` is rejected, naming the first line that does not fit. On any error the old program stays.
+
 ## State
 
 - **The `serde` feature** serializes the whole `Calculator`. Deserializing checks the invariants of `Real`, `Entry`, `Reg`, `Label`, `FlagArg`, the digits of a pending GTO CHS and `Memory` (`dd` from 1 to 65, with exactly `dd + 1` data registers), so bad saved state is rejected instead of causing a panic.

@@ -17,9 +17,26 @@ Keys are named by their primary label, separated by spaces. Type a multi-digit n
 
 ## Status
 
-Done: number entry, the stack, storage registers, the FIX/SCI/ENG display, and the scientific, conversion, probability and statistics functions.
+Done: number entry, the stack, storage registers, the FIX/SCI/ENG display, the scientific, conversion, probability and statistics functions, and programming: program mode and editing, running programs, subroutines, conditional tests, flags, loop counters and indirect addressing.
 
-Not done yet: programming, complex numbers, matrices, SOLVE and ∫. The milestone plan is in [docs/plan.md](docs/plan.md), and behavior still to check against real hardware is in [docs/open-issues.md](docs/open-issues.md).
+Not done yet: complex numbers, matrices, SOLVE and ∫. The milestone plan is in [docs/plan.md](docs/plan.md), and behavior still to check against real hardware is in [docs/open-issues.md](docs/open-issues.md).
+
+## Programs
+
+Programs run a few lines at a time: `Calculator::step(max_ops)` returns whether the program is still running, paused by PSE or stopped, so a front end stays responsive and can stop a program with a key press.
+
+```rust
+use hp15c_core::{Calculator, RunState};
+
+let mut calc = Calculator::new();
+// Key in LBL A, x², RTN in program mode, then run it with 7 in X.
+calc.press_keys("g R/S f SST f sqrt g sqrt g GSB g R/S").unwrap();
+calc.press_keys("7 f sqrt").unwrap();
+while calc.step(1000) != RunState::Stopped {}
+assert_eq!(calc.display().text, "49.0000");
+```
+
+Programs can be saved as text and loaded back with `Calculator::save_program` and `Calculator::load_program`, which the real calculator cannot do. The text follows the Owner's Handbook listings, for example `001-42,21,11  # LBL A`, so a listing from the Handbook can be typed in and loaded: copy the line numbers and keycodes, and leave out the key names the Handbook prints beside them, or put them after a `#`. The format is described in [docs/decisions.md](docs/decisions.md#program-files).
 
 ## Building
 
