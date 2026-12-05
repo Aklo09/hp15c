@@ -15,7 +15,9 @@
 //! (labels, GTO, GSB, RTN with 7 return levels, R/S, PSE, the conditional tests, SST in
 //! Run mode and USER mode) through [`Calculator::step`], FIX/SCI/ENG display,
 //! the DEG/RAD/GRAD mode setting, and the scientific, conversion, probability and
-//! statistics functions. A program can also be saved as text and loaded back with
+//! statistics functions. Complex mode (flag 8) adds the imaginary stack, `I`, `Re⇄Im` and
+//! `(i)`, which enter, move and show complex numbers; the arithmetic and functions work
+//! on the real parts only. A program can also be saved as text and loaded back with
 //! [`Calculator::save_program`] and [`Calculator::load_program`], which the real
 //! calculator cannot do. The functions themselves live in [`math`] and do not depend on
 //! [`Calculator`].
@@ -49,6 +51,7 @@ pub use op::{
 };
 pub use program::Program;
 pub use program_text::{ProgramTextError, ProgramTextErrorKind};
+pub use stack::ImaginaryStack;
 
 use entry::Entry;
 use exec::ReturnStack;
@@ -103,6 +106,7 @@ pub struct Calculator {
     program: Program,
     program_mode: bool,
     show_memory: bool,
+    show_imaginary: bool,
     run: RunState,
     returns: ReturnStack,
     end_after_pause: bool,
@@ -124,6 +128,7 @@ struct CalculatorRepr {
     program: Program,
     program_mode: bool,
     show_memory: bool,
+    show_imaginary: bool,
     run: RunState,
     returns: ReturnStack,
     end_after_pause: bool,
@@ -134,10 +139,25 @@ impl TryFrom<CalculatorRepr> for Calculator {
     type Error = String;
 
     fn try_from(v: CalculatorRepr) -> Result<Self, String> {
-        let (dd, pp) = (v.memory.highest(), v.program.registers());
-        if memory::uncommitted_registers(dd, pp).is_none() {
+        let complex = v.flags.complex();
+        if complex != v.stack.imaginary().is_some() {
             return Err(format!(
-                "data registers up to R{dd} and {pp} program registers do not fit in the pool"
+                "flag 8 is {} but the imaginary stack is {}",
+                if complex { "set" } else { "clear" },
+                if complex { "missing" } else { "present" }
+            ));
+        }
+        if v.show_imaginary && (!complex || v.program_mode || v.show_memory) {
+            return Err(
+                "the imaginary X display needs complex mode, Run mode and no MEM display"
+                    .to_string(),
+            );
+        }
+        let (dd, pp) = (v.memory.highest(), v.program.registers());
+        if memory::uncommitted_registers(dd, pp, complex).is_none() {
+            return Err(format!(
+                "data registers up to R{dd}, {pp} program registers and the complex stack \
+                 do not fit in the pool"
             ));
         }
         let last_return = v.program.len() + 1;
@@ -174,6 +194,7 @@ impl TryFrom<CalculatorRepr> for Calculator {
             program: v.program,
             program_mode: v.program_mode,
             show_memory: v.show_memory,
+            show_imaginary: v.show_imaginary,
             run: v.run,
             returns: v.returns,
             end_after_pause: v.end_after_pause,
@@ -197,7 +218,8 @@ impl Calculator {
     /// In program mode ([`Calculator::is_program_mode`]) programmable instructions are
     /// recorded as program lines instead of executed, and `←` deletes the current line
     /// instead of clearing the overflow flag. MEM shows the memory status until the next
-    /// key, which then runs normally.
+    /// key, which then runs normally. In complex mode `f (i)` does the same with imaginary
+    /// X; outside complex mode it is Error 3, and in program mode it does nothing.
     ///
     /// While a program is running or paused ([`Calculator::run_state`]), any key halts it
     /// and does nothing else.
@@ -213,6 +235,7 @@ impl Calculator {
             return;
         }
         self.show_memory = false;
+        self.show_imaginary = false;
         if key == Key::On {
             self.flags.set_overflow(false);
         }
@@ -258,6 +281,8 @@ impl Calculator {
             "running".to_string()
         } else if self.show_memory {
             self.memory_status().to_string()
+        } else if let Some(i) = self.stack.imaginary().filter(|_| self.show_imaginary) {
+            display::format_real(i.x(), self.notation)
         } else if self.program_mode {
             let line = self.program.current();
             display::program_line_text(line, self.program.current_op())
@@ -276,6 +301,7 @@ impl Calculator {
                 g: prefix == Prefix::G,
                 rad: self.angle == AngleMode::Rad,
                 grad: self.angle == AngleMode::Grad,
+                complex: self.flags.complex(),
                 prgm: self.program_mode,
                 ..Annunciators::default()
             },
@@ -311,6 +337,56 @@ impl Calculator {
     /// The LASTx register.
     pub fn last_x(&self) -> Real {
         self.stack.last_x()
+    }
+
+    /// Whether complex mode is on, which is the same as flag 8 being set.
+    ///
+    /// `SF 8`, `f I` and `Re⇄Im` turn it on and `CF 8` turns it off. Turning it on takes 5
+    /// registers from the pool shared with data registers and program memory, and fails
+    /// with Error 10 if they are not free.
+    pub fn is_complex_mode(&self) -> bool {
+        self.flags.complex()
+    }
+
+    /// The imaginary parts of X, Y, Z, T and LASTx, or `None` outside complex mode.
+    ///
+    /// Turning complex mode off discards the values.
+    ///
+    /// # Examples
+    ///
+    /// Enter 2 + 3i and 4 + 5i (Owner's Handbook p. 122), show imaginary X with `(i)`, and
+    /// leave complex mode with CF 8.
+    ///
+    /// ```
+    /// use hp15c_core::Calculator;
+    ///
+    /// let mut calc = Calculator::new();
+    /// assert!(calc.imaginary_stack().is_none());
+    ///
+    /// // f I turns complex mode on and builds 2 + 3i from Y = 2 and X = 3.
+    /// calc.press_keys("2 ENTER 3 f TAN").unwrap();
+    /// assert!(calc.is_complex_mode());
+    /// assert!(calc.display().annunciators.complex);
+    /// assert_eq!(calc.x().to_f64(), 2.0);
+    /// assert_eq!(calc.imaginary_stack().unwrap().x().to_f64(), 3.0);
+    ///
+    /// // 4 + 5i goes on top of it; the first number moves up in both stacks.
+    /// calc.press_keys("4 ENTER 5 f TAN").unwrap();
+    /// assert_eq!(calc.x().to_f64(), 4.0);
+    /// assert_eq!(calc.imaginary_stack().unwrap().x().to_f64(), 5.0);
+    /// assert_eq!(calc.y().to_f64(), 2.0);
+    /// assert_eq!(calc.imaginary_stack().unwrap().y().to_f64(), 3.0);
+    ///
+    /// // f (i) shows imaginary X until the next key.
+    /// calc.press_keys("f COS").unwrap();
+    /// assert_eq!(calc.display().text, "5.0000");
+    ///
+    /// // CF 8 leaves complex mode and discards the imaginary stack.
+    /// calc.press_keys("g 5 8").unwrap();
+    /// assert!(calc.imaginary_stack().is_none());
+    /// ```
+    pub fn imaginary_stack(&self) -> Option<&ImaginaryStack> {
+        self.stack.imaginary()
     }
 
     /// The contents of a storage register.
@@ -421,9 +497,10 @@ impl Calculator {
     ///
     /// Returns a [`ProgramTextError`] naming the first bad line of `text`, if a line
     /// cannot be read or the program does not fit in the register pool next to the
-    /// current data registers. Nothing changes in that case.
+    /// current data registers and, in complex mode, the complex stack. Nothing changes in
+    /// that case.
     pub fn load_program(&mut self, text: &str) -> Result<(), ProgramTextError> {
-        let lines = program_text::load(text, self.memory.highest())?;
+        let lines = program_text::load(text, self.memory.highest(), self.flags.complex())?;
         self.program.replace_lines(lines);
         self.returns.clear();
         if self.run != RunState::Stopped {
@@ -434,6 +511,7 @@ impl Calculator {
 
     /// The memory allocation that MEM (`g RCL`) shows: the data registers, the free
     /// registers of the shared pool, and the registers and bytes program memory uses.
+    /// Complex mode takes 5 registers out of the free ones.
     ///
     /// # Examples
     ///
@@ -454,7 +532,7 @@ impl Calculator {
     /// ```
     pub fn memory_status(&self) -> MemoryStatus {
         let (dd, pp) = (self.memory.highest(), self.program.registers());
-        let free = memory::uncommitted_registers(dd, pp).unwrap_or(0);
+        let free = memory::uncommitted_registers(dd, pp, self.flags.complex()).unwrap_or(0);
         MemoryStatus {
             highest_data_register: dd,
             uncommitted_registers: u8::try_from(free).unwrap_or(u8::MAX),
@@ -493,14 +571,55 @@ impl Calculator {
         }
         let skip = self.apply(op)?;
         if self.entry.is_none() {
-            let lift = match op.lift_effect() {
+            let effect = op.lift_effect();
+            let lift = match effect {
                 LiftEffect::Enable => true,
                 LiftEffect::Disable => false,
                 LiftEffect::Neutral => lift_before,
             };
             self.stack.set_lift(lift);
+            // The next new number zeroes imaginary X after any nonneutral operation
+            // except `←` and CLx, which cancel that (Owner's Handbook pp. 124-128).
+            match op {
+                Op::Backspace | Op::ClearX => self.stack.set_clear_imaginary(false),
+                _ if effect != LiftEffect::Neutral => self.stack.set_clear_imaginary(true),
+                _ => {}
+            }
         }
         Ok(skip)
+    }
+
+    /// Turns complex mode on: sets flag 8 and creates the imaginary stack with every
+    /// register zero. Does nothing if complex mode is already on.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`Error::InsufficientMemory`] if the 5 registers of the complex stack
+    /// are not free in the pool. Nothing changes in that case.
+    fn enter_complex(&mut self) -> Result<(), Error> {
+        if self.flags.complex() {
+            return Ok(());
+        }
+        let (dd, pp) = (self.memory.highest(), self.program.registers());
+        if memory::uncommitted_registers(dd, pp, true).is_none() {
+            return Err(Error::InsufficientMemory);
+        }
+        self.flags.put(flags::COMPLEX, true)?;
+        self.stack.create_imaginary();
+        Ok(())
+    }
+
+    /// Sets or clears flag `n`. Flag 8 also turns complex mode on or off; see
+    /// [`Calculator::enter_complex`], whose error this returns.
+    fn put_flag(&mut self, n: u8, value: bool) -> Result<(), Error> {
+        match (n == flags::COMPLEX, value) {
+            (true, true) => self.enter_complex(),
+            (true, false) => {
+                self.stack.discard_imaginary();
+                self.flags.put(n, false)
+            }
+            (false, _) => self.flags.put(n, value),
+        }
     }
 
     /// Ends the number being keyed in, setting flag 9 if it overflowed.
@@ -583,11 +702,11 @@ impl Calculator {
             Op::Dse(reg) => skip = self.loop_step(reg, false)?,
             Op::SetFlag(flag) => {
                 let n = self.flag_number(flag)?;
-                self.flags.put(n, true)?;
+                self.put_flag(n, true)?;
             }
             Op::ClearFlag(flag) => {
                 let n = self.flag_number(flag)?;
-                self.flags.put(n, false)?;
+                self.put_flag(n, false)?;
             }
             Op::TestFlag(flag) => skip = !self.flag_is_set(flag)?,
             Op::Test(test) => skip = !test.holds(self.stack.x(), self.stack.y()),
@@ -600,7 +719,8 @@ impl Calculator {
                         .and_then(|n| u8::try_from(n).ok())
                         .ok_or(Error::InsufficientMemory)?
                 };
-                if memory::uncommitted_registers(dd, self.program.registers()).is_none() {
+                let pp = self.program.registers();
+                if memory::uncommitted_registers(dd, pp, self.flags.complex()).is_none() {
                     return Err(Error::InsufficientMemory);
                 }
                 self.memory.resize(dd)?;
@@ -636,6 +756,20 @@ impl Calculator {
                 self.returns.clear();
             }
             Op::UserMode => self.parser.toggle_user(),
+            Op::MakeComplex => {
+                self.enter_complex()?;
+                self.stack.combine_xy();
+            }
+            Op::SwapReIm => {
+                self.enter_complex()?;
+                self.stack.swap_real_imaginary();
+            }
+            Op::ShowImaginary => {
+                if !self.flags.complex() {
+                    return Err(Error::ImproperRegister);
+                }
+                self.show_imaginary = true;
+            }
             // Branching, stopping and pausing are done by `press_op` and the executor.
             Op::Label(_)
             | Op::Gto(_)
@@ -724,7 +858,9 @@ impl Calculator {
             Op::UserMode => self.parser.toggle_user(),
             op if op.is_programmable() => {
                 let pp = self.program.registers_with(usize::from(op.bytes()));
-                if memory::uncommitted_registers(self.memory.highest(), pp).is_none() {
+                if memory::uncommitted_registers(self.memory.highest(), pp, self.flags.complex())
+                    .is_none()
+                {
                     return Err(Error::ImproperLine);
                 }
                 self.program.insert(op);
@@ -1029,5 +1165,66 @@ mod tests {
         );
         assert_ne!(huge, json);
         assert!(serde_json::from_str::<Calculator>(&huge).is_err());
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn complex_stack_round_trips_and_is_checked() {
+        let mut c = Calculator::new();
+        c.press_keys("3 ENTER 4 f TAN").unwrap();
+        let json = serde_json::to_string(&c).unwrap();
+        let back: Calculator = serde_json::from_str(&json).unwrap();
+        assert!(back.is_complex_mode());
+        assert_eq!(back.imaginary_stack(), c.imaginary_stack());
+        assert_eq!(back.imaginary_stack().unwrap().x(), real(4));
+
+        // Flag 8 set, but no imaginary stack.
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        value["stack"]["imag"] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<Calculator>(value).is_err());
+
+        // Imaginary stack present, but flag 8 clear.
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        value["flags"]["bits"][8] = serde_json::Value::Bool(false);
+        assert!(serde_json::from_value::<Calculator>(value).is_err());
+
+        // Showing imaginary X outside complex mode.
+        let plain = serde_json::to_value(Calculator::new()).unwrap();
+        let mut value = plain.clone();
+        value["show_imaginary"] = serde_json::Value::Bool(true);
+        assert!(serde_json::from_value::<Calculator>(value).is_err());
+        assert!(serde_json::from_value::<Calculator>(plain).is_ok());
+
+        // Showing imaginary X together with program mode or the MEM display.
+        for field in ["program_mode", "show_memory"] {
+            let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+            value["show_imaginary"] = serde_json::Value::Bool(true);
+            assert!(serde_json::from_value::<Calculator>(value.clone()).is_ok());
+            value[field] = serde_json::Value::Bool(true);
+            assert!(
+                serde_json::from_value::<Calculator>(value).is_err(),
+                "{field}"
+            );
+        }
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn deserialize_counts_the_complex_stack_in_the_pool() {
+        // dd = 60 and the complex stack fill the pool exactly.
+        let mut c = Calculator::new();
+        c.press_keys("6 0 f SIN COS f -").unwrap();
+        let json = serde_json::to_string(&c).unwrap();
+        assert!(serde_json::from_str::<Calculator>(&json).is_ok());
+        // One more data register no longer fits.
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        value["memory"]["highest"] = 61.into();
+        let registers = value["memory"]["registers"].as_array_mut().unwrap();
+        registers.push(serde_json::to_value(Real::ZERO).unwrap());
+        assert!(serde_json::from_value::<Calculator>(value.clone()).is_err());
+        // Without the complex stack it fits.
+        value["stack"]["imag"] = serde_json::Value::Null;
+        value["flags"]["bits"][8] = serde_json::Value::Bool(false);
+        assert!(serde_json::from_value::<Calculator>(value).is_ok());
     }
 }

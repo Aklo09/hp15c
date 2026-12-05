@@ -24,7 +24,7 @@ impl Default for Notation {
 
 /// The annunciators below the display digits.
 ///
-/// Only `f`, `g`, `rad` and `grad` are driven; the rest stay `false`.
+/// `user`, `f`, `g`, `rad`, `grad`, `complex` and `prgm` are driven; `star` stays `false`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Annunciators {
     /// USER mode.
@@ -37,7 +37,7 @@ pub struct Annunciators {
     pub rad: bool,
     /// Angle mode is grads.
     pub grad: bool,
-    /// Complex mode.
+    /// Complex mode is on (flag 8 is set).
     pub complex: bool,
     /// Program mode.
     pub prgm: bool,

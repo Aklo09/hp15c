@@ -1,12 +1,93 @@
-//! The four-level operational stack, LASTx and the stack-lift flag.
+//! The four-level operational stack, LASTx, the stack-lift flag and, in complex mode,
+//! the imaginary stack.
 
 use crate::number::Real;
+
+/// The imaginary parts of the stack in complex mode: imaginary X, Y, Z and T and
+/// imaginary LASTx.
+///
+/// It exists exactly while complex mode is on and moves together with the real stack:
+/// every method of [`Stack`] that lifts, drops, rolls or exchanges the real registers does
+/// the same here. The registers are read through [`Calculator::imaginary_stack`].
+///
+/// [`Calculator::imaginary_stack`]: crate::Calculator::imaginary_stack
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ImaginaryStack {
+    x: Real,
+    y: Real,
+    z: Real,
+    t: Real,
+    last_x: Real,
+    /// Set by an operation that makes the next new number zero imaginary X; cleared by
+    /// that new number and by `←` and CLx (Owner's Handbook p. 124).
+    clear_on_entry: bool,
+}
+
+impl Default for ImaginaryStack {
+    /// Every register zero.
+    fn default() -> Self {
+        ImaginaryStack {
+            x: Real::ZERO,
+            y: Real::ZERO,
+            z: Real::ZERO,
+            t: Real::ZERO,
+            last_x: Real::ZERO,
+            clear_on_entry: false,
+        }
+    }
+}
+
+impl ImaginaryStack {
+    /// Imaginary X.
+    pub fn x(&self) -> Real {
+        self.x
+    }
+
+    /// Imaginary Y.
+    pub fn y(&self) -> Real {
+        self.y
+    }
+
+    /// Imaginary Z.
+    pub fn z(&self) -> Real {
+        self.z
+    }
+
+    /// Imaginary T.
+    pub fn t(&self) -> Real {
+        self.t
+    }
+
+    /// Imaginary LASTx.
+    pub fn last_x(&self) -> Real {
+        self.last_x
+    }
+
+    /// Lifts the stack: T←Z, Z←Y, Y←X. X keeps its value.
+    fn lift(&mut self) {
+        self.t = self.z;
+        self.z = self.y;
+        self.y = self.x;
+    }
+
+    /// Drops the stack after a two-number function: X←Y, Y←Z, Z←T. T keeps its value.
+    fn drop_down(&mut self) {
+        self.x = self.y;
+        self.y = self.z;
+        self.z = self.t;
+    }
+}
 
 /// Registers X, Y, Z and T, LASTx, and whether stack lift is enabled.
 ///
 /// When lift is enabled, keying in or recalling a number pushes the stack up (T is lost).
 /// When it is disabled, the new number overwrites X. Only [`Stack::push`] and
 /// [`Stack::set_lift`] change the flag; the other methods leave it as it is.
+///
+/// In complex mode the stack also holds an [`ImaginaryStack`], which every method here
+/// moves along with the real registers, as the method docs say. Outside complex mode
+/// there is none and the methods act on the real registers alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Stack {
@@ -16,6 +97,7 @@ pub struct Stack {
     t: Real,
     last_x: Real,
     lift: bool,
+    imag: Option<ImaginaryStack>,
 }
 
 impl Default for Stack {
@@ -27,6 +109,7 @@ impl Default for Stack {
             t: Real::ZERO,
             last_x: Real::ZERO,
             lift: true,
+            imag: None,
         }
     }
 }
@@ -62,16 +145,73 @@ impl Stack {
         self.lift
     }
 
+    /// The imaginary stack, or `None` outside complex mode.
+    pub fn imaginary(&self) -> Option<&ImaginaryStack> {
+        self.imag.as_ref()
+    }
+
     /// Puts a new number in X: lifts the stack first if lift is enabled, otherwise
     /// overwrites X. Enables lift afterwards. Used for keying in and for RCL.
+    ///
+    /// The imaginary stack lifts with the real one. After the lift, imaginary X becomes
+    /// zero unless the previous operation was `←` or CLx (see [`Stack::set_clear_imaginary`]).
     pub fn push(&mut self, value: Real) {
         if self.lift {
             self.t = self.z;
             self.z = self.y;
             self.y = self.x;
+            if let Some(i) = &mut self.imag {
+                i.lift();
+            }
         }
         self.x = value;
         self.lift = true;
+        if let Some(i) = &mut self.imag
+            && std::mem::take(&mut i.clear_on_entry)
+        {
+            i.x = Real::ZERO;
+        }
+    }
+
+    /// Creates the imaginary stack with every register zero, unless it exists already.
+    pub(crate) fn create_imaginary(&mut self) {
+        self.imag.get_or_insert_with(ImaginaryStack::default);
+    }
+
+    /// Discards the imaginary stack and its values.
+    pub(crate) fn discard_imaginary(&mut self) {
+        self.imag = None;
+    }
+
+    /// Records whether the next new number must zero imaginary X: true after an operation
+    /// other than `←`, CLx or a neutral one, false after `←` and CLx. Does nothing outside
+    /// complex mode.
+    pub(crate) fn set_clear_imaginary(&mut self, clear: bool) {
+        if let Some(i) = &mut self.imag {
+            i.clear_on_entry = clear;
+        }
+    }
+
+    /// `I` (`f I`): the new X is (real Y, real X). Imaginary X takes the old real X and
+    /// real X takes the old real Y. Both stacks drop (Z→Y, T→Z, T kept). LASTx takes the
+    /// old X, both parts. Does nothing outside complex mode.
+    pub(crate) fn combine_xy(&mut self) {
+        let Some(i) = &mut self.imag else { return };
+        self.last_x = self.x;
+        i.last_x = i.x;
+        i.x = self.x;
+        self.x = self.y;
+        self.y = self.z;
+        self.z = self.t;
+        i.y = i.z;
+        i.z = i.t;
+    }
+
+    /// `Re⇄Im`: exchanges real X and imaginary X. Does nothing outside complex mode.
+    pub(crate) fn swap_real_imaginary(&mut self) {
+        if let Some(i) = &mut self.imag {
+            std::mem::swap(&mut self.x, &mut i.x);
+        }
     }
 
     /// Replaces X without touching the other registers or the lift state.
@@ -79,93 +219,148 @@ impl Stack {
         self.x = value;
     }
 
-    /// ENTER: copies X into Y, lifting the stack.
+    /// ENTER: copies X into Y, lifting the stack (both stacks in complex mode).
     pub fn enter(&mut self) {
         self.t = self.z;
         self.z = self.y;
         self.y = self.x;
+        if let Some(i) = &mut self.imag {
+            i.lift();
+        }
     }
 
     /// Finishes a two-number operation: LASTx takes the old X, X takes `result`, Y takes
     /// Z, Z takes T (T keeps its value).
+    ///
+    /// In complex mode imaginary LASTx takes the old imaginary X and the imaginary stack
+    /// drops too, so imaginary X becomes the old imaginary Y.
     pub fn binary_result(&mut self, result: Real) {
         self.last_x = self.x;
         self.x = result;
         self.y = self.z;
         self.z = self.t;
+        if let Some(i) = &mut self.imag {
+            i.last_x = i.x;
+            i.drop_down();
+        }
     }
 
     /// Finishes an operation that only changes X: LASTx takes the old X, X takes
-    /// `result`.
+    /// `result`. In complex mode imaginary LASTx takes the old imaginary X, which stays
+    /// in imaginary X.
     pub fn unary_result(&mut self, result: Real) {
         self.last_x = self.x;
         self.x = result;
+        if let Some(i) = &mut self.imag {
+            i.last_x = i.x;
+        }
     }
 
     /// Finishes an operation with two results: LASTx takes the old X, X takes `x` and Y
-    /// takes `y`. Z and T are unchanged. Used by →P and →R.
+    /// takes `y`. Z and T are unchanged. Used by →P and →R. In complex mode imaginary
+    /// LASTx takes the old imaginary X and the imaginary registers are left as they are.
     pub fn pair_result(&mut self, x: Real, y: Real) {
         self.last_x = self.x;
         self.x = x;
         self.y = y;
+        if let Some(i) = &mut self.imag {
+            i.last_x = i.x;
+        }
     }
 
     /// Finishes ŷ,r: LASTx takes the old X, the stack lifts once, X takes `yhat` and Y
-    /// takes `r`.
+    /// takes `r`. In complex mode the imaginary stack lifts once too and imaginary X and Y
+    /// become zero, because both results are new real numbers.
     pub fn estimate_result(&mut self, yhat: Real, r: Real) {
         self.last_x = self.x;
         self.t = self.z;
         self.z = self.y;
         self.y = r;
         self.x = yhat;
+        if let Some(i) = &mut self.imag {
+            i.last_x = i.x;
+            i.t = i.z;
+            i.z = i.y;
+            i.y = Real::ZERO;
+            i.x = Real::ZERO;
+        }
     }
 
-    /// Finishes Σ+ and Σ−: LASTx takes the old X, X takes `n`, Y is unchanged.
+    /// Finishes Σ+ and Σ−: LASTx takes the old X, X takes `n`, Y is unchanged. In complex
+    /// mode imaginary LASTx takes the old imaginary X and the imaginary registers are left
+    /// as they are.
     pub fn sigma_result(&mut self, n: Real) {
         self.last_x = self.x;
         self.x = n;
+        if let Some(i) = &mut self.imag {
+            i.last_x = i.x;
+        }
     }
 
-    /// Sets X, Y, Z and T to zero. LASTx is unchanged.
+    /// Sets X, Y, Z and T to zero, and in complex mode their imaginary parts. LASTx is
+    /// unchanged.
     pub fn clear_stack(&mut self) {
         self.x = Real::ZERO;
         self.y = Real::ZERO;
         self.z = Real::ZERO;
         self.t = Real::ZERO;
+        if let Some(i) = &mut self.imag {
+            i.x = Real::ZERO;
+            i.y = Real::ZERO;
+            i.z = Real::ZERO;
+            i.t = Real::ZERO;
+        }
     }
 
-    /// `x⇄y`.
+    /// `x⇄y`. In complex mode both stacks exchange.
     pub fn swap_xy(&mut self) {
         std::mem::swap(&mut self.x, &mut self.y);
+        if let Some(i) = &mut self.imag {
+            std::mem::swap(&mut i.x, &mut i.y);
+        }
     }
 
-    /// `R↓`: X←Y, Y←Z, Z←T, T←X.
+    /// `R↓`: X←Y, Y←Z, Z←T, T←X. In complex mode both stacks roll.
     pub fn roll_down(&mut self) {
         let x = self.x;
         self.x = self.y;
         self.y = self.z;
         self.z = self.t;
         self.t = x;
+        if let Some(i) = &mut self.imag {
+            let x = i.x;
+            i.drop_down();
+            i.t = x;
+        }
     }
 
-    /// `R↑`: T←Z, Z←Y, Y←X, X←T.
+    /// `R↑`: T←Z, Z←Y, Y←X, X←T. In complex mode both stacks roll.
     pub fn roll_up(&mut self) {
         let t = self.t;
         self.t = self.z;
         self.z = self.y;
         self.y = self.x;
         self.x = t;
+        if let Some(i) = &mut self.imag {
+            let t = i.t;
+            i.lift();
+            i.x = t;
+        }
     }
 
-    /// CLx: sets X to zero. LASTx is unchanged.
+    /// CLx: sets real X to zero. LASTx and imaginary X are unchanged.
     pub fn clear_x(&mut self) {
         self.x = Real::ZERO;
     }
 
-    /// LSTx: recalls LASTx into X as a new number (see [`Stack::push`]).
+    /// LSTx: recalls LASTx into X as a new number (see [`Stack::push`]). In complex mode
+    /// the imaginary stack lifts with the real one and imaginary X takes imaginary LASTx.
     pub fn recall_last_x(&mut self) {
         let v = self.last_x;
         self.push(v);
+        if let Some(i) = &mut self.imag {
+            i.x = i.last_x;
+        }
     }
 
     /// Sets the stack-lift flag. The other methods, except [`Stack::push`], leave the flag
@@ -234,5 +429,34 @@ mod tests {
         s.clear_stack();
         assert_eq!((s.x(), s.y(), s.z(), s.t()), (n(0), n(0), n(0), n(0)));
         assert_eq!(s.last_x(), n(4));
+    }
+
+    #[test]
+    fn imaginary_stack_moves_with_the_real_one() {
+        let mut s = filled();
+        assert!(s.imaginary().is_none());
+        s.create_imaginary();
+        s.set_clear_imaginary(true);
+        // A new number lifts both stacks and zeroes imaginary X once.
+        s.push(n(5));
+        let i = s.imaginary().unwrap();
+        assert_eq!((i.x(), i.y()), (n(0), n(0)));
+        // `I` builds (Y, X) and drops both stacks: real Y=3 is the new real X.
+        s.combine_xy();
+        assert_eq!((s.x(), s.y(), s.z(), s.t()), (n(4), n(3), n(2), n(2)));
+        let i = s.imaginary().unwrap();
+        assert_eq!((i.x(), i.last_x()), (n(5), n(0)));
+        assert_eq!(s.last_x(), n(5));
+        // Re-Im exchanges only the two X registers.
+        s.swap_real_imaginary();
+        assert_eq!((s.x(), s.imaginary().unwrap().x()), (n(5), n(4)));
+        assert_eq!(s.y(), n(3));
+        // Rolling down and up restores both stacks.
+        let before = s.clone();
+        s.roll_down();
+        s.roll_up();
+        assert_eq!(s, before);
+        s.discard_imaginary();
+        assert!(s.imaginary().is_none());
     }
 }

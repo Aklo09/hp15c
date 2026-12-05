@@ -436,6 +436,9 @@ impl Parser {
             Key::Gto => Pending::Hyp { inverse: false },
             Key::Sst => Pending::Label { dot: false },
             Key::Sin => Pending::Dim,
+            Key::Tan => return Some(Op::MakeComplex),
+            Key::Cos => return Some(Op::ShowImaginary),
+            Key::Subtract => return Some(Op::SwapReIm),
             Key::D4 => Pending::Register {
                 kind: RegisterKind::Exchange,
                 dot: false,
@@ -923,6 +926,26 @@ mod tests {
         assert_eq!(
             run(&[Key::Sto, Key::Dot, Key::Cos, Key::D1]),
             vec![Op::Digit(1)]
+        );
+    }
+
+    #[test]
+    fn complex_keys() {
+        assert_eq!(run(&[Key::F, Key::Tan]), vec![Op::MakeComplex]);
+        assert_eq!(run(&[Key::F, Key::Subtract]), vec![Op::SwapReIm]);
+        assert_eq!(run(&[Key::F, Key::Cos]), vec![Op::ShowImaginary]);
+        // The plain and g keys are unchanged.
+        assert_eq!(run(&[Key::Tan]), vec![Op::Monadic(MonadicFn::Tan)]);
+        assert_eq!(run(&[Key::Subtract]), vec![Op::Arith(ArithOp::Sub)]);
+        assert_eq!(run(&[Key::G, Key::Cos]), vec![Op::Monadic(MonadicFn::Acos)]);
+        // After a pending STO, f TAN and f COS stay the I and (i) arguments.
+        assert_eq!(
+            run(&[Key::Sto, Key::F, Key::Tan]),
+            vec![Op::Sto(RegArg::Direct(Reg::I))]
+        );
+        assert_eq!(
+            run(&[Key::Rcl, Key::F, Key::Cos]),
+            vec![Op::Rcl(RegArg::Indirect)]
         );
     }
 

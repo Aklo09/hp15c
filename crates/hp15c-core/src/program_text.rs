@@ -84,12 +84,13 @@ pub enum ProgramTextErrorKind {
         found: u64,
     },
     /// The program up to this line does not fit in the shared register pool next to the
-    /// data registers.
+    /// data registers and, in complex mode, the complex stack.
     #[error("the program needs {bytes} {} but only {available} are available", if *.bytes == 1 { "byte" } else { "bytes" })]
     DoesNotFit {
         /// The program bytes up to and including this line.
         bytes: usize,
-        /// The program bytes the pool can hold with the current data registers.
+        /// The program bytes the pool can hold with the current data registers and, in
+        /// complex mode, the complex stack.
         available: usize,
     },
 }
@@ -106,9 +107,9 @@ pub(crate) fn save(lines: &[Op]) -> String {
 }
 
 /// Reads program text into program lines, checking that they fit with the data
-/// registers up to `dd`.
-pub(crate) fn load(text: &str, dd: u8) -> Result<Vec<Op>, ProgramTextError> {
-    let available = memory::uncommitted_registers(dd, 0).unwrap_or(0) * BYTES_PER_REGISTER;
+/// registers up to `dd` and, if `complex` is true, the complex stack.
+pub(crate) fn load(text: &str, dd: u8, complex: bool) -> Result<Vec<Op>, ProgramTextError> {
+    let available = memory::uncommitted_registers(dd, 0, complex).unwrap_or(0) * BYTES_PER_REGISTER;
     let mut ops: Vec<Op> = Vec::new();
     let mut bytes = 0usize;
     for (index, raw) in text.lines().enumerate() {
@@ -134,7 +135,8 @@ pub(crate) fn load(text: &str, dd: u8) -> Result<Vec<Op>, ProgramTextError> {
         }
         let op = decode(rest).map_err(fail)?;
         bytes += usize::from(op.bytes());
-        if memory::uncommitted_registers(dd, bytes.div_ceil(BYTES_PER_REGISTER)).is_none() {
+        if memory::uncommitted_registers(dd, bytes.div_ceil(BYTES_PER_REGISTER), complex).is_none()
+        {
             return Err(fail(ProgramTextErrorKind::DoesNotFit { bytes, available }));
         }
         ops.push(op);
@@ -288,6 +290,9 @@ pub fn mnemonic(op: Op) -> String {
         Op::MemoryStatus => "MEM".into(),
         Op::ClearProgram => "CLEAR PRGM".into(),
         Op::UserMode => "USER".into(),
+        Op::MakeComplex => "I".into(),
+        Op::SwapReIm => "Re⇄Im".into(),
+        Op::ShowImaginary => "(i)".into(),
     }
 }
 
