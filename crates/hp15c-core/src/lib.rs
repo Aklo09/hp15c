@@ -6,13 +6,15 @@
 //! 1. A physical [`Key`] is pressed.
 //! 2. The [`parser::Parser`] tracks the `f`/`g` prefixes and pending arguments and emits
 //!    a complete [`Op`].
-//! 3. [`Calculator`] executes the `Op` on its stack, registers and flags.
+//! 3. [`Calculator`] executes the `Op` on its stack, registers and flags, or in program
+//!    (P/R) mode records it as a program line.
 //!
 //! It supports number entry, the stack, the four arithmetic operations,
 //! storage registers (R0 to R65, direct and indirect through I, with `DIM (i)`), flags,
-//! ISG and DSE, FIX/SCI/ENG display, the DEG/RAD/GRAD mode setting, and the
-//! scientific, conversion, probability and statistics functions. The functions
-//! themselves live in [`math`] and do not depend on [`Calculator`].
+//! ISG and DSE, program memory with P/R mode, line editing and MEM, FIX/SCI/ENG display,
+//! the DEG/RAD/GRAD mode setting, and the scientific, conversion, probability and
+//! statistics functions. The functions themselves live in [`math`] and do not depend on
+//! [`Calculator`].
 
 pub mod display;
 pub mod entry;
@@ -25,18 +27,20 @@ pub mod memory;
 pub mod number;
 pub mod op;
 pub mod parser;
+pub mod program;
 pub mod stack;
 
 pub use display::{Annunciators, Display, Notation};
 pub use error::Error;
 pub use keys::{Key, ParseKeyError};
 pub use listing::Listing;
-pub use memory::Reg;
+pub use memory::{MemoryStatus, Reg};
 pub use number::Real;
 pub use op::{
     AngleMode, ArithOp, DyadicFn, FlagArg, FormatKind, Label, LiftEffect, MonadicFn, Op, RegArg,
     StatFn, Target, Test,
 };
+pub use program::Program;
 
 use entry::Entry;
 use flags::Flags;
@@ -76,6 +80,7 @@ use stack::Stack;
 /// ```
 #[derive(Clone, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "CalculatorRepr"))]
 pub struct Calculator {
     stack: Stack,
     memory: Memory,
@@ -86,10 +91,60 @@ pub struct Calculator {
     angle: AngleMode,
     error: Option<Error>,
     rng: Rng,
+    program: Program,
+    program_mode: bool,
+    show_memory: bool,
+}
+
+/// The shape of [`Calculator`] before the shared register pool is checked.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+struct CalculatorRepr {
+    stack: Stack,
+    memory: Memory,
+    flags: Flags,
+    parser: Parser,
+    entry: Option<Entry>,
+    notation: Notation,
+    angle: AngleMode,
+    error: Option<Error>,
+    rng: Rng,
+    program: Program,
+    program_mode: bool,
+    show_memory: bool,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<CalculatorRepr> for Calculator {
+    type Error = String;
+
+    fn try_from(v: CalculatorRepr) -> Result<Self, String> {
+        let (dd, pp) = (v.memory.highest(), v.program.registers());
+        if memory::uncommitted_registers(dd, pp).is_none() {
+            return Err(format!(
+                "data registers up to R{dd} and {pp} program registers do not fit in the pool"
+            ));
+        }
+        Ok(Calculator {
+            stack: v.stack,
+            memory: v.memory,
+            flags: v.flags,
+            parser: v.parser,
+            entry: v.entry,
+            notation: v.notation,
+            angle: v.angle,
+            error: v.error,
+            rng: v.rng,
+            program: v.program,
+            program_mode: v.program_mode,
+            show_memory: v.show_memory,
+        })
+    }
 }
 
 impl Calculator {
-    /// A calculator in its initial state: stack and registers zero, `FIX 4`, `DEG`.
+    /// A calculator in its initial state: stack and registers zero, `FIX 4`, `DEG`, Run
+    /// mode and empty program memory.
     pub fn new() -> Self {
         Calculator::default()
     }
@@ -100,10 +155,16 @@ impl Calculator {
     /// or ON is pressed. `←` then does nothing else (X and stack lift are unchanged),
     /// unless a prefix or argument is pending. Other keys execute normally.
     ///
+    /// In program mode ([`Calculator::is_program_mode`]) programmable instructions are
+    /// recorded as program lines instead of executed, and `←` deletes the current line
+    /// instead of clearing the overflow flag. MEM shows the memory status until the next
+    /// key, which then runs normally.
+    ///
     /// While an error is displayed, the next key only clears the error and is not
     /// executed. Errors in the executed operation show as `Error N` and leave the stack
     /// and registers unchanged.
     pub fn press(&mut self, key: Key) {
+        self.show_memory = false;
         if key == Key::On {
             self.flags.set_overflow(false);
         }
@@ -111,7 +172,11 @@ impl Calculator {
             self.parser.reset();
             return;
         }
-        if key == Key::Backspace && self.flags.overflow() && self.parser.is_idle() {
+        if key == Key::Backspace
+            && !self.program_mode
+            && self.flags.overflow()
+            && self.parser.is_idle()
+        {
             self.flags.set_overflow(false);
             return;
         }
@@ -141,6 +206,11 @@ impl Calculator {
     pub fn display(&self) -> Display {
         let text = if let Some(e) = self.error {
             format!("Error {}", e.number())
+        } else if self.show_memory {
+            self.memory_status().to_string()
+        } else if self.program_mode {
+            let line = self.program.current();
+            display::program_line_text(line, self.program.current_op())
         } else if let Some(entry) = &self.entry {
             entry.text()
         } else {
@@ -155,6 +225,7 @@ impl Calculator {
                 g: prefix == Prefix::G,
                 rad: self.angle == AngleMode::Rad,
                 grad: self.angle == AngleMode::Grad,
+                prgm: self.program_mode,
                 ..Annunciators::default()
             },
         }
@@ -240,6 +311,55 @@ impl Calculator {
         self.memory.index_register()
     }
 
+    /// Whether the calculator is in program (P/R) mode, where keys record program lines.
+    pub fn is_program_mode(&self) -> bool {
+        self.program_mode
+    }
+
+    /// The current program line, from 0 (line 000, the top of memory) to the number of
+    /// lines.
+    pub fn current_line(&self) -> usize {
+        self.program.current()
+    }
+
+    /// The program lines in order, starting with line 001. Line 000 holds no
+    /// instruction and is not included.
+    pub fn program_lines(&self) -> &[Op] {
+        self.program.lines()
+    }
+
+    /// The memory allocation that MEM (`g RCL`) shows: the data registers, the free
+    /// registers of the shared pool, and the registers and bytes program memory uses.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Calculator, Op};
+    ///
+    /// let mut calc = Calculator::new();
+    /// // Record 2 ENTER 3 + as lines 001 to 004, then read the program back.
+    /// calc.press_keys("g R/S 2 ENTER 3 +").unwrap();
+    /// assert!(calc.is_program_mode());
+    /// assert_eq!(calc.current_line(), 4);
+    /// assert_eq!(calc.program_lines().len(), 4);
+    /// assert_eq!(calc.program_lines()[0], Op::Digit(2));
+    /// assert_eq!(calc.display().text, "004-      40");
+    ///
+    /// // Four bytes take one of the 46 free registers, leaving 3 bytes in it.
+    /// assert_eq!(calc.memory_status().to_string(), "19 45 1-3");
+    /// ```
+    pub fn memory_status(&self) -> MemoryStatus {
+        let (dd, pp) = (self.memory.highest(), self.program.registers());
+        let free = memory::uncommitted_registers(dd, pp).unwrap_or(0);
+        MemoryStatus {
+            highest_data_register: dd,
+            uncommitted_registers: u8::try_from(free).unwrap_or(u8::MAX),
+            program_registers: u8::try_from(pp).unwrap_or(u8::MAX),
+            spare_bytes: u8::try_from(pp * program::BYTES_PER_REGISTER - self.program.bytes())
+                .unwrap_or(0),
+        }
+    }
+
     /// The current angle mode.
     pub fn angle_mode(&self) -> AngleMode {
         self.angle
@@ -256,6 +376,9 @@ impl Calculator {
     /// On error, only the entry state and flag 9 (if the ended entry overflowed) have
     /// changed.
     fn execute(&mut self, op: Op) -> Result<(), Error> {
+        if self.program_mode && op != Op::ProgramMode {
+            return self.edit_program(op);
+        }
         let lift_before = self.stack.lift_enabled();
         if op.terminates_entry()
             && let Some(entry) = self.entry.take()
@@ -367,6 +490,9 @@ impl Calculator {
                         .and_then(|n| u8::try_from(n).ok())
                         .ok_or(Error::InsufficientMemory)?
                 };
+                if memory::uncommitted_registers(dd, self.program.registers()).is_none() {
+                    return Err(Error::InsufficientMemory);
+                }
                 self.memory.resize(dd)?;
             }
             Op::RclDim => {
@@ -388,6 +514,11 @@ impl Calculator {
                     FormatKind::Eng => Notation::Eng(digits),
                 };
             }
+            Op::GotoLine(n) => self.program.go_to(usize::from(n))?,
+            Op::ProgramMode => self.program_mode = !self.program_mode,
+            Op::BackStep => self.program.step_back(),
+            Op::MemoryStatus => self.show_memory = true,
+            Op::ClearProgram => self.program.rewind(),
             Op::Label(_)
             | Op::Gto(_)
             | Op::Gsb(_)
@@ -395,12 +526,7 @@ impl Calculator {
             | Op::RunStop
             | Op::Pause
             | Op::Test(_)
-            | Op::GotoLine(_)
-            | Op::ProgramMode
             | Op::SingleStep
-            | Op::BackStep
-            | Op::MemoryStatus
-            | Op::ClearProgram
             | Op::UserMode => {}
             Op::ClearReg => {
                 self.memory.clear();
@@ -449,6 +575,34 @@ impl Calculator {
             Op::StoRandom => self.rng.reseed(self.stack.x()),
             Op::RclRandom => self.stack.push(self.rng.current()),
             Op::Stat(s) => self.statistics(s)?,
+        }
+        Ok(())
+    }
+
+    /// Handles an op in program mode: records a programmable one as a new line after the
+    /// current line, and runs the editing keys. Neither the stack, the registers, the
+    /// flags nor the stack-lift flag change. On error nothing has changed.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`Error::ImproperLine`] if the line does not fit in the free pool
+    /// registers, or if `GTO CHS nnn` names a line that does not exist.
+    fn edit_program(&mut self, op: Op) -> Result<(), Error> {
+        match op {
+            Op::Backspace => self.program.delete(),
+            Op::SingleStep => self.program.step_forward(),
+            Op::BackStep => self.program.step_back(),
+            Op::GotoLine(n) => self.program.go_to(usize::from(n))?,
+            Op::ClearProgram => self.program.clear(),
+            Op::MemoryStatus => self.show_memory = true,
+            op if op.is_programmable() => {
+                let pp = self.program.registers_with(usize::from(op.bytes()));
+                if memory::uncommitted_registers(self.memory.highest(), pp).is_none() {
+                    return Err(Error::ImproperLine);
+                }
+                self.program.insert(op);
+            }
+            _ => {}
         }
         Ok(())
     }
@@ -700,5 +854,52 @@ mod tests {
         let bad = json.replace("\"highest\":19", "\"highest\":40");
         assert_ne!(bad, json);
         assert!(serde_json::from_str::<Calculator>(&bad).is_err());
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn calculator_round_trips_with_program() {
+        let mut c = Calculator::new();
+        c.press_keys("g R/S 2 ENTER 3 + g SST g RCL").unwrap();
+        let json = serde_json::to_string(&c).unwrap();
+        let back: Calculator = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.program_lines(), c.program_lines());
+        assert_eq!(back.current_line(), c.current_line());
+        assert!(back.is_program_mode());
+        assert_eq!(back.display().text, c.display().text);
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn deserialize_rejects_bad_program_state() {
+        let mut c = Calculator::new();
+        // dd = 64 takes 63 pool registers, and one line takes the last one.
+        c.press_keys("6 4 f SIN COS g R/S 1 g R/S").unwrap();
+        let json = serde_json::to_string(&c).unwrap();
+        assert!(serde_json::from_str::<Calculator>(&json).is_ok());
+        let line = "{\"Digit\":1}";
+        assert!(json.contains(line));
+        // Eight bytes need 2 registers, but only 1 is free.
+        let eight = [line; 8].join(",");
+        let too_big = json.replace(line, &eight);
+        assert!(serde_json::from_str::<Calculator>(&too_big).is_err());
+        // A line that is not programmable, a field out of range, a current line past
+        // the end, and more than 448 bytes.
+        for bad in ["\"Backspace\"", "{\"Digit\":12}", "{\"Fix\":10}"] {
+            let json = json.replace(line, bad);
+            assert!(serde_json::from_str::<Calculator>(&json).is_err(), "{bad}");
+        }
+        let past_end = json.replace("\"current\":1", "\"current\":2");
+        assert_ne!(past_end, json);
+        assert!(serde_json::from_str::<Calculator>(&past_end).is_err());
+        let mut c = Calculator::new();
+        c.press_keys("1 f SIN COS").unwrap();
+        let json = serde_json::to_string(&c).unwrap();
+        let huge = json.replace(
+            "\"lines\":[]",
+            &format!("\"lines\":[{}]", [line; 449].join(",")),
+        );
+        assert_ne!(huge, json);
+        assert!(serde_json::from_str::<Calculator>(&huge).is_err());
     }
 }

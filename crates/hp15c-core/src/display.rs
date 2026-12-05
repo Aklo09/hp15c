@@ -1,6 +1,7 @@
 //! What the calculator's display shows: text, blinking and annunciators.
 
 use crate::number::Real;
+use crate::op::Op;
 
 /// The number format selected by FIX, SCI or ENG, with the digit count `n` (0 to 9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -211,6 +212,20 @@ fn eng(x: Real, n: u8) -> String {
     )
 }
 
+/// The display text in program mode: the line number, a dash, and the line's keycodes
+/// right-aligned in 8 characters, such as `001-42,21,11` or `009-   43 32`. Line 000, or
+/// a line without a listing, shows only `000-`.
+pub(crate) fn program_line_text(line: usize, op: Option<Op>) -> String {
+    let codes = op
+        .and_then(Op::listing)
+        .map(|listing| listing.to_string())
+        .unwrap_or_default();
+    format!(
+        "{line:03}-{codes:>width$}",
+        width = if codes.is_empty() { 0 } else { 8 }
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -298,5 +313,16 @@ mod tests {
         assert_eq!(format_real(Real::ZERO, e2), "0.00 00");
         assert_eq!(format_real(r(false, 5, 0), Notation::Eng(0)), "5. 00");
         assert_eq!(format_real(r(false, 12345, 0), Notation::Eng(0)), "10. 03");
+    }
+
+    #[test]
+    fn program_line_text_aligns_listing() {
+        use crate::op::{ArithOp, Op};
+        assert_eq!(program_line_text(0, None), "000-");
+        assert_eq!(program_line_text(2, Some(Op::Digit(2))), "002-       2");
+        assert_eq!(
+            program_line_text(9, Some(Op::Arith(ArithOp::Add))),
+            "009-      40"
+        );
     }
 }
