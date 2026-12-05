@@ -325,3 +325,326 @@ fn statistics_need_r7() {
     c.press_keys("5 ENTER 6 S+").unwrap();
     assert_eq!(reg(&c, 2, false), 2.0);
 }
+
+/// Presses each `(keys, expected display)` pair in order on `calc`.
+#[track_caller]
+fn assert_steps(calc: &mut Calculator, steps: &[(&str, &str)]) {
+    for (keys, expected) in steps {
+        assert_display(calc, keys, expected);
+    }
+}
+
+/// Keys the can program of pp. 71-73 in P/R mode, checking each line.
+#[track_caller]
+fn load_can_program(c: &mut Calculator) {
+    assert_steps(
+        c,
+        &[
+            ("g R/S", "000-"),
+            ("f RDN", "000-"),
+            ("f SST sqrt", "001-42,21,11"),
+            ("STO 0", "002-   44  0"),
+            ("g sqrt", "003-   43 11"),
+            ("g EEX", "004-   43 26"),
+            ("*", "005-      20"),
+            ("STO 4", "006-   44  4"),
+            ("STO + 1", "007-44,40, 1"),
+            ("R/S", "008-      31"),
+            ("*", "009-      20"),
+            ("f R/S", "010-   42 31"),
+            ("STO + 2", "011-44,40, 2"),
+            ("RCL 0", "012-   45  0"),
+            ("/", "013-      10"),
+            ("2", "014-       2"),
+            ("*", "015-      20"),
+            ("RCL 4", "016-   45  4"),
+            ("2", "017-       2"),
+            ("*", "018-      20"),
+            ("+", "019-      40"),
+            ("STO + 3", "020-44,40, 3"),
+            ("g GSB", "021-   43 32"),
+        ],
+    );
+}
+
+/// Program A, the falling-object program, pp. 67-68. Nothing recorded changes X.
+#[test]
+fn program_a_is_recorded_line_by_line() {
+    let mut c = Calculator::new();
+    c.press_keys("7 ENTER 8").unwrap();
+    assert!(!c.display().annunciators.prgm);
+    assert_steps(
+        &mut c,
+        &[
+            ("g R/S", "000-"),
+            ("f RDN", "000-"),
+            ("f SST sqrt", "001-42,21,11"),
+            ("2", "002-       2"),
+            ("*", "003-      20"),
+            ("9", "004-       9"),
+            (".", "005-      48"),
+            ("8", "006-       8"),
+            ("/", "007-      10"),
+            ("sqrt", "008-      11"),
+            ("g GSB", "009-   43 32"),
+        ],
+    );
+    assert!(c.display().annunciators.prgm);
+    assert_eq!(c.current_line(), 9);
+    assert_eq!(c.program_lines().len(), 9);
+    // Back in Run mode the stack is as it was, and the line position is kept.
+    assert_display(&mut c, "g R/S", "8.0000");
+    assert!(!c.display().annunciators.prgm);
+    assert_stack(&c, [8.0, 7.0, 0.0, 0.0]);
+    assert_eq!(c.current_line(), 9);
+}
+
+/// The Horner program, p. 80.
+#[test]
+fn horner_program_listing() {
+    let mut c = Calculator::new();
+    assert_steps(
+        &mut c,
+        &[
+            ("g R/S", "000-"),
+            ("f SST ex", "001-42,21,12"),
+            ("5", "002-       5"),
+            ("*", "003-      20"),
+            ("2", "004-       2"),
+            ("+", "005-      40"),
+            ("*", "006-      20"),
+            ("*", "007-      20"),
+            ("*", "008-      20"),
+            ("g GSB", "009-   43 32"),
+        ],
+    );
+    c.press_keys("g R/S 7 ENTER ENTER ENTER").unwrap();
+    assert_stack(&c, [7.0, 7.0, 7.0, 7.0]);
+}
+
+/// The editing walkthrough on the can program, pp. 83-85.
+#[test]
+fn can_program_editing() {
+    let mut c = Calculator::new();
+    load_can_program(&mut c);
+    assert_eq!(c.program_lines().len(), 21);
+    assert_steps(
+        &mut c,
+        &[
+            // Go to line 020; this does not record the GTO.
+            ("GTO CHS 0 2 0", "020-44,40, 3"),
+            ("BSP", "019-      40"),
+            ("g SST g SST g SST", "016-   45  4"),
+            ("BSP", "015-      20"),
+            ("RCL 2", "016-   45  2"),
+            ("GTO CHS 0 1 1", "011-44,40, 2"),
+            ("BSP", "010-   42 31"),
+            ("g SST g SST", "008-      31"),
+            ("BSP", "007-44,40, 1"),
+            ("RCL 1", "008-   45  1"),
+            ("g SST", "007-44,40, 1"),
+            ("BSP", "006-   44  4"),
+            ("BSP", "005-      20"),
+            ("STO 2", "006-   44  2"),
+        ],
+    );
+    assert_eq!(c.program_lines().len(), 18);
+    // SST scrolls forward and wraps from the last line to 000.
+    assert_steps(
+        &mut c,
+        &[("GTO CHS 0 1 8", "018-   43 32"), ("SST", "000-")],
+    );
+}
+
+/// Stepping, deleting and going to a line at the edges of program memory, p. 82-87.
+#[test]
+fn program_navigation_edges() {
+    let mut c = Calculator::new();
+    c.press_keys("g R/S").unwrap();
+    // No lines: BST and SST stay at 000, and ← does nothing.
+    assert_steps(
+        &mut c,
+        &[("g SST", "000-"), ("SST", "000-"), ("BSP", "000-")],
+    );
+    assert_error(&mut c, "GTO CHS 0 0 1", 4);
+    c.press_keys("1 2 3").unwrap();
+    assert_steps(
+        &mut c,
+        &[
+            ("SST", "000-"),
+            ("g SST", "003-       3"),
+            ("GTO CHS 0 0 0", "000-"),
+            ("BSP", "000-"),
+            ("GTO CHS 0 0 3", "003-       3"),
+        ],
+    );
+    assert_error(&mut c, "GTO CHS 0 0 4", 4);
+    assert_eq!(c.program_lines().len(), 3);
+    assert_display(&mut c, "f RDN", "000-");
+    assert!(c.program_lines().is_empty());
+}
+
+/// Run mode: GTO CHS nnn, CLEAR PRGM and BST move the line but keep the program and X,
+/// pp. 67 and 82.
+#[test]
+fn run_mode_line_moves() {
+    let mut c = Calculator::new();
+    c.press_keys("g R/S 1 2 3 g R/S 5 ENTER 6").unwrap();
+    assert_eq!(c.current_line(), 3);
+    assert_display(&mut c, "g SST", "6.0000");
+    assert_eq!(c.current_line(), 2);
+    assert_display(&mut c, "GTO CHS 0 0 1", "6.0000");
+    assert_eq!(c.current_line(), 1);
+    assert_stack(&c, [6.0, 5.0, 0.0, 0.0]);
+    assert_display(&mut c, "f RDN", "6.0000");
+    assert_eq!(c.current_line(), 0);
+    assert_eq!(c.program_lines().len(), 3);
+    // BST from line 000 wraps to the last line.
+    c.press_keys("g SST").unwrap();
+    assert_eq!(c.current_line(), 3);
+    assert_error(&mut c, "GTO CHS 0 0 4", 4);
+    assert_eq!(c.current_line(), 3);
+    // The stack-lift flag is not touched: 6 ENTER leaves lift disabled, and BST keeps it.
+    c.press_keys("ENTER g SST 7").unwrap();
+    assert_stack(&c, [7.0, 6.0, 5.0, 0.0]);
+}
+
+/// In P/R mode nothing touches the stack, registers or flags, and ← deletes a line
+/// instead of clearing the overflow flag (p. 83).
+#[test]
+fn program_mode_leaves_calculator_alone() {
+    let mut c = Calculator::new();
+    c.press_keys("1 EEX 9 9 ENTER *").unwrap();
+    c.press_keys("3 STO 4 f 7 2 ENTER").unwrap();
+    assert!(c.display().blinking);
+    let stack = (c.x(), c.y(), c.z(), c.t(), c.last_x());
+    let r4 = reg(&c, 4, false);
+    c.press_keys("g R/S 9 STO 4 sqrt f 7 5 f SIN COS GTO CHS 0 0 0 f x<>y")
+        .unwrap();
+    assert_eq!(c.program_lines().len(), 6);
+    assert_eq!(
+        (c.x(), c.y(), c.z(), c.t(), c.last_x()),
+        stack,
+        "stack in P/R mode"
+    );
+    assert_eq!(reg(&c, 4, false), r4);
+    assert!(c.display().blinking);
+    // CLEAR REG was recorded, and ← deletes a line.
+    c.press_keys("GTO CHS 0 0 6 BSP").unwrap();
+    assert_eq!(c.program_lines().len(), 5);
+    assert!(c.display().blinking);
+    assert_eq!(c.highest_register(), 19);
+    // In Run mode ← clears the overflow flag only.
+    c.press_keys("g R/S BSP").unwrap();
+    assert!(!c.display().blinking);
+    assert_eq!(c.program_lines().len(), 5);
+}
+
+/// An error in P/R mode shows and clears like one in Run mode.
+#[test]
+fn program_mode_errors_clear_on_next_key() {
+    let mut c = Calculator::new();
+    c.press_keys("g R/S 5").unwrap();
+    assert_display(&mut c, "GTO CHS 0 0 9", "Error 4");
+    assert_display(&mut c, "7", "001-       5");
+    assert_eq!(c.program_lines().len(), 1);
+    assert_display(&mut c, "7", "002-       7");
+}
+
+/// MEM, pp. 76-77 and 216, and the pp-b numbers.
+#[test]
+fn mem_examples() {
+    let mut c = Calculator::new();
+    assert_display(&mut c, "g RCL", "19 46 0-0");
+    // The next key runs normally and is not swallowed.
+    assert_display(&mut c, "5", "5.");
+    assert_display(&mut c, "ENTER 1 f SIN COS", "1.0000");
+    assert_display(&mut c, "g RCL", "1 64 0-0");
+    assert_display(&mut c, "1 9 f SIN COS", "19.0000");
+    assert_display(&mut c, "RCL SIN COS", "19.0000");
+    assert_display(&mut c, "g RCL", "19 46 0-0");
+    let status = c.memory_status();
+    assert_eq!(
+        (
+            status.highest_data_register,
+            status.uncommitted_registers,
+            status.program_registers,
+            status.spare_bytes
+        ),
+        (19, 46, 0, 0)
+    );
+    // One line takes a register and leaves 6 bytes in it.
+    c.press_keys("g R/S 1").unwrap();
+    assert_display(&mut c, "g RCL", "19 45 1-6");
+    // Seven bytes still fit in that register; the eighth takes another.
+    c.press_keys("1 1 1 1 1 1").unwrap();
+    assert_display(&mut c, "g RCL", "19 45 1-0");
+    c.press_keys("1").unwrap();
+    assert_display(&mut c, "g RCL", "19 44 2-6");
+    // MEM works in P/R mode too; the program line shows again afterwards.
+    c.press_keys("f SST 1").unwrap();
+    assert_display(&mut c, "g RCL", "19 44 2-5");
+}
+
+/// Memory full is Error 4 and the program is unchanged, p. 87 and p. 216.
+#[test]
+fn program_memory_full() {
+    let mut c = Calculator::new();
+    c.press_keys("g R/S").unwrap();
+    for _ in 0..322 {
+        c.press_keys("1").unwrap();
+    }
+    assert_eq!(c.program_lines().len(), 322);
+    assert_eq!(c.memory_status().to_string(), "19 0 46-0");
+    assert_display(&mut c, "1", "Error 4");
+    assert_eq!(c.program_lines().len(), 322);
+    assert_eq!(c.current_line(), 322);
+    // Deleting a line makes room again.
+    // The first key only clears the error.
+    assert_display(&mut c, "BSP BSP", "321-       1");
+    assert_display(&mut c, "1", "322-       1");
+}
+
+/// A two-byte line that does not fit is Error 4 even when one byte is free.
+#[test]
+fn two_byte_line_needs_two_bytes() {
+    let mut c = Calculator::new();
+    c.press_keys("g R/S").unwrap();
+    for _ in 0..321 {
+        c.press_keys("1").unwrap();
+    }
+    assert_display(&mut c, "f 7 2", "Error 4");
+    assert_eq!(c.program_lines().len(), 321);
+    // The first key only clears the error.
+    assert_display(&mut c, "1 1", "322-       1");
+}
+
+/// With dd = 1 the program can hold 448 bytes (p. 70).
+#[test]
+fn program_memory_maximum() {
+    let mut c = Calculator::new();
+    c.press_keys("1 f SIN COS g R/S").unwrap();
+    for _ in 0..448 {
+        c.press_keys("1").unwrap();
+    }
+    assert_eq!(c.memory_status().to_string(), "1 0 64-0");
+    assert_display(&mut c, "1", "Error 4");
+    assert_eq!(c.program_lines().len(), 448);
+}
+
+/// DIM (i) that leaves too few registers for the program is Error 10 and changes
+/// nothing (p. 217).
+#[test]
+fn dim_against_program_is_error_10() {
+    let mut c = Calculator::new();
+    // Eight bytes take two registers, so dd can be at most 63.
+    c.press_keys("g R/S 1 1 1 1 1 1 1 1 g R/S").unwrap();
+    assert_eq!(c.memory_status().program_registers, 2);
+    assert_error(&mut c, "6 4 f SIN COS", 10);
+    assert_eq!(c.highest_register(), 19);
+    assert_display(&mut c, "6 3 f SIN COS", "63.0000");
+    assert_eq!(c.highest_register(), 63);
+    assert_eq!(c.memory_status().to_string(), "63 0 2-6");
+    // A register above the program's share can not be reclaimed.
+    assert_error(&mut c, "1 EEX 1 0 f SIN COS", 10);
+}

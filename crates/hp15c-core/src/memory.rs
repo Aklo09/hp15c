@@ -1,4 +1,5 @@
-//! Data storage registers: R0 to R9, R.0 to R.9, R20 to R65 and I.
+//! Data storage registers (R0 to R9, R.0 to R.9, R20 to R65 and I), the accounting of
+//! the register pool they share with program memory, and the MEM status.
 
 use crate::error::Error;
 use crate::number::Real;
@@ -104,6 +105,49 @@ impl From<Reg> for Slot {
 
 /// The highest data register number the calculator can allocate (R65).
 pub const MAX_HIGHEST: u8 = 65;
+
+/// The registers R2 to R65 that data storage and program memory share.
+pub const POOL_REGISTERS: usize = 64;
+
+/// The registers of the shared pool that nothing uses, or `None` if the data registers
+/// R2 to R`dd` and `program_registers` registers of program memory need more than the
+/// pool holds.
+///
+/// This is the one place that adds up what draws on the pool. Features that take
+/// registers from it later (complex mode, matrices, SOLVE, integration) subtract their
+/// share here.
+pub(crate) fn uncommitted_registers(dd: u8, program_registers: usize) -> Option<usize> {
+    let data = usize::from(dd).saturating_sub(1);
+    POOL_REGISTERS.checked_sub(data.checked_add(program_registers)?)
+}
+
+/// The memory allocation that MEM shows: `dd uu pp-b`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemoryStatus {
+    /// `dd`: the highest allocated data register (1 to 65).
+    pub highest_data_register: u8,
+    /// `uu`: the pool registers that neither data nor program memory uses.
+    pub uncommitted_registers: u8,
+    /// `pp`: the pool registers that program memory takes.
+    pub program_registers: u8,
+    /// `b`: the bytes left in the last program register before another one is taken (0
+    /// to 6, and 0 when the program is empty).
+    pub spare_bytes: u8,
+}
+
+impl fmt::Display for MemoryStatus {
+    /// Formats as the display shows it, for example `19 46 0-0`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} {} {}-{}",
+            self.highest_data_register,
+            self.uncommitted_registers,
+            self.program_registers,
+            self.spare_bytes
+        )
+    }
+}
 
 /// The highest data register after reset: R.9.
 const DEFAULT_HIGHEST: u8 = 19;

@@ -239,13 +239,15 @@ pub enum Op {
     GotoLine(u16),
     /// `P/R` (g R/S): switch between run and program mode. Not programmable.
     ProgramMode,
-    /// `SST`: execute the next line, or step forward in program mode. Not programmable.
+    /// `SST`: step forward one program line in program mode. In run mode it will execute the
+    /// next line, which is not implemented yet. Not programmable.
     SingleStep,
     /// `BST` (g SST): step back one program line. Not programmable.
     BackStep,
     /// `MEM` (g RCL): show the memory status. Not programmable.
     MemoryStatus,
-    /// `CLEAR PRGM` (f R↓): clear program memory or reset the program pointer. Not programmable.
+    /// `CLEAR PRGM` (f R↓): in program mode, delete every program line; in run mode, only
+    /// move to line 000. Not programmable.
     ClearProgram,
     /// `USER` (f RCL): toggle USER mode. Not programmable.
     UserMode,

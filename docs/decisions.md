@@ -54,6 +54,13 @@ Read this before changing number handling, stack behavior or display formatting.
 - **Label numbers** follow the indirect-branching table (Owner's Handbook p. 107): 0–9 are labels 0–9, 10–19 are .0–.9, 20–24 are A–E. `Label` stores this number, so `GTO I` can use it directly.
 - **Digit entry** ends with every instruction except the digit-entry keys and CLEAR PREFIX, including SST, R/S, P/R, MEM and USER pressed from the keyboard. Source: Appendix B (p. 209). Whether MEM and P/R end it is *unverified*.
 - **Two-byte instructions** follow Appendix C (p. 218): LBL .n, GTO .n, SF/CF/F?, FIX/SCI/ENG, x⇄/DSE/ISG with R2–R.9, and STO/RCL arithmetic. GSB .n is one byte because the list omits it. *Unverified.*
+- **Program memory** holds lines 001 to n as `Op`s; line 000 is the top and holds nothing. A recorded line goes after the current line and becomes current; ← deletes the current line and moves to the one before it, and does nothing at 000. SST wraps from the last line to 000, and BST from 000 to the last line. *That BST wraps is unverified.* Source: Owner's Handbook pp. 66–67 and 82–87.
+- **P/R mode** records every programmable op, one line per key, digit-entry keys included. The nonprogrammable keys edit instead: ←, SST, BST, GTO CHS nnn, CLEAR PRGM and MEM. CLEAR PREFIX and USER do nothing there. Nothing in P/R mode changes the stack, LASTx, stack lift, registers or flags, except that ON still clears flag 9 as it does in any mode. A key that cancels a pending argument is ignored, so the key after it is recorded: `STO g R/S` records R/S (`31`). The same happens after an error, where the first key only clears it. In Run mode, CLEAR PRGM only moves to line 000 (p. 67), and BST and GTO CHS nnn move the current line while the display keeps showing X.
+- **GTO CHS nnn** to a line above the last one is Error 4, in both modes.
+- **The program display** is the line number, a dash, and the listing right-aligned in 8 characters: `001-42,21,11`, `009-   43 32`, `002-       2`, and `000-` for line 000. Source: pp. 68 and 80.
+- **The memory pool** is the 64 registers R2–R65 (Appendix C, pp. 213–218). Data takes dd − 1 of them, and program memory takes pp = ⌈bytes ÷ 7⌉. A line that does not fit is Error 4 (p. 87). A DIM (i) that would take registers the program uses is Error 10. `memory::uncommitted_registers` is the one place that adds up what uses the pool; complex mode, matrices, SOLVE and ∫ will be added there.
+- **MEM** shows `dd uu pp-b`, for example `19 46 0-0`. The real calculator shows it only while the key is held; here it stays until the next key, and that key then runs normally. *The spacing of the text is unverified.*
+- **ON** does not leave P/R mode or move the current line. The Handbook's "wakes up in Run mode" is about switching the calculator off, which the emulator does not model.
 
 ## Registers and flags
 
@@ -68,4 +75,5 @@ Read this before changing number handling, stack behavior or display formatting.
 ## State
 
 - **The `serde` feature** serializes the whole `Calculator`. Deserializing checks the invariants of `Real`, `Entry`, `Reg`, `Label`, `FlagArg`, the digits of a pending GTO CHS and `Memory` (`dd` from 1 to 65, with exactly `dd + 1` data registers), so bad saved state is rejected instead of causing a panic.
-- **Format stability:** the format is not stable yet. State saved before Milestone 3 does not load, because the parser's state changed.
+- **Saved programs:** deserializing also rejects a current line past the end, a line that is not programmable or has a field out of range, more than 448 program bytes, and data and program memory that together need more than the 64-register pool.
+- **Format stability:** the format is not stable yet. State saved before Milestone 3 step 2 does not load, because `Calculator` gained the program memory and P/R mode.

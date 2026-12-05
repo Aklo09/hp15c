@@ -6,7 +6,7 @@
 |---|---|
 | 1. Foundation | Merged into `main` (PR #1) |
 | 2. Scientific functions | Merged into `main` (PR #1) |
-| 3. Programming | In progress on branch `programming`: steps 1a and 1b and the stack-lift fix done; next is step 2 |
+| 3. Programming | In progress on branch `programming`: steps 1a, 1b and 2 and the stack-lift fix done; next is step 3 |
 | 4. Complex numbers | Not started |
 | 5. Matrices | Not started |
 | 6. SOLVE and ∫ | Not started |
@@ -15,8 +15,8 @@ Milestone 3 steps:
 1. **1a, instruction set:** every programming instruction as an `Op`, its parsing, keycode listing and size in bytes. Done.
 2. **Stack lift fix:** `Op::lift_effect()` gives each instruction's effect from Appendix B; STO enables lift, CLEAR REG and CLEAR Σ are neutral. Done.
 3. **1b, registers:** R20–R65, DIM (i), (i) indirection, flags, x⇄, ISG/DSE, FIX/SCI/ENG I. Done. The skip results of ISG, DSE and F? are computed by `loop_step` and `flag_is_set` in `lib.rs` and are acted on in step 3.
-4. **2, program memory:** P/R mode, line editing, the memory pool and Error 4/10. `Memory::resize` (DIM (i)) must then give Error 10 when the registers it needs hold program lines.
-5. **3, execution:** labels, GTO/GSB/RTN, R/S, PSE, tests, SST in Run mode, USER mode, `step(max_ops)`.
+4. **2, program memory:** P/R mode, line editing, the memory pool and Error 4/10, MEM. Done. `Program` in `program.rs` gives the executor `len`, `line(n)`, `current` and `go_to`.
+5. **3, execution:** labels, GTO/GSB/RTN, R/S, PSE, tests, SST in Run mode, USER mode, `step(max_ops)`, the automatic RTN at the end of memory, and acting on the skip results of ISG, DSE and F?.
 6. **4, end to end:** Owner's Handbook programs as integration tests.
 
 Ask before committing each step or milestone and before starting the next milestone.
@@ -42,6 +42,7 @@ crates/hp15c-core/src/
   parser.rs     Key presses → Op (f/g prefixes, pending STO/RCL/HYP arguments)
   entry.rs      digit entry (digits, ., EEX, CHS, ←)
   stack.rs      X Y Z T, LASTx, stack lift
+  program.rs    program memory: the lines, the current line, editing
   memory.rs     R0–R65 up to the highest allocated register (DIM (i)), and I; statistics registers R2–R7
   flags.rs      flags 0–9 (8 complex, 9 overflow)
   display.rs    FIX/SCI/ENG text, annunciators, RND rounding
