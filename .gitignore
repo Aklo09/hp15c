@@ -2,3 +2,4 @@
 
 # HP manuals: copyrighted, kept local only. See docs/reference.md.
 /docs/reference/
+.DS_Store

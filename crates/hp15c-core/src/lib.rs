@@ -18,6 +18,7 @@ pub mod entry;
 pub mod error;
 pub mod flags;
 pub mod keys;
+pub mod listing;
 pub mod math;
 pub mod memory;
 pub mod number;
@@ -28,9 +29,13 @@ pub mod stack;
 pub use display::{Annunciators, Display, Notation};
 pub use error::Error;
 pub use keys::{Key, ParseKeyError};
+pub use listing::Listing;
 pub use memory::Reg;
 pub use number::Real;
-pub use op::{AngleMode, ArithOp, DyadicFn, MonadicFn, Op, StatFn};
+pub use op::{
+    AngleMode, ArithOp, DyadicFn, FlagArg, FormatKind, Label, MonadicFn, Op, RegArg, StatFn,
+    Target, Test,
+};
 
 use entry::Entry;
 use flags::Flags;
@@ -40,6 +45,14 @@ use memory::Memory;
 use number::Arith;
 use parser::{Parser, Prefix};
 use stack::Stack;
+
+/// The register named by `arg`. Indirect addressing through I is not executed yet.
+fn direct(arg: RegArg) -> Result<Reg, Error> {
+    match arg {
+        RegArg::Direct(reg) => Ok(reg),
+        RegArg::Indirect => Err(Error::ImproperRegister),
+    }
+}
 
 /// An HP-15C calculator.
 ///
@@ -254,19 +267,45 @@ impl Calculator {
             Op::RollUp => self.stack.roll_up(),
             Op::ClearX => self.stack.clear_x(),
             Op::LastX => self.stack.recall_last_x(),
-            Op::Sto(reg) => self.memory.set(reg, self.stack.x())?,
+            Op::Sto(reg) => self.memory.set(direct(reg)?, self.stack.x())?,
             Op::StoArith(a, reg) => {
+                let reg = direct(reg)?;
                 let result = self.arith(a, self.memory.get(reg)?, self.stack.x())?;
                 self.memory.set(reg, result)?;
             }
             Op::Rcl(reg) => {
+                let reg = direct(reg)?;
                 let value = self.memory.get(reg)?;
                 self.stack.push(value);
             }
             Op::RclArith(a, reg) => {
+                let reg = direct(reg)?;
                 let result = self.arith(a, self.stack.x(), self.memory.get(reg)?)?;
                 self.stack.unary_result(result);
             }
+            Op::Label(_)
+            | Op::Gto(_)
+            | Op::Gsb(_)
+            | Op::Rtn
+            | Op::RunStop
+            | Op::Pause
+            | Op::Test(_)
+            | Op::SetFlag(_)
+            | Op::ClearFlag(_)
+            | Op::TestFlag(_)
+            | Op::Exchange(_)
+            | Op::Dse(_)
+            | Op::Isg(_)
+            | Op::DimRegisters
+            | Op::RclDim
+            | Op::IndirectFormat(_)
+            | Op::GotoLine(_)
+            | Op::ProgramMode
+            | Op::SingleStep
+            | Op::BackStep
+            | Op::MemoryStatus
+            | Op::ClearProgram
+            | Op::UserMode => {}
             Op::ClearReg => {
                 self.memory.clear();
                 self.stack.enable_lift();
