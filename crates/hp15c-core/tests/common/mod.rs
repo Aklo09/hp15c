@@ -2,7 +2,7 @@
 
 #![allow(dead_code)]
 
-use hp15c_core::{Calculator, Reg};
+use hp15c_core::{Calculator, Reg, RunState};
 
 /// Presses `keys` on `calc` and asserts that the display then shows `expected`.
 #[track_caller]
@@ -43,4 +43,42 @@ pub fn reg(calc: &Calculator, n: u8, dotted: bool) -> f64 {
     }
     .expect("register number 0..=9");
     calc.register(r).expect("register exists").to_f64()
+}
+
+/// Lines one call to `step` may run, and how many calls the run helpers allow: together
+/// 1,000,000 lines.
+const LINES_PER_CALL: usize = 1_000;
+const MAX_CALLS: usize = 1_000;
+
+/// Steps a running program to the end, treating every pause as "continue", and returns
+/// the display text at each pause.
+///
+/// # Panics
+///
+/// Panics if the program is still running after 1,000,000 lines, so an endless program
+/// fails the test instead of hanging it.
+#[track_caller]
+pub fn run_pauses(calc: &mut Calculator) -> Vec<String> {
+    let mut pauses = Vec::new();
+    for _ in 0..MAX_CALLS {
+        match calc.step(LINES_PER_CALL) {
+            RunState::Stopped => return pauses,
+            RunState::Paused => pauses.push(calc.display().text),
+            RunState::Running => {}
+        }
+    }
+    panic!(
+        "the program was still running after {} lines",
+        LINES_PER_CALL * MAX_CALLS
+    );
+}
+
+/// Steps a running program until it stops, continuing through pauses.
+///
+/// # Panics
+///
+/// Panics after 1,000,000 lines, like [`run_pauses`].
+#[track_caller]
+pub fn run_to_stop(calc: &mut Calculator) {
+    run_pauses(calc);
 }

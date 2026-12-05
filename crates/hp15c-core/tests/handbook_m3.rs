@@ -3,8 +3,8 @@
 
 mod common;
 
-use common::{assert_display, assert_stack, reg};
-use hp15c_core::{Calculator, Error};
+use common::{assert_display, assert_stack, reg, run_pauses, run_to_stop};
+use hp15c_core::{Calculator, Error, Key, RunState};
 
 /// The value of data register `n` in indirect numbering.
 #[track_caller]
@@ -647,4 +647,529 @@ fn dim_against_program_is_error_10() {
     assert_eq!(c.memory_status().to_string(), "63 0 2-6");
     // A register above the program's share can not be reclaimed.
     assert_error(&mut c, "1 EEX 1 0 f SIN COS", 10);
+}
+
+/// Keys `program` in P/R mode on a fresh calculator, then returns to Run mode at line 000.
+#[track_caller]
+fn with_program(program: &str) -> Calculator {
+    let mut c = Calculator::new();
+    c.press_keys("g R/S").unwrap();
+    c.press_keys(program).unwrap();
+    c.press_keys("g R/S f RDN").unwrap();
+    assert_eq!(c.current_line(), 0);
+    c
+}
+
+/// Program A, the falling object (p. 69): `f A` runs it, and 300.51 gives 7.8313.
+#[test]
+fn program_a_falling_time() {
+    let mut c = with_program("f SST sqrt 2 * 9 . 8 / sqrt g GSB");
+    c.press_keys("3 0 0 . 5 1").unwrap();
+    assert_eq!(c.run_state(), RunState::Stopped);
+    c.press_keys("f sqrt").unwrap();
+    assert_eq!(c.run_state(), RunState::Running);
+    assert_eq!(c.display().text, "running");
+    assert_eq!(c.step(3), RunState::Running);
+    run_to_stop(&mut c);
+    assert_eq!(c.display().text, "7.8313");
+    assert_eq!(c.current_line(), 0);
+    // GSB A does the same.
+    assert_display(&mut c, "3 0 0 . 5 1 GSB sqrt", "running");
+    run_to_stop(&mut c);
+    assert_eq!(c.display().text, "7.8313");
+}
+
+/// The Horner program B (p. 80): 7 gives 12,691.0000.
+#[test]
+fn horner_program_runs() {
+    let mut c = with_program("f SST ex 5 * 2 + * * * g GSB");
+    c.press_keys("7 ENTER ENTER ENTER f ex").unwrap();
+    run_to_stop(&mut c);
+    assert_eq!(c.display().text, "12,691.0000");
+    assert_stack(&c, [12691.0, 7.0, 7.0, 7.0]);
+}
+
+/// The can program (pp. 71-74): R/S stops and resumes, and PSE pauses.
+#[test]
+fn can_program_runs_with_stops_and_pauses() {
+    let mut c = Calculator::new();
+    load_can_program(&mut c);
+    c.press_keys("g R/S f RDN f x<>y").unwrap();
+    c.press_keys("2 . 5 f sqrt").unwrap();
+    assert_eq!(c.step(1000), RunState::Stopped);
+    assert_eq!(c.display().text, "19.6350");
+    // R/S on line 008: the program resumes at line 009.
+    assert_eq!(c.current_line(), 9);
+    c.press_keys("8 R/S").unwrap();
+    assert_eq!(c.step(1000), RunState::Paused);
+    assert_eq!(c.display().text, "157.0796");
+    assert_eq!(c.step(1000), RunState::Stopped);
+    assert_eq!(c.display().text, "164.9336");
+    assert_eq!(c.current_line(), 0);
+    c.press_keys("4 R/S").unwrap();
+    // The program stopped at RTN, so R/S starts at line 000 and runs line 001 (the label).
+    assert_eq!(c.run_state(), RunState::Running);
+}
+
+/// The isotope-decay loop with a conditional test (pp. 93-94).
+#[test]
+fn isotope_decay_loop() {
+    let mut c = with_program(
+        "f SST sqrt RCL 0 f R/S 8 / CHS 2 x<>y yx RCL * 1 f R/S RCL 2 g - 9 g GSB 3 STO + 0 GTO sqrt",
+    );
+    assert_eq!(c.program_lines().len(), 17);
+    c.press_keys("2 STO 0 1 0 0 STO 1 5 0 STO 2 f sqrt")
+        .unwrap();
+    let pauses = run_pauses(&mut c);
+    assert_eq!(
+        pauses,
+        [
+            "2.0000", "84.0896", "5.0000", "64.8420", "8.0000", "50.0000"
+        ]
+    );
+    assert_eq!(c.display().text, "50.0000");
+    assert_eq!(c.run_state(), RunState::Stopped);
+    assert_eq!(c.current_line(), 0);
+}
+
+/// "Do if True" for the 12 tests and for F? (p. 92).
+#[test]
+fn tests_skip_when_false() {
+    // LBL A, 0, x=0?, 7, RTN: the 0 is in X, so the test holds and the 7 runs.
+    let mut c = with_program("f SST sqrt 0 g * 7 g GSB");
+    c.press_keys("f sqrt").unwrap();
+    run_to_stop(&mut c);
+    assert_stack(&c, [7.0, 0.0, 0.0, 0.0]);
+    // TEST 1 (x>0?) on a zero is false and skips the 7.
+    let mut c = with_program("f SST sqrt 0 g - 1 7 g GSB");
+    c.press_keys("f sqrt").unwrap();
+    run_to_stop(&mut c);
+    assert_stack(&c, [0.0, 0.0, 0.0, 0.0]);
+    // F? 0 runs the next line only if flag 0 is set.
+    let mut c = with_program("f SST sqrt 0 g 6 0 7 g GSB");
+    c.press_keys("f sqrt").unwrap();
+    run_to_stop(&mut c);
+    assert_stack(&c, [0.0, 0.0, 0.0, 0.0]);
+    c.press_keys("g 4 0 f sqrt").unwrap();
+    run_to_stop(&mut c);
+    assert_stack(&c, [7.0, 0.0, 0.0, 0.0]);
+}
+
+/// A subroutine called twice, the secant slope (pp. 102-103).
+#[test]
+fn secant_slope_subroutine() {
+    let mut c = with_program(
+        "f SST 9 g 8 STO 0 x<>y STO - 0 GSB . 3 CHS x<>y GSB . 3 + RCL / 0 g GSB \
+         f SST . 3 g sqrt g ENTER SIN - g GSB",
+    );
+    assert_eq!(c.program_lines().len(), 18);
+    for (x1, x2, slope) in [
+        ("0 . 5 2", "1 . 2 5", "1.1507"),
+        ("1 CHS", "1", "-0.8415"),
+        ("0 . 8 1", "0 . 9 8", "1.1652"),
+    ] {
+        c.press_keys(&format!("{x1} ENTER {x2} GSB 9")).unwrap();
+        run_to_stop(&mut c);
+        assert_eq!(c.display().text, slope);
+    }
+}
+
+/// Nested subroutines (p. 104): x = 4.3, y = 7.9, z = 1.3, t = 8 give 12.1074.
+#[test]
+fn nested_subroutines() {
+    let mut c = with_program(
+        "f SST . 4 g sqrt GSB . 5 GSB . 5 GSB . 5 sqrt g GSB \
+         f SST . 5 x<>y g sqrt + g GSB",
+    );
+    c.press_keys("8 ENTER 1 . 3 ENTER 7 . 9 ENTER 4 . 3 GSB . 4")
+        .unwrap();
+    run_to_stop(&mut c);
+    assert_eq!(c.display().text, "12.1074");
+}
+
+/// Seven pending GSBs are allowed and the eighth is Error 5 (p. 105).
+#[test]
+fn eighth_nested_gsb_is_error_5() {
+    // LBL 1, DSE 0, GSB 1, RTN: R0 sets how many calls nest.
+    let mut c = with_program("f SST 1 f 5 0 GSB 1 g GSB");
+    c.press_keys("8 STO 0 GSB 1").unwrap();
+    run_to_stop(&mut c);
+    assert_eq!(reg(&c, 0, false), 0.0);
+    assert_eq!(c.run_state(), RunState::Stopped);
+    assert_eq!(c.current_line(), 0);
+    c.press_keys("9 STO 0 GSB 1").unwrap();
+    run_to_stop(&mut c);
+    assert_eq!(c.display().text, "Error 5");
+    // The position is the line of the failing GSB, and the next key clears the error.
+    assert_eq!(c.current_line(), 3);
+    assert_eq!(c.run_state(), RunState::Stopped);
+    c.press_keys("ENTER").unwrap();
+    assert_eq!(c.display().text, "9.0000");
+}
+
+/// A GTO or GSB to a label that is not in the program is Error 4, running or not
+/// (p. 78).
+#[test]
+fn missing_label_is_error_4() {
+    let mut c = with_program("f SST 1 GTO 5 g GSB");
+    assert_error(&mut c, "GTO 7", 4);
+    assert_error(&mut c, "GSB 7", 4);
+    assert_eq!(c.run_state(), RunState::Stopped);
+    c.press_keys("GSB 1").unwrap();
+    run_to_stop(&mut c);
+    assert_eq!(c.display().text, "Error 4");
+    assert_eq!(c.current_line(), 2);
+    c.press_keys("ENTER").unwrap();
+    // An empty program runs and stops at once.
+    let mut empty = Calculator::new();
+    empty.press_keys("R/S").unwrap();
+    run_to_stop(&mut empty);
+    assert_eq!(empty.current_line(), 0);
+    assert_eq!(empty.display().text, "0.0000");
+}
+
+/// GTO from the keyboard moves to the label without running anything (p. 97), searching
+/// forward and wrapping.
+#[test]
+fn keyboard_goto_moves_without_running() {
+    let mut c = with_program("f SST 1 5 f SST 2 6 g GSB f SST 1 7 g GSB");
+    assert_display(&mut c, "GTO 2", "0.0000");
+    assert_eq!(c.current_line(), 3);
+    assert_eq!(c.run_state(), RunState::Stopped);
+    // The search moves forward from line 3 to the second label 1 (line 6), and from there
+    // it wraps around through line 000 to the first one.
+    c.press_keys("GTO 1").unwrap();
+    assert_eq!(c.current_line(), 6);
+    c.press_keys("GTO 1").unwrap();
+    assert_eq!(c.current_line(), 1);
+    // RTN goes to line 000.
+    assert_display(&mut c, "g GSB", "0.0000");
+    assert_eq!(c.current_line(), 0);
+    // R/S runs from the label.
+    c.press_keys("GTO 2 R/S").unwrap();
+    run_to_stop(&mut c);
+    assert_eq!(c.display().text, "6.0000");
+}
+
+/// GTO I: a positive I names a label, a negative I a line (p. 109).
+#[test]
+fn goto_indirect() {
+    // 001: 1, 002: GTO I, 003: 2, 004: 3, 005: R/S.
+    let mut c = with_program("1 GTO TAN 2 3 R/S");
+    c.press_keys("4 CHS STO TAN R/S").unwrap();
+    run_to_stop(&mut c);
+    assert_stack(&c, [3.0, 1.0, -4.0, 0.0]);
+    // R/S on the last line leaves the position at line 000.
+    assert_eq!(c.current_line(), 0);
+    // A line that does not exist, and a label index above 24, are Error 4.
+    for i in ["9 CHS", "2 5"] {
+        c.press_keys(&format!("{i} STO TAN R/S")).unwrap();
+        run_to_stop(&mut c);
+        assert_eq!(c.display().text, "Error 4", "I = {i}");
+        assert_eq!(c.current_line(), 2);
+        c.press_keys("ENTER f RDN").unwrap();
+    }
+    // I = 20.005 is label A, I = 21 is label B.
+    let mut c = with_program("f SST sqrt 1 g GSB f SST ex 2 g GSB");
+    c.press_keys("2 1 STO TAN GTO TAN R/S").unwrap();
+    run_to_stop(&mut c);
+    assert_eq!(c.display().text, "2.0000");
+    c.press_keys("2 0 . 0 0 5 STO TAN GSB TAN").unwrap();
+    run_to_stop(&mut c);
+    assert_eq!(c.display().text, "1.0000");
+}
+
+/// ISG drives a loop and skips the line after it once the counter passes the limit
+/// (pp. 110-111).
+#[test]
+fn isg_loop() {
+    // LBL A, ISG 1, GTO 0, RTN, LBL 0, 1, STO+2, GTO A.
+    let mut c = with_program("f SST sqrt f 6 1 GTO 0 g GSB f SST 0 1 STO + 2 GTO sqrt");
+    c.press_keys(". 0 0 5 STO 1 f sqrt").unwrap();
+    run_to_stop(&mut c);
+    assert_eq!(reg(&c, 2, false), 5.0);
+    assert_eq!(reg(&c, 1, false), 6.005);
+}
+
+/// The decay program with a DSE loop counter and GTO I to line 15 (pp. 113-114).
+#[test]
+fn dse_loop_with_goto_line() {
+    let mut c = with_program(
+        "f SST sqrt RCL 0 f R/S 8 / CHS 2 x<>y yx RCL * 1 f R/S f 5 2 GTO TAN g GSB \
+         3 STO + 0 GTO sqrt",
+    );
+    assert_eq!(c.program_lines().len(), 17);
+    c.press_keys("2 STO 0 1 0 0 STO 1 3 . 0 0 0 0 0 1 STO 2 1 5 CHS STO TAN f sqrt")
+        .unwrap();
+    let pauses = run_pauses(&mut c);
+    assert_eq!(
+        pauses,
+        [
+            "2.0000", "84.0896", "5.0000", "64.8420", "8.0000", "50.0000"
+        ]
+    );
+    assert_eq!(c.run_state(), RunState::Stopped);
+}
+
+/// SST in Run mode executes one line at a time (p. 86).
+#[test]
+fn single_step_in_run_mode() {
+    let mut c = Calculator::new();
+    load_can_program(&mut c);
+    c.press_keys("g R/S f RDN f x<>y GTO sqrt").unwrap();
+    assert_eq!(c.current_line(), 1);
+    c.press_keys("8 STO 1 2 . 5").unwrap();
+    for (line, shown) in [
+        (2, "2.5000"),
+        (3, "2.5000"),
+        (4, "6.2500"),
+        (5, "3.1416"),
+        (6, "19.6350"),
+    ] {
+        assert_display(&mut c, "SST", shown);
+        assert_eq!(c.current_line(), line);
+        assert_eq!(c.run_state(), RunState::Stopped);
+    }
+    // R/S and PSE just advance: step to the R/S at line 008.
+    c.press_keys("SST SST").unwrap();
+    assert_eq!(c.current_line(), 8);
+    c.press_keys("SST").unwrap();
+    assert_eq!(c.current_line(), 9);
+    assert_eq!(c.run_state(), RunState::Stopped);
+}
+
+/// SST follows branches, pushes and pops returns, and wraps at the end.
+#[test]
+fn single_step_follows_branches() {
+    // 001 LBL A, 002 GSB 1, 003 7, 004 RTN, 005 LBL 1, 006 5, 007 RTN.
+    let mut c = with_program("f SST sqrt GSB 1 7 g GSB f SST 1 5 g GSB");
+    c.press_keys("GTO sqrt").unwrap();
+    for line in [2, 5, 6, 7, 3, 4, 0] {
+        c.press_keys("SST").unwrap();
+        assert_eq!(c.current_line(), line, "after SST");
+    }
+    assert_stack(&c, [7.0, 5.0, 0.0, 0.0]);
+    // From line 000 SST runs line 001, and the last line wraps through the automatic RTN.
+    let mut c = with_program("1 2");
+    c.press_keys("SST SST").unwrap();
+    assert_eq!(c.current_line(), 0);
+    // Each SST key ends the number of the line before it, so the digits are two numbers.
+    assert_stack(&c, [2.0, 1.0, 0.0, 0.0]);
+    // An error stops on the failing line.
+    let mut c = with_program("1 GTO 5");
+    c.press_keys("SST SST").unwrap();
+    assert_eq!(c.display().text, "Error 4");
+    assert_eq!(c.current_line(), 2);
+}
+
+/// A key pressed while a program runs halts it and does nothing else (p. 78).
+#[test]
+fn key_halts_running_program() {
+    let mut c = with_program("f SST 1 1 STO + 0 GTO 1");
+    c.press_keys("GSB 1").unwrap();
+    assert_eq!(c.step(10), RunState::Running);
+    let before = reg(&c, 0, false);
+    c.press_keys("f").unwrap();
+    assert_eq!(c.run_state(), RunState::Stopped);
+    assert!(!c.display().annunciators.f);
+    assert_eq!(c.step(10), RunState::Stopped);
+    assert_eq!(reg(&c, 0, false), before);
+    assert_ne!(c.display().text, "running");
+    // The key was not executed: the next key is not shifted.
+    c.press_keys("1").unwrap();
+    assert_eq!(c.display().text, "1.");
+}
+
+/// PSE returns `Paused` from `step` and the next call continues (p. 70).
+#[test]
+fn pse_pauses() {
+    let mut c = with_program("f SST sqrt 1 f R/S 2 g GSB");
+    c.press_keys("f sqrt").unwrap();
+    assert_eq!(c.step(100), RunState::Paused);
+    assert_eq!(c.run_state(), RunState::Paused);
+    assert_eq!(c.display().text, "1.0000");
+    assert_eq!(c.step(100), RunState::Stopped);
+    assert_eq!(c.display().text, "2.0000");
+    // A key while paused halts the program too.
+    c.press_keys("f sqrt").unwrap();
+    assert_eq!(c.step(100), RunState::Paused);
+    c.press(Key::D5);
+    assert_eq!(c.run_state(), RunState::Stopped);
+    assert_eq!(c.step(100), RunState::Stopped);
+}
+
+/// A program that runs off the end acts as RTN, also from a subroutine.
+#[test]
+fn automatic_return_at_end_of_memory() {
+    let mut c = with_program("f SST sqrt GSB 1 2 g GSB f SST 1 3");
+    c.press_keys("f sqrt").unwrap();
+    run_to_stop(&mut c);
+    assert_stack(&c, [2.0, 3.0, 0.0, 0.0]);
+    assert_eq!(c.current_line(), 0);
+    let mut c = with_program("f SST sqrt 4");
+    c.press_keys("f sqrt").unwrap();
+    run_to_stop(&mut c);
+    assert_eq!(c.display().text, "4.0000");
+}
+
+/// Consecutive digit lines build one number, and a number still open when the program
+/// ends is ended.
+#[test]
+fn digit_lines_build_numbers() {
+    let mut c = with_program("f SST sqrt 1 2 . 5 ENTER 3");
+    c.press_keys("f sqrt").unwrap();
+    run_to_stop(&mut c);
+    assert_stack(&c, [3.0, 12.5, 0.0, 0.0]);
+    // The next typed digit starts a new number.
+    c.press_keys("4").unwrap();
+    assert_stack(&c, [4.0, 3.0, 12.5, 0.0]);
+}
+
+/// USER mode (p. 79): the unshifted A-E keys call the labels, and f gives the functions.
+#[test]
+fn user_mode_runs_program_by_letter() {
+    let mut c = with_program("f SST sqrt 2 * g GSB");
+    assert!(!c.display().annunciators.user);
+    c.press_keys("f RCL").unwrap();
+    assert!(c.display().annunciators.user);
+    c.press_keys("5 sqrt").unwrap();
+    assert_eq!(c.run_state(), RunState::Running);
+    run_to_stop(&mut c);
+    assert_eq!(c.display().text, "10.0000");
+    // f gives the square root, and g is unchanged.
+    assert_display(&mut c, "1 6 f sqrt", "4.0000");
+    assert_display(&mut c, "g sqrt", "16.0000");
+    // The annunciator and the mode survive an error and ON.
+    assert_error(&mut c, "GSB 7", 4);
+    assert!(c.display().annunciators.user);
+    c.press_keys("ON").unwrap();
+    assert!(c.display().annunciators.user);
+    c.press_keys("f RCL").unwrap();
+    assert!(!c.display().annunciators.user);
+    // USER also toggles in P/R mode.
+    c.press_keys("g R/S f RCL").unwrap();
+    assert!(c.display().annunciators.user);
+    c.press_keys("f RCL").unwrap();
+    assert!(!c.display().annunciators.user);
+}
+
+/// In P/R mode `f A` records `GSB A` (listing `32 11`), and abbreviated sequences still
+/// work.
+#[test]
+fn f_a_records_gsb_a() {
+    let mut c = Calculator::new();
+    assert_steps(
+        &mut c,
+        &[
+            ("g R/S", "000-"),
+            ("f sqrt", "001-   32 11"),
+            ("GSB f ex", "002-   32 12"),
+            ("f SST f 10x", "003-42,21,13"),
+        ],
+    );
+}
+
+/// A failing keyboard GTO or GSB still ends the number being keyed in.
+#[test]
+fn keyboard_branch_error_ends_entry() {
+    let mut c = Calculator::new();
+    assert_display(&mut c, "1 2 GTO 7", "Error 4");
+    c.press_keys("ENTER").unwrap();
+    assert_display(&mut c, "3", "3.");
+    assert_display(&mut c, "4 GSB 7", "Error 4");
+    c.press_keys("ENTER 5").unwrap();
+    assert_eq!(c.display().text, "5.");
+}
+
+/// PSE on the last line reports `Paused` first; the automatic RTN follows on the next
+/// `step`. `step(0)` leaves a paused program alone.
+#[test]
+fn pse_on_last_line_pauses_before_stopping() {
+    let mut c = with_program("f SST sqrt 1 f R/S");
+    c.press_keys("f sqrt").unwrap();
+    assert_eq!(c.step(100), RunState::Paused);
+    assert_eq!(c.display().text, "1.0000");
+    assert_eq!(c.step(0), RunState::Paused);
+    assert_eq!(c.run_state(), RunState::Paused);
+    assert_eq!(c.display().text, "1.0000");
+    assert_eq!(c.step(100), RunState::Stopped);
+    assert_eq!(c.current_line(), 0);
+    assert_eq!(c.display().text, "1.0000");
+    // With a pending return, the paused program returns to its caller.
+    let mut c = with_program("f SST sqrt GSB 1 2 g GSB f SST 1 1 f R/S");
+    c.press_keys("f sqrt").unwrap();
+    assert_eq!(c.step(100), RunState::Paused);
+    assert_eq!(c.step(100), RunState::Stopped);
+    assert_stack(&c, [2.0, 1.0, 0.0, 0.0]);
+    // SST on that PSE also ends at line 000.
+    let mut c = with_program("1 f R/S");
+    c.press_keys("SST SST").unwrap();
+    assert_eq!(c.current_line(), 0);
+    assert_eq!(c.run_state(), RunState::Stopped);
+}
+
+/// 001 LBL A, 002 GSB 1, 003 7, 004 RTN, 005 LBL 1, 006 R/S, 007 RTN. Runs `f A`, which
+/// stops inside the subroutine at line 007 with one return pending.
+fn stopped_in_subroutine() -> Calculator {
+    let mut c = with_program("f SST sqrt GSB 1 7 g GSB f SST 1 R/S g GSB");
+    c.press_keys("f sqrt").unwrap();
+    run_to_stop(&mut c);
+    assert_eq!(c.current_line(), 7);
+    assert_stack(&c, [0.0; 4]);
+    c
+}
+
+/// R/S inside a subroutine stops without losing the return; R/S resumes and returns.
+#[test]
+fn run_stop_in_subroutine_keeps_return() {
+    let mut c = stopped_in_subroutine();
+    c.press_keys("R/S").unwrap();
+    run_to_stop(&mut c);
+    assert_stack(&c, [7.0, 0.0, 0.0, 0.0]);
+    assert_eq!(c.current_line(), 0);
+}
+
+/// Keyboard GSB, GTO CHS nnn, CLEAR PRGM and a P/R edit each clear the pending returns:
+/// the RTN at line 007 then stops instead of returning to line 003.
+#[test]
+fn return_stack_is_cleared() {
+    let mut c = stopped_in_subroutine();
+    c.press_keys("GTO CHS 0 0 7 R/S").unwrap();
+    run_to_stop(&mut c);
+    assert_stack(&c, [0.0; 4]);
+
+    let mut c = stopped_in_subroutine();
+    c.press_keys("GSB 1").unwrap();
+    run_to_stop(&mut c);
+    assert_eq!(c.current_line(), 7);
+    c.press_keys("R/S").unwrap();
+    run_to_stop(&mut c);
+    assert_stack(&c, [0.0; 4]);
+
+    let mut c = stopped_in_subroutine();
+    c.press_keys("f RDN GTO 1 R/S").unwrap();
+    run_to_stop(&mut c);
+    assert_eq!(c.current_line(), 7);
+    c.press_keys("R/S").unwrap();
+    run_to_stop(&mut c);
+    assert_stack(&c, [0.0; 4]);
+
+    // Recording a line after line 007, then running that RTN.
+    let mut c = stopped_in_subroutine();
+    c.press_keys("g R/S g GSB g R/S R/S").unwrap();
+    assert_eq!(c.current_line(), 8);
+    run_to_stop(&mut c);
+    assert_stack(&c, [0.0; 4]);
+}
+
+/// An overflow while a program runs does not stop it; flag 9 stays set and the display
+/// blinks.
+#[test]
+fn overflow_in_a_running_program_continues() {
+    let mut c = with_program("f SST sqrt 9 EEX 9 9 ENTER * 1");
+    c.press_keys("f sqrt").unwrap();
+    run_to_stop(&mut c);
+    assert_eq!(c.display().text, "1.0000");
+    assert!(c.display().blinking);
+    assert_stack(&c, [1.0, 9.999999999e99, 0.0, 0.0]);
 }

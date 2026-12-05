@@ -146,6 +146,11 @@ fn is_gold_function(key: Key) -> bool {
 ///
 /// An instruction waiting for an argument accepts an `f` before a key that is a gold
 /// function (`STO f TAN` for `STO I`); the `f` has no other effect.
+///
+/// The five keys √x, eˣ, 10ˣ, yˣ and 1/x are also the labels A to E. Outside USER mode
+/// `f` followed by one of them is `GSB A` to `GSB E` and the plain key is the function;
+/// in USER mode the two swap. USER mode is part of the parser state because it decides
+/// what these keys mean; [`Parser::reset`] keeps it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Parser {
@@ -153,6 +158,8 @@ pub struct Parser {
     pending: Option<Pending>,
     /// `f` was pressed while `pending` waited for its argument.
     gold: bool,
+    /// USER mode: the unshifted A to E keys call labels and `f` gives their functions.
+    user: bool,
 }
 
 impl Parser {
@@ -173,9 +180,22 @@ impl Parser {
         self.gold
     }
 
-    /// Cancels any pending prefix and argument.
+    /// Whether USER mode is on.
+    pub fn user_mode(&self) -> bool {
+        self.user
+    }
+
+    /// Switches USER mode on or off. A pending prefix or argument is left alone.
+    pub(crate) fn toggle_user(&mut self) {
+        self.user = !self.user;
+    }
+
+    /// Cancels any pending prefix and argument. USER mode stays as it is.
     pub fn reset(&mut self) {
-        *self = Parser::default();
+        *self = Parser {
+            user: self.user,
+            ..Parser::default()
+        };
     }
 
     /// Processes one key press. Returns the completed op, if this key completes one.
@@ -373,11 +393,13 @@ impl Parser {
             Key::Chs => Some(Op::Chs),
             Key::Enter => Some(Op::Enter),
             Key::Add | Key::Subtract | Key::Multiply | Key::Divide => arith_of(key).map(Op::Arith),
-            Key::Sqrt => Some(Op::Monadic(MonadicFn::Sqrt)),
-            Key::Ex => Some(Op::Monadic(MonadicFn::Exp)),
-            Key::TenX => Some(Op::Monadic(MonadicFn::Exp10)),
-            Key::Yx => Some(Op::Dyadic(DyadicFn::Power)),
-            Key::Reciprocal => Some(Op::Monadic(MonadicFn::Reciprocal)),
+            Key::Sqrt | Key::Ex | Key::TenX | Key::Yx | Key::Reciprocal => {
+                if self.user {
+                    label_call(key)
+                } else {
+                    label_function(key)
+                }
+            }
             Key::Sin => Some(Op::Monadic(MonadicFn::Sin)),
             Key::Cos => Some(Op::Monadic(MonadicFn::Cos)),
             Key::Tan => Some(Op::Monadic(MonadicFn::Tan)),
@@ -441,6 +463,13 @@ impl Parser {
             Key::RunStop => return Some(Op::Pause),
             Key::RollDown => return Some(Op::ClearProgram),
             Key::Rcl => return Some(Op::UserMode),
+            Key::Sqrt | Key::Ex | Key::TenX | Key::Yx | Key::Reciprocal => {
+                return if self.user {
+                    label_function(key)
+                } else {
+                    label_call(key)
+                };
+            }
             _ => return None,
         };
         self.pending = Some(pending);
@@ -496,6 +525,23 @@ fn blue(key: Key) -> Option<Op> {
         Key::Rcl => Some(Op::MemoryStatus),
         _ => None,
     }
+}
+
+/// The function printed on one of the keys √x, eˣ, 10ˣ, yˣ and 1/x.
+fn label_function(key: Key) -> Option<Op> {
+    match key {
+        Key::Sqrt => Some(Op::Monadic(MonadicFn::Sqrt)),
+        Key::Ex => Some(Op::Monadic(MonadicFn::Exp)),
+        Key::TenX => Some(Op::Monadic(MonadicFn::Exp10)),
+        Key::Yx => Some(Op::Dyadic(DyadicFn::Power)),
+        Key::Reciprocal => Some(Op::Monadic(MonadicFn::Reciprocal)),
+        _ => None,
+    }
+}
+
+/// `GSB A` to `GSB E` for the key labelled with that letter.
+fn label_call(key: Key) -> Option<Op> {
+    label_of(key, false).map(|label| Op::Gsb(Target::Label(label)))
 }
 
 /// The register `n` or `.n` named by a digit key.
@@ -611,7 +657,7 @@ mod tests {
         assert_eq!(run(&[Key::F, Key::G, Key::Enter]), vec![Op::LastX]);
         assert_eq!(run(&[Key::G, Key::F, Key::D7, Key::D2]), vec![Op::Fix(2)]);
         // An unknown shifted key is ignored and clears the prefix.
-        assert_eq!(run(&[Key::F, Key::Sqrt, Key::Enter]), vec![Op::Enter]);
+        assert_eq!(run(&[Key::F, Key::Chs, Key::Enter]), vec![Op::Enter]);
         // An invalid argument cancels the pending STO and is not executed.
         assert_eq!(
             run(&[Key::Sto, Key::F, Key::D1, Key::D2]),
@@ -949,8 +995,60 @@ mod tests {
         assert_eq!(run(&[Key::G, Key::Rcl]), vec![Op::MemoryStatus]);
         assert_eq!(run(&[Key::F, Key::RollDown]), vec![Op::ClearProgram]);
         assert_eq!(run(&[Key::F, Key::Rcl]), vec![Op::UserMode]);
-        // f with the A-E keys is still unmapped.
-        assert_eq!(run(&[Key::F, Key::Sqrt, Key::Enter]), vec![Op::Enter]);
+    }
+
+    #[test]
+    fn f_with_a_to_e_calls_labels() {
+        for (i, k) in SQRT_KEYS.into_iter().enumerate() {
+            let call = Op::Gsb(Target::Label(lbl_letter(u8::try_from(i).unwrap())));
+            assert_eq!(run(&[Key::F, k]), vec![call]);
+            // The plain key is still the function, and g is unchanged.
+            assert_eq!(run(&[k]).len(), 1);
+            assert_ne!(run(&[k]), vec![call]);
+        }
+        assert_eq!(
+            run(&[Key::G, Key::Sqrt]),
+            vec![Op::Monadic(MonadicFn::Square)]
+        );
+    }
+
+    #[test]
+    fn user_mode_swaps_a_to_e() {
+        let mut p = Parser::default();
+        p.toggle_user();
+        assert!(p.user_mode());
+        for (i, k) in SQRT_KEYS.into_iter().enumerate() {
+            let call = Op::Gsb(Target::Label(lbl_letter(u8::try_from(i).unwrap())));
+            assert_eq!(p.feed(k), Some(call));
+            assert_eq!(p.feed(Key::F), None);
+            let function = p.feed(k);
+            assert!(function.is_some() && function != Some(call));
+        }
+        assert_eq!(p.feed(Key::G), None);
+        assert_eq!(p.feed(Key::Sqrt), Some(Op::Monadic(MonadicFn::Square)));
+        // Abbreviated sequences, reset and ON keep working and keep USER mode.
+        assert_eq!(p.feed(Key::Gsb), None);
+        assert_eq!(p.feed(Key::F), None);
+        assert_eq!(p.feed(Key::Ex), Some(Op::Gsb(Target::Label(lbl_letter(1)))));
+        p.feed(Key::Sto);
+        p.reset();
+        p.feed(Key::On);
+        assert!(p.user_mode() && p.is_idle());
+        p.toggle_user();
+        assert!(!p.user_mode());
+    }
+
+    #[test]
+    fn abbreviated_label_sequences_with_f() {
+        let a = lbl_letter(0);
+        assert_eq!(
+            run(&[Key::Gsb, Key::F, Key::Sqrt]),
+            vec![Op::Gsb(Target::Label(a))]
+        );
+        assert_eq!(
+            run(&[Key::F, Key::Sst, Key::F, Key::Sqrt]),
+            vec![Op::Label(a)]
+        );
     }
 
     #[test]

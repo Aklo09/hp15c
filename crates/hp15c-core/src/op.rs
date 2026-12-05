@@ -235,19 +235,22 @@ pub enum Op {
     RclDim,
     /// `FIX I`, `SCI I` or `ENG I`: set the notation with the digit count taken from I.
     IndirectFormat(FormatKind),
-    /// `GTO CHS nnn`: move the program pointer to line `nnn` (000 to 999). Not programmable.
+    /// `GTO CHS nnn`: move the program pointer to line `nnn` (000 to 999) and clear the
+    /// pending subroutine returns. Not programmable.
     GotoLine(u16),
     /// `P/R` (g R/S): switch between run and program mode. Not programmable.
     ProgramMode,
-    /// `SST`: step forward one program line in program mode. In run mode it will execute the
-    /// next line, which is not implemented yet. Not programmable.
+    /// `SST`: in program mode, step forward one program line (wrapping to line 000 after the
+    /// last). In Run mode, execute the line at the program position, branching as a running
+    /// program would, and stop. Not programmable.
     SingleStep,
     /// `BST` (g SST): step back one program line. Not programmable.
     BackStep,
     /// `MEM` (g RCL): show the memory status. Not programmable.
     MemoryStatus,
-    /// `CLEAR PRGM` (f R↓): in program mode, delete every program line; in run mode, only
-    /// move to line 000. Not programmable.
+    /// `CLEAR PRGM` (f R↓): in program mode, delete every program line; in run mode, move
+    /// to line 000 and keep the program. Both clear the pending subroutine returns. Not
+    /// programmable.
     ClearProgram,
     /// `USER` (f RCL): toggle USER mode. Not programmable.
     UserMode,

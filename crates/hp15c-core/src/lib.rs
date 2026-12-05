@@ -11,7 +11,9 @@
 //!
 //! It supports number entry, the stack, the four arithmetic operations,
 //! storage registers (R0 to R65, direct and indirect through I, with `DIM (i)`), flags,
-//! ISG and DSE, program memory with P/R mode, line editing and MEM, FIX/SCI/ENG display,
+//! ISG and DSE, program memory with P/R mode, line editing and MEM, running programs
+//! (labels, GTO, GSB, RTN with 7 return levels, R/S, PSE, the conditional tests, SST in
+//! Run mode and USER mode) through [`Calculator::step`], FIX/SCI/ENG display,
 //! the DEG/RAD/GRAD mode setting, and the scientific, conversion, probability and
 //! statistics functions. The functions themselves live in [`math`] and do not depend on
 //! [`Calculator`].
@@ -19,6 +21,7 @@
 pub mod display;
 pub mod entry;
 pub mod error;
+pub mod exec;
 pub mod flags;
 pub mod keys;
 pub mod listing;
@@ -32,6 +35,7 @@ pub mod stack;
 
 pub use display::{Annunciators, Display, Notation};
 pub use error::Error;
+pub use exec::RunState;
 pub use keys::{Key, ParseKeyError};
 pub use listing::Listing;
 pub use memory::{MemoryStatus, Reg};
@@ -43,6 +47,7 @@ pub use op::{
 pub use program::Program;
 
 use entry::Entry;
+use exec::ReturnStack;
 use flags::Flags;
 use math::prob::Rng;
 use math::stats::Sums;
@@ -94,6 +99,9 @@ pub struct Calculator {
     program: Program,
     program_mode: bool,
     show_memory: bool,
+    run: RunState,
+    returns: ReturnStack,
+    end_after_pause: bool,
 }
 
 /// The shape of [`Calculator`] before the shared register pool is checked.
@@ -112,6 +120,9 @@ struct CalculatorRepr {
     program: Program,
     program_mode: bool,
     show_memory: bool,
+    run: RunState,
+    returns: ReturnStack,
+    end_after_pause: bool,
 }
 
 #[cfg(feature = "serde")]
@@ -124,6 +135,27 @@ impl TryFrom<CalculatorRepr> for Calculator {
             return Err(format!(
                 "data registers up to R{dd} and {pp} program registers do not fit in the pool"
             ));
+        }
+        let last_return = v.program.len() + 1;
+        if let Some(line) = v
+            .returns
+            .lines()
+            .iter()
+            .find(|&&l| l == 0 || l > last_return)
+        {
+            return Err(format!(
+                "return line {line} is outside the program of {} lines",
+                v.program.len()
+            ));
+        }
+        if v.run != RunState::Stopped && (v.program_mode || v.error.is_some()) {
+            return Err(format!(
+                "a program cannot be {:?} in program mode or with an error showing",
+                v.run
+            ));
+        }
+        if v.end_after_pause && v.run != RunState::Paused {
+            return Err("end_after_pause is set but the program is not paused".to_string());
         }
         Ok(Calculator {
             stack: v.stack,
@@ -138,6 +170,9 @@ impl TryFrom<CalculatorRepr> for Calculator {
             program: v.program,
             program_mode: v.program_mode,
             show_memory: v.show_memory,
+            run: v.run,
+            returns: v.returns,
+            end_after_pause: v.end_after_pause,
         })
     }
 }
@@ -160,10 +195,19 @@ impl Calculator {
     /// instead of clearing the overflow flag. MEM shows the memory status until the next
     /// key, which then runs normally.
     ///
+    /// While a program is running or paused ([`Calculator::run_state`]), any key halts it
+    /// and does nothing else.
+    ///
     /// While an error is displayed, the next key only clears the error and is not
     /// executed. Errors in the executed operation show as `Error N` and leave the stack
     /// and registers unchanged.
     pub fn press(&mut self, key: Key) {
+        if self.run != RunState::Stopped {
+            // A key halts a running or paused program and is otherwise ignored.
+            self.stop();
+            self.parser.reset();
+            return;
+        }
         self.show_memory = false;
         if key == Key::On {
             self.flags.set_overflow(false);
@@ -181,7 +225,7 @@ impl Calculator {
             return;
         }
         if let Some(op) = self.parser.feed(key)
-            && let Err(e) = self.execute(op)
+            && let Err(e) = self.press_op(op)
         {
             self.error = Some(e);
         }
@@ -206,6 +250,8 @@ impl Calculator {
     pub fn display(&self) -> Display {
         let text = if let Some(e) = self.error {
             format!("Error {}", e.number())
+        } else if self.run == RunState::Running {
+            "running".to_string()
         } else if self.show_memory {
             self.memory_status().to_string()
         } else if self.program_mode {
@@ -221,6 +267,7 @@ impl Calculator {
             text,
             blinking: self.flags.overflow(),
             annunciators: Annunciators {
+                user: self.parser.user_mode(),
                 f: prefix == Prefix::F || self.parser.awaiting_gold_argument(),
                 g: prefix == Prefix::G,
                 rad: self.angle == AngleMode::Rad,
@@ -317,7 +364,7 @@ impl Calculator {
     }
 
     /// The current program line, from 0 (line 000, the top of memory) to the number of
-    /// lines.
+    /// lines. In Run mode this is the line that runs next (line 000 runs line 001).
     pub fn current_line(&self) -> usize {
         self.program.current()
     }
@@ -372,21 +419,22 @@ impl Calculator {
 
     /// Runs one op and then sets the stack-lift flag as [`Op::lift_effect`] says.
     ///
+    /// Returns whether a program should skip its next line: a test that is false, or
+    /// ISG or DSE meeting their condition. The branching ops, `R/S` and `PSE` do nothing
+    /// here; [`Calculator::press_op`] and the executor act on them.
+    ///
     /// While a number is still being keyed in after the op, the flag is left as it is.
     /// On error, only the entry state and flag 9 (if the ended entry overflowed) have
     /// changed.
-    fn execute(&mut self, op: Op) -> Result<(), Error> {
+    fn execute(&mut self, op: Op) -> Result<bool, Error> {
         if self.program_mode && op != Op::ProgramMode {
-            return self.edit_program(op);
+            return self.edit_program(op).map(|()| false);
         }
         let lift_before = self.stack.lift_enabled();
-        if op.terminates_entry()
-            && let Some(entry) = self.entry.take()
-            && entry.value_checked().overflow
-        {
-            self.flags.set_overflow(true);
+        if op.terminates_entry() {
+            self.end_entry();
         }
-        self.apply(op)?;
+        let skip = self.apply(op)?;
         if self.entry.is_none() {
             let lift = match op.lift_effect() {
                 LiftEffect::Enable => true,
@@ -395,14 +443,24 @@ impl Calculator {
             };
             self.stack.set_lift(lift);
         }
-        Ok(())
+        Ok(skip)
+    }
+
+    /// Ends the number being keyed in, setting flag 9 if it overflowed.
+    fn end_entry(&mut self) {
+        if let Some(entry) = self.entry.take()
+            && entry.value_checked().overflow
+        {
+            self.flags.set_overflow(true);
+        }
     }
 
     /// Performs the effect of an op on the stack, registers, flags and settings.
     ///
     /// Apart from [`Stack::push`] enabling stack lift when it puts a number in X, it leaves
     /// the lift flag to [`Calculator::execute`], which sets it from [`Op::lift_effect`].
-    fn apply(&mut self, op: Op) -> Result<(), Error> {
+    fn apply(&mut self, op: Op) -> Result<bool, Error> {
+        let mut skip = false;
         match op {
             Op::Digit(d) => self.edit_entry(|e| e.digit(d)),
             Op::DecimalPoint => self.edit_entry(Entry::point),
@@ -464,12 +522,8 @@ impl Calculator {
                 self.memory.write(slot, self.stack.x())?;
                 self.stack.set_x(value);
             }
-            Op::Isg(reg) => {
-                self.loop_step(reg, true)?;
-            }
-            Op::Dse(reg) => {
-                self.loop_step(reg, false)?;
-            }
+            Op::Isg(reg) => skip = self.loop_step(reg, true)?,
+            Op::Dse(reg) => skip = self.loop_step(reg, false)?,
             Op::SetFlag(flag) => {
                 let n = self.flag_number(flag)?;
                 self.flags.put(n, true)?;
@@ -478,9 +532,8 @@ impl Calculator {
                 let n = self.flag_number(flag)?;
                 self.flags.put(n, false)?;
             }
-            Op::TestFlag(flag) => {
-                self.flag_is_set(flag)?;
-            }
+            Op::TestFlag(flag) => skip = !self.flag_is_set(flag)?,
+            Op::Test(test) => skip = !test.holds(self.stack.x(), self.stack.y()),
             Op::DimRegisters => {
                 let x = self.stack.x().trunc();
                 let dd = if x.is_negative() || x.is_zero() {
@@ -514,20 +567,26 @@ impl Calculator {
                     FormatKind::Eng => Notation::Eng(digits),
                 };
             }
-            Op::GotoLine(n) => self.program.go_to(usize::from(n))?,
+            Op::GotoLine(n) => {
+                self.program.go_to(usize::from(n))?;
+                self.returns.clear();
+            }
             Op::ProgramMode => self.program_mode = !self.program_mode,
             Op::BackStep => self.program.step_back(),
             Op::MemoryStatus => self.show_memory = true,
-            Op::ClearProgram => self.program.rewind(),
+            Op::ClearProgram => {
+                self.program.rewind();
+                self.returns.clear();
+            }
+            Op::UserMode => self.parser.toggle_user(),
+            // Branching, stopping and pausing are done by `press_op` and the executor.
             Op::Label(_)
             | Op::Gto(_)
             | Op::Gsb(_)
             | Op::Rtn
             | Op::RunStop
             | Op::Pause
-            | Op::Test(_)
-            | Op::SingleStep
-            | Op::UserMode => {}
+            | Op::SingleStep => {}
             Op::ClearReg => {
                 self.memory.clear();
             }
@@ -576,12 +635,13 @@ impl Calculator {
             Op::RclRandom => self.stack.push(self.rng.current()),
             Op::Stat(s) => self.statistics(s)?,
         }
-        Ok(())
+        Ok(skip)
     }
 
     /// Handles an op in program mode: records a programmable one as a new line after the
     /// current line, and runs the editing keys. Neither the stack, the registers, the
-    /// flags nor the stack-lift flag change. On error nothing has changed.
+    /// flags nor the stack-lift flag change. Changing a line, or moving with
+    /// `GTO CHS nnn`, empties the return stack. On error nothing has changed.
     ///
     /// # Errors
     ///
@@ -589,18 +649,29 @@ impl Calculator {
     /// registers, or if `GTO CHS nnn` names a line that does not exist.
     fn edit_program(&mut self, op: Op) -> Result<(), Error> {
         match op {
-            Op::Backspace => self.program.delete(),
+            Op::Backspace => {
+                self.program.delete();
+                self.returns.clear();
+            }
             Op::SingleStep => self.program.step_forward(),
             Op::BackStep => self.program.step_back(),
-            Op::GotoLine(n) => self.program.go_to(usize::from(n))?,
-            Op::ClearProgram => self.program.clear(),
+            Op::GotoLine(n) => {
+                self.program.go_to(usize::from(n))?;
+                self.returns.clear();
+            }
+            Op::ClearProgram => {
+                self.program.clear();
+                self.returns.clear();
+            }
             Op::MemoryStatus => self.show_memory = true,
+            Op::UserMode => self.parser.toggle_user(),
             op if op.is_programmable() => {
                 let pp = self.program.registers_with(usize::from(op.bytes()));
                 if memory::uncommitted_registers(self.memory.highest(), pp).is_none() {
                     return Err(Error::ImproperLine);
                 }
                 self.program.insert(op);
+                self.returns.clear();
             }
             _ => {}
         }
