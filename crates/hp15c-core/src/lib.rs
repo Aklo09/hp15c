@@ -9,13 +9,16 @@
 //! 3. [`Calculator`] executes the `Op` on its stack, registers and flags.
 //!
 //! It supports number entry, the stack, the four arithmetic operations,
-//! storage registers, FIX/SCI/ENG display and the DEG/RAD/GRAD mode setting.
+//! storage registers, FIX/SCI/ENG display, the DEG/RAD/GRAD mode setting, and the
+//! scientific, conversion, probability and statistics functions. The functions
+//! themselves live in [`math`] and do not depend on [`Calculator`].
 
 pub mod display;
 pub mod entry;
 pub mod error;
 pub mod flags;
 pub mod keys;
+pub mod math;
 pub mod memory;
 pub mod number;
 pub mod op;
@@ -27,11 +30,14 @@ pub use error::Error;
 pub use keys::{Key, ParseKeyError};
 pub use memory::Reg;
 pub use number::Real;
-pub use op::{AngleMode, ArithOp, Op};
+pub use op::{AngleMode, ArithOp, DyadicFn, MonadicFn, Op, StatFn};
 
 use entry::Entry;
 use flags::Flags;
+use math::prob::Rng;
+use math::stats::Sums;
 use memory::Memory;
+use number::Arith;
 use parser::{Parser, Prefix};
 use stack::Stack;
 
@@ -73,6 +79,7 @@ pub struct Calculator {
     notation: Notation,
     angle: AngleMode,
     error: Option<Error>,
+    rng: Rng,
 }
 
 impl Calculator {
@@ -138,7 +145,7 @@ impl Calculator {
             text,
             blinking: self.flags.overflow(),
             annunciators: Annunciators {
-                f: prefix == Prefix::F,
+                f: prefix == Prefix::F || self.parser.awaiting_gold_argument(),
                 g: prefix == Prefix::G,
                 rad: self.angle == AngleMode::Rad,
                 grad: self.angle == AngleMode::Grad,
@@ -268,8 +275,100 @@ impl Calculator {
             Op::Sci(n) => self.notation = Notation::Sci(n),
             Op::Eng(n) => self.notation = Notation::Eng(n),
             Op::SetAngle(mode) => self.angle = mode,
+            Op::Monadic(f) => {
+                let result = math::monadic(f, self.stack.x(), self.angle, self.notation)?;
+                let value = self.checked(result);
+                self.stack.unary_result(value);
+            }
+            Op::Dyadic(f) => {
+                let result = math::dyadic(f, self.stack.y(), self.stack.x())?;
+                let value = self.checked(result);
+                self.stack.binary_result(value);
+            }
+            Op::Percent => {
+                let result = math::sci::percent(self.stack.y(), self.stack.x());
+                let value = self.checked(result);
+                self.stack.unary_result(value);
+            }
+            Op::DeltaPercent => {
+                let result = math::sci::percent_change(self.stack.y(), self.stack.x())?;
+                let value = self.checked(result);
+                self.stack.unary_result(value);
+            }
+            Op::ToPolar => {
+                let (x, y) = (self.stack.x(), self.stack.y());
+                let (r, theta) = math::conv::to_polar(x, y, self.angle)?;
+                let (r, theta) = (self.checked(r), self.checked(theta));
+                self.stack.pair_result(r, theta);
+            }
+            Op::ToRect => {
+                let (r, theta) = (self.stack.x(), self.stack.y());
+                let (x, y) = math::conv::to_rect(r, theta, self.angle)?;
+                let (x, y) = (self.checked(x), self.checked(y));
+                self.stack.pair_result(x, y);
+            }
+            Op::Pi => self.stack.push(math::sci::pi()),
+            Op::Random => {
+                let value = self.rng.next_value();
+                self.stack.push(value);
+            }
+            Op::StoRandom => self.rng.reseed(self.stack.x()),
+            Op::RclRandom => self.stack.push(self.rng.current()),
+            Op::Stat(s) => self.statistics(s)?,
         }
         Ok(())
+    }
+
+    /// Runs a statistics operation on R2 to R7. On error nothing has changed.
+    fn statistics(&mut self, op: StatFn) -> Result<(), Error> {
+        let sums = Sums::from_array(self.memory.statistics());
+        let (x, y) = (self.stack.x(), self.stack.y());
+        match op {
+            StatFn::Add | StatFn::Remove => {
+                let out = if op == StatFn::Add {
+                    sums.add(x, y)
+                } else {
+                    sums.remove(x, y)
+                };
+                self.flags
+                    .set_overflow(self.flags.overflow() || out.overflow);
+                self.memory.set_statistics(out.value.to_array());
+                self.stack.sigma_result(out.value.n);
+            }
+            StatFn::Clear => {
+                self.memory.set_statistics([Real::ZERO; memory::STAT_COUNT]);
+                self.stack.clear_stack();
+            }
+            StatFn::Mean | StatFn::StdDev | StatFn::LinearRegression => {
+                let out = match op {
+                    StatFn::Mean => sums.mean()?,
+                    StatFn::StdDev => sums.std_dev()?,
+                    _ => sums.regression()?,
+                };
+                self.flags
+                    .set_overflow(self.flags.overflow() || out.overflow);
+                // The first value of the pair ends in X, the second in Y.
+                let (first, second) = out.value;
+                self.stack.push(second);
+                self.stack.push(first);
+            }
+            StatFn::Estimate => {
+                let out = sums.estimate(x)?;
+                self.flags
+                    .set_overflow(self.flags.overflow() || out.overflow);
+                let (yhat, r) = out.value;
+                self.stack.estimate_result(yhat, r);
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns the value of `result`, setting flag 9 if it overflowed.
+    fn checked(&mut self, result: Arith) -> Real {
+        if result.overflow {
+            self.flags.set_overflow(true);
+        }
+        result.value
     }
 
     /// Applies an edit to the number being keyed in, starting a new entry (with stack

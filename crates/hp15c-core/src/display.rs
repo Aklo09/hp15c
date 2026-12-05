@@ -100,23 +100,29 @@ fn exponent_text(e: i32) -> String {
     format!("{}{:02}", if e < 0 { "-" } else { "" }, e.unsigned_abs())
 }
 
-/// FIX format, or `None` when the number must be shown in SCI instead.
-fn fix(x: Real, n: u8) -> Option<String> {
-    let n = u32::from(n.min(9));
-    if x.is_zero() {
-        return Some(format!("0.{}", "0".repeat(usize::try_from(n).ok()?)));
-    }
+/// For FIX `n`: the number of decimals shown and `|x|` rounded to them as an integer, or
+/// `None` when the number must be shown in SCI instead.
+fn fix_scaled(x: Real, n: u8) -> Option<(u32, u128)> {
     let e = i32::from(x.exponent());
     if e >= 10 {
         return None;
     }
     // Digits left of the point (a lone leading zero counts as one); the display holds 10.
     let int_digits = u32::try_from(e + 1).unwrap_or(1).max(1);
-    let decimals = n.min(10 - int_digits);
+    let decimals = u32::from(n.min(9)).min(10 - int_digits);
     let scaled = x.round_to_decimals(decimals)?;
     if scaled == 0 {
         return None;
     }
+    Some((decimals, scaled))
+}
+
+/// FIX format, or `None` when the number must be shown in SCI instead.
+fn fix(x: Real, n: u8) -> Option<String> {
+    if x.is_zero() {
+        return Some(format!("0.{}", "0".repeat(usize::from(n.min(9)))));
+    }
+    let (decimals, scaled) = fix_scaled(x, n)?;
     let decimals = usize::try_from(decimals).ok()?;
     let text = format!("{scaled:0>width$}", width = decimals + 1);
     if text.len() > decimals + 10 {
@@ -129,6 +135,44 @@ fn fix(x: Real, n: u8) -> Option<String> {
         group_thousands(int_part),
         frac_part
     ))
+}
+
+/// Rounds `x` to the value the display shows for `notation`, as RND does.
+///
+/// FIX `n` rounds to `n` decimals (fewer when the integer part leaves no room, as the
+/// display does). SCI `n` and ENG `n` round to `n + 1` significant digits. A FIX
+/// number that the display shows in scientific form is rounded like SCI `n`.
+///
+/// ```
+/// use hp15c_core::display::{round_to_notation, Notation};
+/// use hp15c_core::number::Real;
+///
+/// let x = Real::from_scaled(false, 123456789, -4); // 12345.6789
+/// assert_eq!(round_to_notation(x, Notation::Fix(2)).to_string(), "1.234568000E4");
+/// assert_eq!(round_to_notation(x, Notation::Sci(2)).to_string(), "1.230000000E4");
+/// ```
+pub fn round_to_notation(x: Real, notation: Notation) -> Real {
+    if x.is_zero() {
+        return x;
+    }
+    let rounded = match notation {
+        Notation::Fix(n) => match fix_scaled(x, n) {
+            Some((decimals, scaled)) => u64::try_from(scaled).ok().map(|m| {
+                Real::from_scaled(x.is_negative(), m, -i32::try_from(decimals).unwrap_or(0))
+            }),
+            None => round_significant(x, n),
+        },
+        Notation::Sci(n) | Notation::Eng(n) => round_significant(x, n),
+    };
+    rounded.unwrap_or(x)
+}
+
+/// Rounds to `n + 1` significant digits.
+fn round_significant(x: Real, n: u8) -> Option<Real> {
+    let sig = u32::from(n.min(9)) + 1;
+    let (q, e) = x.round_sig(sig);
+    let scale = e - i32::try_from(sig).ok()? + 1;
+    Some(Real::from_scaled(x.is_negative(), q, scale))
 }
 
 /// Digits of the mantissa as text, padded with zeros on the right to `width`.
@@ -203,6 +247,33 @@ mod tests {
             format_real(r(false, 99_999_999_995, -1), Notation::Fix(0)),
             "1. 10"
         );
+    }
+
+    #[test]
+    fn rounding_matches_display() {
+        let x = r(false, 123456789, -4); // 12345.6789
+        assert_eq!(
+            round_to_notation(x, Notation::Fix(2)),
+            r(false, 1234568, -2)
+        );
+        assert_eq!(round_to_notation(x, Notation::Fix(0)), r(false, 12346, 0));
+        assert_eq!(round_to_notation(x, Notation::Sci(2)), r(false, 123, 2));
+        assert_eq!(round_to_notation(x, Notation::Eng(1)), r(false, 12, 3));
+        assert_eq!(
+            round_to_notation(r(true, 25, -1), Notation::Fix(0)),
+            r(true, 3, 0)
+        );
+        // Too small for FIX: shown, and so rounded, as SCI.
+        assert_eq!(
+            round_to_notation(r(false, 123456, -10), Notation::Fix(4)),
+            r(false, 12346, -9)
+        );
+        // A carry moves the exponent.
+        assert_eq!(
+            round_to_notation(r(false, 99996, -4), Notation::Sci(3)),
+            r(false, 1, 1)
+        );
+        assert_eq!(round_to_notation(Real::ZERO, Notation::Sci(3)), Real::ZERO);
     }
 
     #[test]

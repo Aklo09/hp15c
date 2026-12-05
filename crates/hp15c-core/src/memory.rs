@@ -7,6 +7,9 @@ use std::fmt;
 /// Number of directly addressable registers: R0 to R9 and R.0 to R.9.
 const DIRECT_REGISTERS: usize = 20;
 
+/// Number of statistics registers (R2 to R7).
+pub const STAT_COUNT: usize = 6;
+
 /// A register address: `R0` to `R9`, `R.0` to `R.9`, or the index register I.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -114,6 +117,19 @@ impl Memory {
         Ok(())
     }
 
+    /// The statistics registers R2 to R7 (n, Σx, Σx², Σy, Σy², Σxy), in that order.
+    pub fn statistics(&self) -> [Real; STAT_COUNT] {
+        let [_, _, r2, r3, r4, r5, r6, r7, ..] = self.registers;
+        [r2, r3, r4, r5, r6, r7]
+    }
+
+    /// Overwrites the statistics registers R2 to R7.
+    pub fn set_statistics(&mut self, values: [Real; STAT_COUNT]) {
+        let [_, _, r2, r3, r4, r5, r6, r7, ..] = &mut self.registers;
+        let [n, sx, sx2, sy, sy2, sxy] = values;
+        (*r2, *r3, *r4, *r5, *r6, *r7) = (n, sx, sx2, sy, sy2, sxy);
+    }
+
     /// The index register I.
     pub fn index_register(&self) -> Real {
         self.index
@@ -148,8 +164,32 @@ mod tests {
         assert_eq!(m.get(reg).unwrap(), v);
         m.set(Reg::I, v).unwrap();
         assert_eq!(m.index_register(), v);
+        let mut stats = [Real::ZERO; STAT_COUNT];
+        stats[0] = v;
+        stats[5] = v;
+        m.set_statistics(stats);
+        assert_eq!(m.get(Reg::numbered(2).unwrap()).unwrap(), v);
+        assert_eq!(m.get(Reg::numbered(7).unwrap()).unwrap(), v);
+        assert_eq!(m.statistics(), stats);
         m.clear();
         assert_eq!(m.index_register(), Real::ZERO);
         assert_eq!(m.get(reg).unwrap(), Real::ZERO);
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn deserialize_rejects_invalid_register() {
+        assert_eq!(serde_json::from_str::<Reg>("20").unwrap(), Reg::I);
+        assert_eq!(
+            serde_json::from_str::<Reg>("19").unwrap(),
+            Reg::dotted(9).unwrap()
+        );
+        assert!(serde_json::from_str::<Reg>("21").is_err());
+        assert!(serde_json::from_str::<Reg>("255").is_err());
+        let json = serde_json::to_string(&Reg::numbered(4).unwrap()).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Reg>(&json).unwrap(),
+            Reg::numbered(4).unwrap()
+        );
     }
 }

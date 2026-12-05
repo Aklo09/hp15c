@@ -1,6 +1,7 @@
 //! The calculator's 10-significant-digit decimal number.
 
 use crate::error::Error;
+use std::cmp::Ordering;
 use std::fmt;
 
 const MANTISSA_MIN: u64 = 1_000_000_000;
@@ -72,10 +73,13 @@ impl TryFrom<RealRepr> for Real {
 }
 
 /// The result of an arithmetic operation together with its overflow status.
+///
+/// `T` is `Real` for a single number; operations with several results use a tuple or
+/// another type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Arith {
+pub struct Arith<T = Real> {
     /// The rounded (and, on overflow, clamped) result.
-    pub value: Real,
+    pub value: T,
     /// `true` if the exact result exceeded `9.999999999E99` in magnitude. The caller
     /// sets flag 9 in that case.
     pub overflow: bool,
@@ -166,6 +170,13 @@ impl Real {
         exponent: 0,
     };
 
+    /// One.
+    pub const ONE: Real = Real {
+        negative: false,
+        mantissa: MANTISSA_MIN,
+        exponent: 0,
+    };
+
     /// Builds `±magnitude × 10^exp10`, rounded to 10 digits.
     ///
     /// Values above `9.999999999E99` clamp to it; values below `1E-99` become zero.
@@ -177,6 +188,14 @@ impl Real {
     /// Like [`Real::from_scaled`], but also reports whether the value overflowed.
     pub fn from_scaled_checked(negative: bool, magnitude: u64, exp10: i32) -> Arith {
         normalize(negative, u128::from(magnitude), exp10)
+    }
+
+    /// Like [`Real::from_scaled_checked`] for a magnitude of up to 128 bits.
+    ///
+    /// Intermediate results of exact integer algorithms (products, quotients) use this
+    /// to round once at the end.
+    pub fn from_wide(negative: bool, magnitude: u128, exp10: i32) -> Arith {
+        normalize(negative, magnitude, exp10)
     }
 
     /// Converts a binary float, rounding to 10 significant digits.
@@ -245,6 +264,52 @@ impl Real {
     /// The 10 mantissa digits as text, for example `"6666666667"`. Zero gives ten zeros.
     pub fn digits(self) -> String {
         format!("{:010}", self.mantissa)
+    }
+
+    /// The magnitude.
+    pub fn abs(self) -> Real {
+        Real {
+            negative: false,
+            ..self
+        }
+    }
+
+    /// The integer part, truncating toward zero: `-3.7` gives `-3`, `-0.5` gives `0`.
+    pub fn trunc(self) -> Real {
+        let e = i32::from(self.exponent);
+        if self.is_zero() || e >= 9 {
+            return self;
+        }
+        if e < 0 {
+            return Real::ZERO;
+        }
+        let q = self.mantissa / 10u64.saturating_pow(u32::try_from(9 - e).unwrap_or(0));
+        Real::from_scaled(self.negative, q, 0)
+    }
+
+    /// The fractional part with the sign of `self`, exactly: `-3.7` gives `-0.7`.
+    pub fn fract(self) -> Real {
+        self.minus(self.trunc()).value
+    }
+
+    /// `true` if the value has no fractional part (zero counts).
+    pub fn is_integer(self) -> bool {
+        self.fract().is_zero()
+    }
+
+    /// The magnitude as an integer, if the value is an integer below `10^10`.
+    ///
+    /// Returns `None` for non-integers and for integers of 11 or more digits. The sign
+    /// is ignored; check [`Real::is_negative`] separately.
+    pub fn to_integer(self) -> Option<u64> {
+        if !self.is_integer() || self.exponent > 9 {
+            return None;
+        }
+        if self.is_zero() {
+            return Some(0);
+        }
+        let shift = u32::try_from(9 - i32::from(self.exponent)).ok()?;
+        Some(self.mantissa / 10u64.saturating_pow(shift))
     }
 
     /// The value with its sign flipped. Zero stays zero.
@@ -403,6 +468,33 @@ impl Real {
     }
 }
 
+impl Ord for Real {
+    /// Orders by numeric value.
+    fn cmp(&self, other: &Real) -> Ordering {
+        let rank = |r: &Real| match (r.is_zero(), r.negative) {
+            (true, _) => 0,
+            (false, false) => 1,
+            (false, true) => -1,
+        };
+        let (a, b) = (rank(self), rank(other));
+        if a != b || a == 0 {
+            return a.cmp(&b);
+        }
+        let magnitude = (self.exponent, self.mantissa).cmp(&(other.exponent, other.mantissa));
+        if self.negative {
+            magnitude.reverse()
+        } else {
+            magnitude
+        }
+    }
+}
+
+impl PartialOrd for Real {
+    fn partial_cmp(&self, other: &Real) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 impl fmt::Display for Real {
     /// Formats as `-1.234567890E5`: all 10 digits, with no grouping or rounding.
     /// Zero formats as `0`.
@@ -518,6 +610,38 @@ mod tests {
         assert_eq!(y.round_to_decimals(0), Some(3));
         assert_eq!(r(false, 4, -5).round_to_decimals(4), Some(0));
         assert_eq!(r(false, 9_999_999_999, 99).round_sig(4), (9999, 99));
+    }
+
+    #[test]
+    fn integer_helpers() {
+        let x = r(true, 37, -1); // -3.7
+        assert_eq!(x.trunc(), r(true, 3, 0));
+        assert_eq!(x.fract(), r(true, 7, -1));
+        assert_eq!(r(true, 5, -1).trunc(), Real::ZERO);
+        assert_eq!(r(false, 12, 20).trunc(), r(false, 12, 20));
+        assert!(r(false, 4, 0).is_integer() && !x.is_integer());
+        assert_eq!(r(true, 42, 0).to_integer(), Some(42));
+        assert_eq!(r(false, 9_999_999_999, 0).to_integer(), Some(9_999_999_999));
+        assert_eq!(r(false, 1, 10).to_integer(), None);
+        assert_eq!(x.to_integer(), None);
+        assert_eq!(Real::ZERO.to_integer(), Some(0));
+        assert_eq!(x.abs(), r(false, 37, -1));
+    }
+
+    #[test]
+    fn ordering() {
+        let vals = [
+            r(true, 2, 0),
+            r(true, 1, -5),
+            Real::ZERO,
+            r(false, 1, -5),
+            r(false, 2, 0),
+        ];
+        for (i, a) in vals.iter().enumerate() {
+            for (j, b) in vals.iter().enumerate() {
+                assert_eq!(a.cmp(b), i.cmp(&j), "{a} vs {b}");
+            }
+        }
     }
 
     #[test]
