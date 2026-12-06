@@ -503,12 +503,15 @@ impl Real {
     /// Rounds to `sig` significant digits (clamped to 1..=10), half away from zero.
     ///
     /// Returns the digits as an integer with exactly `sig` digits, and the exponent of
-    /// the leading digit. A carry such as 9.99 to 10.0 raises the exponent; a carry past
-    /// `E99` clamps to all nines at `E99`. Zero gives `(0, 0)`. Display formatting uses
-    /// this.
-    pub fn round_sig(self, sig: u32) -> (u64, i32) {
+    /// the leading digit. A carry such as 9.99 to 10.0 raises the exponent. Zero gives
+    /// `Some((0, 0))`.
+    ///
+    /// Returns `None` when the carry would pass `E99`, because the rounded value is not
+    /// a number. The display then shows the digits unrounded and RND leaves the value
+    /// unchanged.
+    pub fn round_sig(self, sig: u32) -> Option<(u64, i32)> {
         if self.is_zero() {
-            return (0, 0);
+            return Some((0, 0));
         }
         let sig = sig.clamp(1, 10);
         let p = 10u64.saturating_pow(10 - sig);
@@ -523,11 +526,10 @@ impl Real {
             q = top / 10;
             e += 1;
             if e > i32::from(EXPONENT_MAX) {
-                q = top - 1;
-                e = i32::from(EXPONENT_MAX);
+                return None;
             }
         }
-        (q, e)
+        Some((q, e))
     }
 
     /// Rounds the magnitude to `decimals` places and returns it as an integer, that is
@@ -684,12 +686,20 @@ mod tests {
     #[test]
     fn rounding_helpers() {
         let x = r(false, 9_999_999_999, -5); // 99999.99999
-        assert_eq!(x.round_sig(3), (100, 5));
+        assert_eq!(x.round_sig(3), Some((100, 5)));
         assert_eq!(x.round_to_decimals(2), Some(10_000_000));
         let y = r(false, 25, -1); // 2.5
         assert_eq!(y.round_to_decimals(0), Some(3));
         assert_eq!(r(false, 4, -5).round_to_decimals(4), Some(0));
-        assert_eq!(r(false, 9_999_999_999, 99).round_sig(4), (9999, 99));
+        // No carry past E99 here, but 9.99996E99 to four digits would carry.
+        assert_eq!(
+            r(false, 9_999_999_999, 99).round_sig(10),
+            Some((9_999_999_999, 99))
+        );
+        assert_eq!(r(false, 9_999_999_999, 99).round_sig(4), None);
+        assert_eq!(r(false, 999_996, 94).round_sig(5), None);
+        assert_eq!(r(false, 999_994, 94).round_sig(5), Some((99_999, 99)));
+        assert_eq!(Real::ZERO.round_sig(4), Some((0, 0)));
     }
 
     #[test]

@@ -3,11 +3,11 @@
 ## Emulator
 
 Check these against a real HP-15C or the Owner's Handbook (see [reference.md](reference.md)):
-- RAN# generator constants and the STO RAN# seed rule.
-- Overflow shown in FIX 4 (`9.9999 99`).
-- tan at 90°: overflow, or something else.
-- →H.MS showing 60 seconds.
-- Digit entry: whether EEX after more than 7 typed digits shows them all.
+- Rounding past E99 in SCI and ENG: whether the display and RND behave as in FIX 4.
+- tan at the poles other than ±90°: ±270° and ±100 grad.
+- →H.MS for negative x, x below 1 and very large x.
+- Imaginary LASTx after `f I` when complex mode was already on.
+- Digit entry: what EEX shows with two or more digits before the decimal point (`123.4567891 EEX`, `12345678 EEX`) and with leading zeros after it (`.00000001 EEX`).
 - Digit entry: whether f CLEAR PREFIX ends it.
 - Whether the HYP prefix lights an annunciator.
 - ISG and DSE on a negative control number with a zero integer part, such as −0.00501.

@@ -323,7 +323,8 @@ fn overflow_clamps_and_sets_flag_9() {
         ("1 0 0 0 f 0", false),
         ("9 0 TAN", false),
         ("2 7 0 TAN", false),
-        ("9 0 CHS TAN", true),
+        // Measured on an original HP-15C (issue 14): a positive overflow, not negative.
+        ("9 0 CHS TAN", false),
         ("g 9 1 0 0 TAN", false),
         ("1 EEX 9 9 ENTER 1 EEX 9 9 *", false),
     ] {
@@ -339,10 +340,10 @@ fn overflow_clamps_and_sets_flag_9() {
     }
     // Overflow is not an error: the clamped number is shown and the calculator goes on.
     let mut calc = Calculator::new();
-    assert_display(&mut calc, "9 0 TAN", "9.9999 99");
+    assert_display(&mut calc, "9 0 TAN", "9.999999 99");
     assert!(calc.display().blinking);
     // `←` clears the blinking without changing X.
-    assert_display(&mut calc, "BSP", "9.9999 99");
+    assert_display(&mut calc, "BSP", "9.999999 99");
     assert!(!calc.display().blinking);
 }
 
@@ -449,7 +450,7 @@ fn random_number_sequence() {
 
 #[test]
 fn random_number_register() {
-    // STO RAN# takes the mantissa digits of |X|: 0.5 gives seed 5000000000, and
+    // STO RAN# of 0.5 gives seed 5000000000, and
     // (1574352261 × 5000000000 + 1017980433) mod 10^10 = 6017980433.
     let mut calc = Calculator::new();
     calc.press_keys("0 . 5 STO ENTER").unwrap();
@@ -717,4 +718,121 @@ fn stack_lift_effects_follow_appendix_b() {
     let mut calc = Calculator::new();
     calc.press_keys("5 ENTER 6 CHS 7").unwrap();
     assert_eq!((calc.x().to_f64(), calc.y().to_f64()), (-67.0, 5.0));
+}
+
+/// Owner's Handbook pp. 48-49: seed 0.5764, then RAN# gives 0.3422 and 0.2809, and
+/// `RCL RAN#` gives 0.2809. This also checks the generator constants.
+#[test]
+fn random_number_handbook_example() {
+    let mut calc = Calculator::new();
+    calc.press_keys(". 5 7 6 4 STO ENTER").unwrap();
+    assert_display(&mut calc, "f ENTER", "0.3422");
+    assert_display(&mut calc, "f ENTER", "0.2809");
+    assert_display(&mut calc, "RCL ENTER", "0.2809");
+}
+
+/// Measured on an original HP-15C (issue 5): a seed below 0.1 comes back unchanged.
+#[test]
+fn sto_random_keeps_a_seed_below_one_tenth() {
+    let mut calc = Calculator::new();
+    assert_display(&mut calc, ". 0 5 STO ENTER RCL ENTER", "0.0500");
+    assert_eq!(calc.x().to_f64(), 0.05);
+    assert_display(&mut calc, ". 5 STO ENTER RCL ENTER", "0.5000");
+    // 0.0123456789 keeps all ten decimals (the case of issue 16 stored as a seed).
+    let mut calc = Calculator::new();
+    calc.press_keys("1 . 2 3 4 5 6 7 8 9 1 EEX CHS 2 STO ENTER RCL ENTER")
+        .unwrap();
+    assert_eq!(calc.x().to_f64(), 0.0123456789);
+}
+
+/// Measured on an original HP-15C in FIX 4 (issue 15): a rounding carry past E99 is not
+/// rounded. The display shows the first seven mantissa digits, cut, and RND changes
+/// nothing. SCI and ENG apply the same rule, *unverified*.
+#[test]
+fn rounding_carry_past_e99_is_not_rounded() {
+    let mut calc = Calculator::new();
+    assert_display(&mut calc, "1 EEX 9 9 ENTER 1 0 *", "9.999999 99");
+    assert!(calc.display().blinking);
+    let mut calc = Calculator::new();
+    assert_display(&mut calc, "9 . 9 9 9 9 6 EEX 9 9", "9.99996 99");
+    assert!(!calc.display().blinking);
+    assert_display(&mut calc, "g x<>y", "9.999960 99");
+    assert_display(&mut calc, "ENTER", "9.999960 99");
+    assert!(!calc.display().blinking);
+    assert_eq!(calc.mantissa_digits(), "9999960000");
+    // In FIX 9 the overflow already showed `9.999999 99`.
+    let mut calc = Calculator::new();
+    assert_display(&mut calc, "f 7 9 1 EEX 9 9 ENTER 1 0 *", "9.999999 99");
+    assert!(calc.display().blinking);
+    // Unverified: SCI 2 and ENG 2.
+    let mut calc = Calculator::new();
+    assert_display(
+        &mut calc,
+        "f 8 2 9 . 9 9 9 9 6 EEX 9 9 ENTER",
+        "9.999960 99",
+    );
+    assert_display(&mut calc, "f 9 2", "9.999960 99");
+}
+
+/// Measured on an original HP-15C in FIX 9 (issue 13): →H.MS rounds to 10 digits after
+/// each of two passes.
+#[test]
+fn to_hms_matches_the_hardware() {
+    for (keys, expected) in [
+        ("f 7 9 1 . 9 9 9 9 9 9 9 9 9 f 2", "1.595999999"),
+        ("f 7 9 1 . 0 0 0 0 0 0 0 0 1 f 2", "1.000000001"),
+        ("f 7 9 1 . 0 0 0 0 0 0 0 0 2 f 2", "1.000000001"),
+        ("f 7 9 1 . 0 0 0 0 0 0 0 0 7 f 2", "1.000000002"),
+        ("f 7 9 7 . 2 5 0 0 0 0 0 1 8 f 2", "7.150000007"),
+    ] {
+        let mut calc = Calculator::new();
+        assert_display(&mut calc, keys, expected);
+    }
+}
+
+/// Measured on an original HP-15C in FIX 9 (issue 5): `STO RAN#` then `RCL RAN#`. Below 1
+/// the seed is the first ten decimals of |X|, cut and not rounded; from 1 up it is the
+/// mantissa digits as a fraction, with the exponent ignored; the sign is dropped.
+#[test]
+fn sto_random_seed_rule_matches_the_hardware() {
+    for (keys, text, digits) in [
+        (". 0 5", "0.050000000", "5000000000"),
+        ("1 2 . 5", "0.125000000", "1250000000"),
+        ("7", "0.700000000", "7000000000"),
+        ("3 . 5", "0.350000000", "3500000000"),
+        ("5 0", "0.500000000", "5000000000"),
+        ("5 0 0", "0.500000000", "5000000000"),
+        ("5 0 0 0", "0.500000000", "5000000000"),
+        ("5 EEX 2 0", "0.500000000", "5000000000"),
+        (". 2 5 CHS", "0.250000000", "2500000000"),
+        // 1.234567891E-2 and 1.234567896E-2 give the same seed: the extra digit is cut.
+        (
+            "1 . 2 3 4 5 6 7 8 9 1 EEX CHS 2",
+            "0.012345679",
+            "1234567890",
+        ),
+        (
+            "1 . 2 3 4 5 6 7 8 9 6 EEX CHS 2",
+            "0.012345679",
+            "1234567890",
+        ),
+    ] {
+        let mut calc = Calculator::new();
+        calc.press_keys("f 7 9").unwrap();
+        let all = format!("{keys} STO ENTER RCL ENTER");
+        assert_display(&mut calc, &all, text);
+        assert_eq!(calc.mantissa_digits(), digits, "{keys}");
+    }
+}
+
+/// Measured on an original HP-15C in FIX 9 (issue 5): the ten digits of the first three
+/// numbers after seed .5764, beyond the four digits the Handbook shows.
+#[test]
+fn random_number_generator_digits_match_the_hardware() {
+    let mut calc = Calculator::new();
+    calc.press_keys("f 7 9 . 5 7 6 4 STO ENTER").unwrap();
+    for digits in ["3421980433", "2809289446", "2131517839"] {
+        calc.press_keys("f ENTER").unwrap();
+        assert_eq!(calc.mantissa_digits(), digits);
+    }
 }

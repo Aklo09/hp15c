@@ -871,7 +871,9 @@ impl Calculator {
                 let place = self.resolve(reg)?;
                 let recalled = self.read_place(place)?.number()?;
                 let result = self.arith(a, self.stack.number_x()?, recalled)?;
-                self.stack.unary_result(result);
+                // Recall arithmetic does not save X in LASTx (measured on an original
+                // HP-15C, issue 11).
+                self.stack.set_x_value(Value::Number(result));
             }
             Op::Exchange(reg) => {
                 let place = self.resolve(reg)?;

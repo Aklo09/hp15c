@@ -28,6 +28,7 @@ Read this before changing number handling, stack behavior or display formatting.
 - **Register I** is STO/RCL followed by TAN, with or without `f`.
 - **A cancelled argument:** a key that is not valid after an instruction waiting for its argument (STO, RCL, GTO, LBL, FIX, HYP, SF and the others) cancels the instruction and is itself ignored: `RCL . SIN` does nothing, and the next key starts afresh. After `STO f` the only valid keys are TAN (I), COS ((i)), ENTER (RAN#), CHS (MATRIX), EEX (RESULT) and the A–E keys (`STO f √x` is STO A); after `RCL f`, SIN (DIM) as well. `STO g` and `RCL g` wait for a matrix letter or (i). After the `f` of any other pending instruction, CHS and EEX cancel it, so `GTO f CHS` is not GTO CHS.
 - **Ten digits at most,** and the leading 0 of a number keyed in from `.` counts as one: `.` followed by ten 9s keeps nine (0.999999999). Checked on a real HP-15C in SCI 9.
+- **EEX during entry:** once EEX is pressed, the display shows at most seven mantissa digits, cut, before the exponent: `1.234567891 EEX CHS 2` shows `1.234567 -02`. The number keeps every digit typed. Measured on a real HP-15C (issue #16). *Unverified: two or more digits before the decimal point, and leading zeros after it (`.00000001 EEX` shows `0.000000 00`).*
 - **`press_keys`** parses the whole sequence first, so an unknown mnemonic presses nothing.
 
 ## Display
@@ -35,18 +36,19 @@ Read this before changing number handling, stack behavior or display formatting.
 - **Text format:** the text has no leading blank for positive numbers. Commas group thousands. During entry the decimal point is always shown (`123.`). SCI and ENG are written as mantissa, one space, then the exponent: `1.2346 05`, `-1.2346 -05`.
 - **FIX** shows at most 10 digits, so a long integer part reduces the decimals. It switches to SCI for more than 10 integer digits, or when a non-zero value would round to all zeros.
 - **SCI 7–9** round to n+1 digits but show at most 6 decimals; the hidden digits are cut, not rounded again: 1.23456789 in SCI 9 shows `1.234567 00`. Checked on a real HP-15C.
-- **Overflow in FIX 4** shows `9.9999 99`: the rounding carry is clamped. *Unverified.*
+- **Rounding past E99:** when rounding a number to the display format would carry past 9.999999999E99, it is not rounded. The display shows the first seven mantissa digits, cut, and the exponent (9.99996E99 in FIX 4 shows `9.999960 99`, and an overflow shows `9.999999 99`), and RND leaves X unchanged. Measured in FIX 4 on a real HP-15C (issue #15); *SCI and ENG are unverified*.
 - **RND** rounds to exactly what the display shows.
 
 ## Functions
 
 - **x̄, s and L.R.** leave LASTx alone. ŷ,r, Σ+, Σ−, →P and →R set it.
+- **STO and RCL arithmetic** leave LASTx alone, as Appendix B p. 212 implies. RCL × was measured on a real HP-15C (issue #11).
 - **CLEAR Σ** zeroes R2–R7 and X, Y, Z, T, but not LASTx. It is neutral for stack lift.
 - **s** of identical values is 0, not an error.
-- **tan at an exact pole** (90°, 270°, 100 grad) overflows: positive for a positive angle, negative for a negative one. *Unverified.*
+- **tan at an exact pole** (±90°, ±270°, ±100 grad) overflows to +9.999999999E99 whatever the sign of the angle, and sets flag 9. Measured at 90° and −90° on a real HP-15C (issue #14); *the other poles are unverified*.
 - **Py,x and Cy,x** give Error 0 unless both arguments are integers in 0..10¹⁰ with x ≤ y.
-- **→H.MS** can show 60 seconds when rounding to 10 digits produces it (1.999999999 → 1.596000000). *Unverified.*
-- **RAN#** uses seed′ = (1574352261·seed + 1017980433) mod 10¹⁰, initial seed 0. STO RAN# takes the 10 mantissa digits of |X|. *Unverified constants.*
+- **→H.MS** works in two passes, each operation rounded to 10 digits: step(v) = int(v) + 0.6 × frac(v), and the result is step(step(|x|) × 100) ÷ 100 with the sign of x. This model reproduces five measurements on a real HP-15C (issue #13), such as 1.999999999 → 1.595999999; it is fitted to them, not taken from HP's routine. *Negative x, x below 1 and x too large for step(x) × 100 to fit in 10 digits are unverified.* →H is the exact result rounded once, which the hardware confirms.
+- **RAN#** uses seed′ = (1574352261·seed + 1017980433) mod 10¹⁰, initial seed 0; the example on Owner's Handbook pp. 48–49 and the hardware confirm the constants. STO RAN# drops the sign of x; below 1 the seed is the first ten decimals of |x|, cut, so `RCL RAN#` gives the number back (p. 48); from 1 up it is the ten mantissa digits as a fraction, the exponent ignored, so 12.5 and 5E20 give 0.125 and 0.5. Measured on a real HP-15C, as were the first three full 10-digit values from seed .5764 (issue #5).
 
 ## Programming
 
@@ -88,7 +90,7 @@ Read this before changing number handling, stack behavior or display formatting.
 ## Complex numbers
 
 - **Complex mode** is on exactly when flag 8 is set. SF 8, `f I` and Re⇄Im turn it on and create the imaginary stack (X, Y, Z, T and LASTx, all zero), which takes 5 registers from the pool; when 5 are not free the instruction is Error 10 and nothing changes (Owner's Handbook pp. 121 and 218). CF 8 discards the imaginary stack. The C annunciator shows complex mode.
-- **`I`** makes X = (real Y, real X), drops both stacks and duplicates T (pp. 122–123). LASTx takes both parts of the old X. *Unverified.* **Re⇄Im** swaps real and imaginary X only (p. 124). **`(i)`** shows imaginary X until the next key, which then runs normally, as MEM does; outside complex mode it is Error 3. *Unverified.*
+- **`I`** makes X = (real Y, real X), drops both stacks and duplicates T (pp. 122–123). LASTx and imaginary LASTx are unchanged, measured on a real HP-15C starting outside complex mode (issue #12). *With complex mode already on, unverified.* **Re⇄Im** swaps real and imaginary X only (p. 124). **`(i)`** shows imaginary X until the next key, which then runs normally, as MEM does; outside complex mode it is Error 3. *Unverified.*
 - **Both stacks move together:** lift, ENTER, x⇄y, R↓, R↑ and LASTx act on both (p. 131), functions that set LASTx save both parts, and a two-number function drops both. CHS, CLx, ←, STO and RCL act on the real part only (pp. 124–130).
 - **A new number zeroes imaginary X,** after the lift, unless the last nonneutral operation was ← or CLx (pp. 124 and 128). ← and CLx clear the pending zeroing rather than merely not setting it: that is the only rule that fits both the diagram on p. 126 (`← 4 ENTER 7` gives 7 + 0i) and the one on p. 127 (`Re⇄Im ← 9` keeps the imaginary part).
 - **Complex functions** (Owner's Handbook pp. 131–135; Advanced Functions Handbook pp. 59–62): + − × ÷ yˣ, √x, x², LN, LOG, eˣ, 10ˣ, 1/x, ABS, the trigonometric and hyperbolic functions and their inverses, →P and →R. Trigonometric functions use radians in complex mode; →P and →R convert X in place and use the angle mode, reducing the angle exactly so that 180° gives −r + 0i. Every other function uses the real parts and leaves the imaginary stack; one that drops the stack drops both stacks.

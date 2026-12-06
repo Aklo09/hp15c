@@ -251,13 +251,12 @@ impl Stack {
     }
 
     /// `I` (`f I`): the new X is (real Y, real X). Imaginary X takes the old real X and
-    /// real X takes the old real Y. Both stacks drop (Z→Y, T→Z, T kept). LASTx takes the
-    /// old X, both parts. Does nothing outside complex mode. The caller has checked that
+    /// real X takes the old real Y. Both stacks drop (Z→Y, T→Z, T kept). LASTx and imaginary
+    /// LASTx are unchanged (measured on an original HP-15C, issue 12). Does nothing
+    /// outside complex mode. The caller has checked that
     /// X is a number.
     pub(crate) fn combine_xy(&mut self) {
         let Some(i) = &mut self.imag else { return };
-        self.last_x = self.x;
-        i.last_x = i.x;
         i.x = self.x.number_or_zero();
         self.x = self.y;
         self.y = self.z;
@@ -610,12 +609,16 @@ mod tests {
         s.push(n(5));
         let i = s.imaginary().unwrap();
         assert_eq!((i.x(), i.y()), (n(0), n(0)));
+        let before_last_x = s.last_x();
+        let before_imag_last_x = s.imaginary().unwrap().last_x();
         // `I` builds (Y, X) and drops both stacks: real Y=3 is the new real X.
         s.combine_xy();
         assert_eq!((s.x(), s.y(), s.z(), s.t()), (n(4), n(3), n(2), n(2)));
         let i = s.imaginary().unwrap();
         assert_eq!((i.x(), i.last_x()), (n(5), n(0)));
-        assert_eq!(s.last_x(), n(5));
+        // LASTx is unchanged (measured on an original HP-15C, issue 12).
+        assert_eq!(s.last_x(), before_last_x);
+        assert_eq!(i.last_x(), before_imag_last_x);
         // Re-Im exchanges only the two X registers.
         s.swap_real_imaginary();
         assert_eq!((s.x(), s.imaginary().unwrap().x()), (n(5), n(4)));

@@ -93,4 +93,4 @@ The workflow is in `CLAUDE.md`. In short:
 4. At most two fix rounds, then bring what's left to the user.
 5. Commit only when the user asks.
 
-Verification is the default from the `rust-conventions` skill, plus `cargo test --all-features` for the `serde` feature.
+Verification is the default from the `rust-conventions` skill, which covers the `serde` feature (`--all-features`). CI (`.github/workflows/ci.yml`) runs the same checks on every pull request and push to `main`, and the tests on Rust 1.88, the minimum version.

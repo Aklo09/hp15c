@@ -2,6 +2,7 @@
 name = "hp15c-core"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
 description = "Core library of an HP-15C calculator emulator"
 license = "MIT"
 

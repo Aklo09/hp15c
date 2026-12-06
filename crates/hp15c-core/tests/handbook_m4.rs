@@ -1055,7 +1055,7 @@ fn overflow_sets_flag_9() {
     // (1E50 + 1E50i)² = 0 + 2E100i: the imaginary part clamps.
     assert_display(&mut c, "g sqrt", "0.0000");
     assert!(c.display().blinking);
-    assert_parts(&mut c, "0.0000", "9.9999 99");
+    assert_parts(&mut c, "0.0000", "9.999999 99");
 }
 
 /// The four conditional tests that work in the complex sense, and TEST 1 (x>0), which
@@ -1132,4 +1132,31 @@ fn complex_conditional_tests() {
     assert!(ran(none, ("5", "-3"), "f 1/x"));
     assert!(!ran(none, ("-5", "3"), "f 1/x"));
     assert!(!ran(none, ("0", "3"), "f 1/x"));
+}
+
+/// Measured on an original HP-15C in FIX 4, starting outside complex mode (issue 12):
+/// `f I` leaves LASTx alone.
+#[test]
+fn make_complex_leaves_last_x_alone() {
+    let mut c = Calculator::new();
+    assert_display(&mut c, "9 ENTER 1 +", "10.0000");
+    assert_display(&mut c, "2 ENTER 3 f TAN", "2.0000");
+    assert!(c.display().annunciators.complex);
+    assert_display(&mut c, "g ENTER", "1.0000");
+    assert_eq!(c.last_x().to_f64(), 1.0);
+}
+
+/// Unverified on hardware: with complex mode already on, `f I` leaves LASTx and
+/// imaginary LASTx alone too (issue 12).
+#[test]
+fn make_complex_leaves_imaginary_last_x_alone() {
+    let mut c = Calculator::new();
+    // (2 + 3i) + (4 + 5i): LASTx and imaginary LASTx take the old X, 4 + 5i.
+    c.press_keys("2 ENTER 3 f TAN 4 ENTER 5 f TAN +").unwrap();
+    let last_x = c.last_x();
+    let imag_last_x = c.imaginary_stack().unwrap().last_x();
+    assert_eq!((last_x.to_f64(), imag_last_x.to_f64()), (4.0, 5.0));
+    c.press_keys("6 ENTER 7 f TAN").unwrap();
+    assert_eq!(c.last_x(), last_x);
+    assert_eq!(c.imaginary_stack().unwrap().last_x(), imag_last_x);
 }

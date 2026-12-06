@@ -6,6 +6,9 @@ use crate::number::{Arith, Real};
 /// Most mantissa digits that can be keyed in; further digits are ignored.
 pub const MAX_DIGITS: usize = 10;
 
+/// Most mantissa digits the display shows beside the exponent while one is being keyed in.
+const EXPONENT_MANTISSA_DIGITS: usize = 7;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 struct ExponentEntry {
@@ -155,6 +158,15 @@ impl Entry {
 
     /// The display text: sign, mantissa with comma grouping and a decimal point, then
     /// the exponent after one space. Examples: `12,345.`, `1.23 05`, `-1.23 -05`.
+    ///
+    /// Once EEX has been pressed the display has room for seven mantissa digits beside
+    /// the exponent, so the digits after the seventh are left out, cut and not rounded:
+    /// `1.234567891` then EEX, CHS, 2 shows `1.234567 -02`. [`Entry::value`] keeps every
+    /// digit. Measured on an original HP-15C (issue 16). *Unverified* with two to
+    /// seven digits before the decimal point (`123.4567891` EEX shows `123.4567 00`), with
+    /// leading zeros (`.00000001` EEX shows `0.000000 00`), and when more than
+    /// seven digits precede the decimal point: this method then shows all of them and no
+    /// decimals.
     pub fn text(&self) -> String {
         let int_len = self.point.unwrap_or(self.digits.len());
         let as_text =
@@ -170,7 +182,14 @@ impl Entry {
         }
         out.push_str(&group_thousands(&int_text));
         out.push('.');
-        out.push_str(&as_text(frac_digits));
+        let shown_frac = if self.exponent.is_some() {
+            &frac_digits[..frac_digits
+                .len()
+                .min(EXPONENT_MANTISSA_DIGITS.saturating_sub(int_len))]
+        } else {
+            frac_digits
+        };
+        out.push_str(&as_text(shown_frac));
         if let Some(exp) = self.exponent {
             out.push(' ');
             if exp.negative {
@@ -214,6 +233,22 @@ mod tests {
         assert_eq!(typed("e").text(), "1. 00");
         assert_eq!(typed("0005").text(), "5.");
         assert_eq!(typed("~12").text(), "-12.");
+    }
+
+    #[test]
+    fn exponent_entry_shows_seven_mantissa_digits() {
+        // Measured on an original HP-15C (issue 16): the eighth and later digits are cut,
+        // not rounded, and stay in the number.
+        let e = typed("1.234567891e~2");
+        assert_eq!(e.text(), "1.234567 -02");
+        assert_eq!(e.value(), Real::from_scaled(false, 1_234_567_891, -11));
+        // Before EEX every digit is shown.
+        assert_eq!(typed("1.234567891").text(), "1.234567891");
+        assert_eq!(typed("1.234567891e").text(), "1.234567 00");
+        assert_eq!(typed("1.234567e5").text(), "1.234567 05");
+        assert_eq!(typed(".1234567891e5").text(), "0.123456 05");
+        // Unverified: more than seven digits before the point.
+        assert_eq!(typed("12345678.9e").text(), "12,345,678. 00");
     }
 
     #[test]
