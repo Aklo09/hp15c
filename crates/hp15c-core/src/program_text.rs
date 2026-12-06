@@ -136,7 +136,7 @@ pub(crate) fn load(
     complex: bool,
     matrix_elements: usize,
 ) -> Result<Vec<Op>, ProgramTextError> {
-    let available = memory::uncommitted_registers(dd, 0, complex, matrix_elements).unwrap_or(0)
+    let available = memory::uncommitted_registers(dd, 0, complex, matrix_elements, 0).unwrap_or(0)
         * BYTES_PER_REGISTER;
     let mut ops: Vec<Op> = Vec::new();
     let mut bytes = 0usize;
@@ -168,7 +168,8 @@ pub(crate) fn load(
         let op = decode(rest, user).map_err(fail)?;
         bytes += usize::from(op.bytes());
         let program_registers = bytes.div_ceil(BYTES_PER_REGISTER);
-        if memory::uncommitted_registers(dd, program_registers, complex, matrix_elements).is_none()
+        if memory::uncommitted_registers(dd, program_registers, complex, matrix_elements, 0)
+            .is_none()
         {
             return Err(fail(ProgramTextErrorKind::DoesNotFit { bytes, available }));
         }
@@ -318,6 +319,7 @@ pub fn mnemonic(op: Op) -> String {
         Op::Label(l) => format!("LBL {}", label(l)),
         Op::Gto(t) => format!("GTO {}", target(t)),
         Op::Gsb(t) => format!("GSB {}", target(t)),
+        Op::Solve(l) => format!("SOLVE {}", label(l)),
         Op::Rtn => "RTN".into(),
         Op::RunStop => "R/S".into(),
         Op::Pause => "PSE".into(),

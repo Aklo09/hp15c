@@ -10,6 +10,7 @@ pub mod conv;
 pub mod linalg;
 pub mod prob;
 pub mod sci;
+pub mod solve;
 pub mod stats;
 
 use crate::display::{Notation, round_to_notation};

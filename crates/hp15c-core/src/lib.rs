@@ -18,9 +18,13 @@
 //!   flags 0 to 9, ISG and DSE.
 //! - **Programs:** P/R mode, line editing and MEM; running programs through
 //!   [`Calculator::step`] (labels, GTO, GSB and RTN with 7 return levels, R/S, PSE, the
-//!   conditional tests, SST in Run mode and USER mode). A program can also be saved as
-//!   text and loaded back with [`Calculator::save_program`] and
-//!   [`Calculator::load_program`], which the real calculator cannot do.
+//!   conditional tests, SST in Run mode and USER mode). SOLVE (`f ÷` and a label, see
+//!   [`Op::Solve`]) finds a root of the function a subroutine computes: it runs the
+//!   subroutine through the same executor (the stack filled with x, a pending return
+//!   for each run, 5 pool registers while it works, Error 7 if nested), and the search
+//!   itself is in [`math::solve`]. A program can also be saved as text and loaded back
+//!   with [`Calculator::save_program`] and [`Calculator::load_program`], which the real
+//!   calculator cannot do.
 //! - **Complex numbers:** complex mode (flag 8) adds the imaginary stack, `I`, `Re⇄Im` and
 //!   `(i)`, and makes the arithmetic, the powers, the logarithms, the trigonometric and
 //!   hyperbolic functions and →P and →R work on complex numbers ([`math::complex`]).
@@ -74,7 +78,9 @@ pub use program_text::{ProgramTextError, ProgramTextErrorKind};
 pub use stack::ImaginaryStack;
 
 use entry::Entry;
-use exec::ReturnStack;
+#[cfg(feature = "serde")]
+use exec::Return;
+use exec::{ReturnStack, SolverRun};
 use flags::Flags;
 use math::prob::Rng;
 use math::stats::Sums;
@@ -131,6 +137,7 @@ pub struct Calculator {
     show_imaginary: bool,
     run: RunState,
     returns: ReturnStack,
+    solver: Option<SolverRun>,
     end_after_pause: bool,
 }
 
@@ -154,6 +161,7 @@ struct CalculatorRepr {
     show_imaginary: bool,
     run: RunState,
     returns: ReturnStack,
+    solver: Option<SolverRun>,
     end_after_pause: bool,
 }
 
@@ -178,19 +186,49 @@ impl TryFrom<CalculatorRepr> for Calculator {
         }
         let (dd, pp) = (v.memory.highest(), v.program.registers());
         let elements = v.matrices.count();
-        if memory::uncommitted_registers(dd, pp, complex, elements).is_none() {
+        let held = memory::iteration_registers(v.solver.is_some());
+        if memory::uncommitted_registers(dd, pp, complex, elements, held).is_none() {
             return Err(format!(
                 "data registers up to R{dd}, {pp} program registers, {elements} matrix \
-                 elements and the complex stack (when on) do not fit in the pool"
+                 elements, the complex stack (when on) and the SOLVE in progress (when \
+                 there is one) do not fit in the pool"
             ));
         }
+        let entries = v.returns.entries();
+        let markers = entries.iter().filter(|r| **r == Return::Solver).count();
+        if markers != usize::from(v.solver.is_some()) {
+            return Err(format!(
+                "{markers} solver markers on the return stack but a SOLVE is {}",
+                if v.solver.is_some() {
+                    "in progress"
+                } else {
+                    "not in progress"
+                }
+            ));
+        }
+        if let Some(run) = &v.solver {
+            let marker = entries.iter().rposition(|r| *r == Return::Solver);
+            let below = marker
+                .and_then(|i| i.checked_sub(1))
+                .and_then(|i| entries.get(i));
+            if run.in_program && !matches!(below, Some(Return::Line(_))) {
+                return Err(
+                    "a SOLVE run as a program line needs its return line under the marker"
+                        .to_string(),
+                );
+            }
+            if !matches!(v.program.line(run.entry), Some(Op::Label(_))) {
+                return Err(format!(
+                    "the SOLVE function starts at line {}, not a label",
+                    run.entry
+                ));
+            }
+        }
         let last_return = v.program.len() + 1;
-        if let Some(line) = v
-            .returns
-            .lines()
-            .iter()
-            .find(|&&l| l == 0 || l > last_return)
-        {
+        if let Some(line) = entries.iter().find_map(|r| match r {
+            Return::Line(l) if *l == 0 || *l > last_return => Some(l),
+            _ => None,
+        }) {
             return Err(format!(
                 "return line {line} is outside the program of {} lines",
                 v.program.len()
@@ -222,6 +260,7 @@ impl TryFrom<CalculatorRepr> for Calculator {
             show_imaginary: v.show_imaginary,
             run: v.run,
             returns: v.returns,
+            solver: v.solver,
             end_after_pause: v.end_after_pause,
         })
     }
@@ -602,9 +641,10 @@ impl Calculator {
     /// Replaces program memory with the program in `text`, which is in the format
     /// described in [`program_text`].
     ///
-    /// Afterwards the current line is 000, the return stack is empty and a running or
-    /// paused program is stopped. P/R mode, USER mode, the registers, the stack and the
-    /// flags are unchanged. See [`Calculator::save_program`] for an example.
+    /// Afterwards the current line is 000, the return stack is empty, a SOLVE in progress
+    /// is dropped and a running or paused program is stopped. P/R mode, USER mode, the
+    /// registers, the stack and the flags are unchanged. See [`Calculator::save_program`]
+    /// for an example.
     ///
     /// # Errors
     ///
@@ -620,7 +660,7 @@ impl Calculator {
             self.matrices.count(),
         )?;
         self.program.replace_lines(lines);
-        self.returns.clear();
+        self.clear_returns();
         if self.run != RunState::Stopped {
             self.stop();
         }
@@ -629,8 +669,8 @@ impl Calculator {
 
     /// The memory allocation that MEM (`g RCL`) shows: the data registers, the free
     /// registers of the shared pool, and the registers and bytes program memory uses.
-    /// Complex mode takes 5 registers out of the free ones, and every matrix element
-    /// takes one.
+    /// Complex mode takes 5 registers out of the free ones, every matrix element takes
+    /// one, and a SOLVE in progress takes 5.
     ///
     /// # Examples
     ///
@@ -736,7 +776,13 @@ impl Calculator {
     /// takes `pp` registers, the complex stack is `complex` and the matrices keep their
     /// elements, or `None` if those need more than the pool holds.
     fn free_registers(&self, dd: u8, pp: usize, complex: bool) -> Option<usize> {
-        memory::uncommitted_registers(dd, pp, complex, self.matrices.count())
+        memory::uncommitted_registers(
+            dd,
+            pp,
+            complex,
+            self.matrices.count(),
+            self.iteration_registers(),
+        )
     }
 
     /// Fails unless the data registers, program memory, the complex stack and `elements`
@@ -747,9 +793,15 @@ impl Calculator {
     /// Fails with [`Error::InsufficientMemory`] if they do not.
     fn check_matrix_room(&self, elements: usize) -> Result<(), Error> {
         let (dd, pp) = (self.memory.highest(), self.program.registers());
-        memory::uncommitted_registers(dd, pp, self.flags.complex(), elements)
-            .map(drop)
-            .ok_or(Error::InsufficientMemory)
+        memory::uncommitted_registers(
+            dd,
+            pp,
+            self.flags.complex(),
+            elements,
+            self.iteration_registers(),
+        )
+        .map(drop)
+        .ok_or(Error::InsufficientMemory)
     }
 
     /// Sets or clears flag `n`. Flag 8 also turns complex mode on or off; see
@@ -965,14 +1017,14 @@ impl Calculator {
             }
             Op::GotoLine(n) => {
                 self.program.go_to(usize::from(n))?;
-                self.returns.clear();
+                self.clear_returns();
             }
             Op::ProgramMode => self.program_mode = !self.program_mode,
             Op::BackStep => self.program.step_back(),
             Op::MemoryStatus => self.show_memory = true,
             Op::ClearProgram => {
                 self.program.rewind();
-                self.returns.clear();
+                self.clear_returns();
             }
             Op::UserMode => self.parser.toggle_user(),
             Op::MakeComplex => {
@@ -996,6 +1048,7 @@ impl Calculator {
             Op::Label(_)
             | Op::Gto(_)
             | Op::Gsb(_)
+            | Op::Solve(_)
             | Op::Rtn
             | Op::RunStop
             | Op::Pause
@@ -1093,7 +1146,8 @@ impl Calculator {
     /// Handles an op in program mode: records a programmable one as a new line after the
     /// current line, and runs the editing keys. Neither the stack, the registers, the
     /// flags nor the stack-lift flag change. Changing a line, or moving with
-    /// `GTO CHS nnn`, empties the return stack. On error nothing has changed.
+    /// `GTO CHS nnn`, empties the return stack and drops a SOLVE in progress. On error
+    /// nothing has changed.
     ///
     /// # Errors
     ///
@@ -1103,30 +1157,36 @@ impl Calculator {
         match op {
             Op::Backspace => {
                 self.program.delete();
-                self.returns.clear();
+                self.clear_returns();
             }
             Op::SingleStep => self.program.step_forward(),
             Op::BackStep => self.program.step_back(),
             Op::GotoLine(n) => {
                 self.program.go_to(usize::from(n))?;
-                self.returns.clear();
+                self.clear_returns();
             }
             Op::ClearProgram => {
                 self.program.clear();
-                self.returns.clear();
+                self.clear_returns();
             }
             Op::MemoryStatus => self.show_memory = true,
             Op::UserMode => self.parser.toggle_user(),
             op if op.is_programmable() => {
+                // The edit drops a SOLVE in progress, so its registers do not count.
                 let pp = self.program.registers_with(usize::from(op.bytes()));
-                if self
-                    .free_registers(self.memory.highest(), pp, self.flags.complex())
-                    .is_none()
+                if memory::uncommitted_registers(
+                    self.memory.highest(),
+                    pp,
+                    self.flags.complex(),
+                    self.matrices.count(),
+                    0,
+                )
+                .is_none()
                 {
                     return Err(Error::ImproperLine);
                 }
                 self.program.insert(op);
-                self.returns.clear();
+                self.clear_returns();
             }
             _ => {}
         }

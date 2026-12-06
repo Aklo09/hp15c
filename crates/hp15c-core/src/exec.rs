@@ -5,10 +5,17 @@
 //! runs next, except that line 000 holds nothing and runs line 001. A line that runs
 //! without branching moves the position to the next line, and moving past the last line
 //! acts as `RTN`.
+//!
+//! SOLVE runs the user's function through the same executor: each evaluation pushes a
+//! [`Return::Solver`] marker and branches to the label, and the `RTN` that pops the marker
+//! hands f(x) to the solver instead of returning to a line.
 
 use crate::Calculator;
 use crate::error::Error;
+use crate::math::solve::{Solver, Step};
 use crate::matrix::Value;
+use crate::memory;
+use crate::number::Real;
 use crate::op::{Label, Op, Target};
 
 /// Whether a program is running.
@@ -29,19 +36,32 @@ pub enum RunState {
 /// The most subroutine calls that can be pending at once.
 pub(crate) const MAX_RETURNS: usize = 7;
 
-/// The lines that pending `GSB`s return to, innermost last. At most [`MAX_RETURNS`].
+/// Where a pending return goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub(crate) enum Return {
+    /// Back to this line, the line after a `GSB` (or after a SOLVE run as a program line).
+    /// It can be one past the last line; running it acts as another `RTN`.
+    Line(usize),
+    /// Back to the solver of the SOLVE in progress, which takes f(x) from X. A marker is
+    /// pushed for every evaluation of the function, so it counts as a pending return, and
+    /// there is at most one (SOLVE cannot be nested).
+    Solver,
+}
+
+/// The pending returns, innermost last. At most [`MAX_RETURNS`].
 ///
-/// A return line is the line after its `GSB`, so it can be one past the last line; running
-/// it acts as another `RTN`.
+/// While a SOLVE runs as a program line, the entry under its [`Return::Solver`] marker is
+/// the [`Return::Line`] for the line after the SOLVE.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "ReturnStackRepr"))]
-pub(crate) struct ReturnStack(Vec<usize>);
+pub(crate) struct ReturnStack(Vec<Return>);
 
 /// The shape of [`ReturnStack`] before its depth is checked.
 #[cfg(feature = "serde")]
 #[derive(serde::Deserialize)]
-struct ReturnStackRepr(Vec<usize>);
+struct ReturnStackRepr(Vec<Return>);
 
 #[cfg(feature = "serde")]
 impl TryFrom<ReturnStackRepr> for ReturnStack {
@@ -59,9 +79,9 @@ impl TryFrom<ReturnStackRepr> for ReturnStack {
 }
 
 impl ReturnStack {
-    /// The pending return lines, outermost first.
-    #[cfg(feature = "serde")]
-    pub(crate) fn lines(&self) -> &[usize] {
+    /// The pending returns, outermost first.
+    #[cfg(any(test, feature = "serde"))]
+    pub(crate) fn entries(&self) -> &[Return] {
         &self.0
     }
 
@@ -69,17 +89,49 @@ impl ReturnStack {
         self.0.clear();
     }
 
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
     fn is_full(&self) -> bool {
         self.0.len() >= MAX_RETURNS
     }
 
-    fn push(&mut self, line: usize) {
-        self.0.push(line);
+    fn push(&mut self, entry: Return) {
+        self.0.push(entry);
     }
 
-    fn pop(&mut self) -> Option<usize> {
+    fn pop(&mut self) -> Option<Return> {
         self.0.pop()
     }
+
+    /// Drops the entries a SOLVE added: everything from its marker up, and the return
+    /// line under the marker if the SOLVE ran as a program line.
+    fn drop_solver(&mut self, in_program: bool) {
+        if let Some(at) = self.0.iter().rposition(|r| *r == Return::Solver) {
+            self.0.truncate(at);
+            if in_program && matches!(self.0.last(), Some(Return::Line(_))) {
+                self.0.pop();
+            }
+        }
+    }
+}
+
+/// A SOLVE in progress: the search, where the function starts and what the SOLVE needs
+/// to finish.
+///
+/// It exists exactly while a [`Return::Solver`] marker is on the return stack.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub(crate) struct SolverRun {
+    search: Solver,
+    /// The line of the function's label.
+    pub(crate) entry: usize,
+    /// Whether the SOLVE was run as a program line, which pushed a return line under the
+    /// first marker.
+    pub(crate) in_program: bool,
+    /// What the last run of the function left in Y, which ends up in T.
+    last_y: Value,
 }
 
 /// What a line that ran successfully does to the program position.
@@ -99,6 +151,8 @@ enum Flow {
     Halt,
     /// `PSE`: continue with the next line after a pause.
     Pause,
+    /// `SOLVE` started: the position is already at the function.
+    Started,
 }
 
 impl Calculator {
@@ -183,13 +237,18 @@ impl Calculator {
                 self.execute(op)?;
                 self.program.go_to(to)?;
                 if matches!(op, Op::Gsb(_)) {
-                    self.returns.clear();
+                    self.clear_returns();
                     self.run = RunState::Running;
                 }
             }
+            Op::Solve(label) => {
+                self.end_entry();
+                self.start_solve(label, None)?;
+                self.run = RunState::Running;
+            }
             Op::Rtn => {
                 self.execute(op)?;
-                self.returns.clear();
+                self.clear_returns();
                 self.program.rewind();
             }
             Op::RunStop => {
@@ -226,15 +285,17 @@ impl Calculator {
             Err(e) => {
                 self.set_line(line);
                 self.error = Some(e);
+                self.abandon_solve();
                 self.stop();
             }
             Ok(Flow::Next) => self.advance(line + 1),
             Ok(Flow::Skip) => self.advance(line + 2),
             Ok(Flow::Jump(to)) => self.set_line(to),
             Ok(Flow::Call { to, ret }) => {
-                self.returns.push(ret);
+                self.returns.push(Return::Line(ret));
                 self.set_line(to);
             }
+            Ok(Flow::Started) => {}
             Ok(Flow::Return) => self.return_or_stop(),
             Ok(Flow::Halt) => {
                 self.advance_or_rewind(line + 1);
@@ -258,6 +319,11 @@ impl Calculator {
     /// Executes one program line and says where the program goes next. Nothing changes
     /// if a branch target is missing or the return stack is full.
     fn exec_line(&mut self, op: Op, line: usize) -> Result<Flow, Error> {
+        if let Op::Solve(label) = op {
+            self.end_entry();
+            self.start_solve(label, Some(line))?;
+            return Ok(Flow::Started);
+        }
         let to = match op {
             Op::Gto(target) | Op::Gsb(target) => Some(self.resolve_target(target, line)?),
             _ => None,
@@ -329,22 +395,173 @@ impl Calculator {
     }
 
     /// `RTN`: continues at the last pending return line, or stops at line 000 if there is
-    /// none. A return line past the last line returns again.
+    /// none. A return line past the last line returns again. A solver marker hands f(x)
+    /// to the solver (see [`Calculator::solver_returned`]).
     fn return_or_stop(&mut self) {
         self.end_entry();
         loop {
             match self.returns.pop() {
-                Some(line) if line <= self.program.len() => {
+                Some(Return::Line(line)) if line <= self.program.len() => {
                     self.set_line(line);
                     return;
                 }
-                Some(_) => {}
+                Some(Return::Line(_)) => {}
+                Some(Return::Solver) => {
+                    self.solver_returned();
+                    return;
+                }
                 None => {
                     self.set_line(0);
                     self.stop();
                     return;
                 }
             }
+        }
+    }
+
+    /// Empties the return stack and drops the SOLVE in progress, if any: no marker is left
+    /// for it to return to. Every operation that clears the pending returns (RTN, GSB and
+    /// CLEAR PRGM from the keyboard, GTO CHS nnn, an edit or a load of the program) goes
+    /// through here.
+    pub(crate) fn clear_returns(&mut self) {
+        self.returns.clear();
+        self.solver = None;
+    }
+
+    /// The pool registers a SOLVE in progress holds. See [`memory::iteration_registers`].
+    pub(crate) fn iteration_registers(&self) -> usize {
+        memory::iteration_registers(self.solver.is_some())
+    }
+
+    /// Starts SOLVE with the function at `label`, from the estimates in Y and X: from the
+    /// program line `line`, or from the keyboard if `line` is `None`. The position moves
+    /// to the function and the first run of it is set up.
+    ///
+    /// Run as a program line, SOLVE keeps a return to the line after it on the return
+    /// stack; every run of the function then needs one more entry. From the keyboard it
+    /// keeps none (Owner's Handbook p. 192) and, like a keyboard GSB, first clears the
+    /// return stack and drops any SOLVE halted earlier.
+    ///
+    /// # Errors
+    ///
+    /// In this order: [`Error::RecursiveSolve`] when a program line meets a SOLVE in
+    /// progress, [`Error::ImproperLine`] if the label is not in the program,
+    /// [`Error::SubroutineTooDeep`] if the return stack has no room (program line only),
+    /// [`Error::InsufficientMemory`] if 5 pool registers are not free, and
+    /// [`Error::ImproperMatrixOperation`] for a descriptor in X or Y. Nothing changes.
+    fn start_solve(&mut self, label: Label, line: Option<usize>) -> Result<(), Error> {
+        if line.is_some() && self.solver.is_some() {
+            return Err(Error::RecursiveSolve);
+        }
+        let from = line.unwrap_or_else(|| self.program.current());
+        let entry = self
+            .program
+            .find_label(label, from)
+            .ok_or(Error::ImproperLine)?;
+        if line.is_some() && self.returns.len() + 2 > MAX_RETURNS {
+            return Err(Error::SubroutineTooDeep);
+        }
+        let (dd, pp) = (self.memory.highest(), self.program.registers());
+        let with_solver = memory::iteration_registers(true);
+        if memory::uncommitted_registers(
+            dd,
+            pp,
+            self.flags.complex(),
+            self.matrices.count(),
+            with_solver,
+        )
+        .is_none()
+        {
+            return Err(Error::InsufficientMemory);
+        }
+        let (y, x) = (self.stack.number_y()?, self.stack.number_x()?);
+        let search = Solver::new(y, x);
+        let first = search.pending();
+        if let Some(line) = line {
+            self.returns.push(Return::Line(line + 1));
+        } else {
+            self.clear_returns();
+        }
+        self.solver = Some(SolverRun {
+            search,
+            entry,
+            in_program: line.is_some(),
+            last_y: Value::Number(Real::ZERO),
+        });
+        self.begin_evaluation(first, entry);
+        Ok(())
+    }
+
+    /// Sets up one run of the user's function at `x`: x in X, Y, Z and T, stack lift
+    /// enabled so that the function's first number lifts it (p. 181), a marker to return
+    /// to the solver, and the position at the function's label.
+    fn begin_evaluation(&mut self, x: Real, entry: usize) {
+        self.stack.fill_real(x);
+        self.stack.set_lift(true);
+        self.stack.set_clear_imaginary(true);
+        self.returns.push(Return::Solver);
+        self.set_line(entry);
+    }
+
+    /// The function returned: gives f(x), the real part of X, to the solver, which either
+    /// sets up the next run or finishes. A descriptor in X is Error 1, which stops the
+    /// program and abandons the SOLVE.
+    fn solver_returned(&mut self) {
+        let Some(mut run) = self.solver.take() else {
+            self.set_line(0);
+            self.stop();
+            return;
+        };
+        run.last_y = self.stack.y_value();
+        let f = match self.stack.number_x() {
+            Ok(f) => f,
+            Err(e) => {
+                if run.in_program {
+                    self.returns.pop();
+                }
+                self.error = Some(e);
+                self.stop();
+                return;
+            }
+        };
+        match run.search.feed(f) {
+            Step::Evaluate(x) => {
+                let entry = run.entry;
+                self.solver = Some(run);
+                self.begin_evaluation(x, entry);
+            }
+            Step::Done(solution) => {
+                self.stack
+                    .set_real_stack(solution.x, solution.previous, solution.f, run.last_y);
+                self.stack.set_lift(true);
+                self.stack.set_clear_imaginary(true);
+                if run.in_program {
+                    match self.returns.pop() {
+                        // A root continues at the next line, no root skips it (p. 192).
+                        Some(Return::Line(ret)) => {
+                            self.advance(if solution.root { ret } else { ret + 1 })
+                        }
+                        _ => {
+                            self.set_line(0);
+                            self.stop();
+                        }
+                    }
+                } else {
+                    self.set_line(0);
+                    if !solution.root {
+                        self.error = Some(Error::NoRoot);
+                    }
+                    self.stop();
+                }
+            }
+        }
+    }
+
+    /// Drops the SOLVE in progress and the returns it added, after an error in the
+    /// function stopped the program.
+    fn abandon_solve(&mut self) {
+        if let Some(run) = self.solver.take() {
+            self.returns.drop_solver(run.in_program);
         }
     }
 
@@ -446,16 +663,19 @@ mod tests {
         assert_eq!(c.run_state(), RunState::Running);
         let json = serde_json::to_string(&c).unwrap();
         assert!(serde_json::from_str::<Calculator>(&json).is_ok());
-        let returns = "\"returns\":[3,3,3]";
+        let returns = "\"returns\":[{\"Line\":3},{\"Line\":3},{\"Line\":3}]";
         assert!(json.contains(returns), "{json}");
-        let with = |new: &str| json.replace(returns, &format!("\"returns\":{new}"));
+        let lines = |v: &[usize]| {
+            let each: Vec<String> = v.iter().map(|l| format!("{{\"Line\":{l}}}")).collect();
+            json.replace(returns, &format!("\"returns\":[{}]", each.join(",")))
+        };
         // Seven pending returns are fine, eight are not.
-        assert!(serde_json::from_str::<Calculator>(&with("[3,3,3,3,3,3,3]")).is_ok());
-        assert!(serde_json::from_str::<Calculator>(&with("[3,3,3,3,3,3,3,3]")).is_err());
+        assert!(serde_json::from_str::<Calculator>(&lines(&[3; 7])).is_ok());
+        assert!(serde_json::from_str::<Calculator>(&lines(&[3; 8])).is_err());
         // A return line must be in 1..=lines + 1; the program has 2 lines.
-        assert!(serde_json::from_str::<Calculator>(&with("[3]")).is_ok());
-        assert!(serde_json::from_str::<Calculator>(&with("[4]")).is_err());
-        assert!(serde_json::from_str::<Calculator>(&with("[0]")).is_err());
+        assert!(serde_json::from_str::<Calculator>(&lines(&[3])).is_ok());
+        assert!(serde_json::from_str::<Calculator>(&lines(&[4])).is_err());
+        assert!(serde_json::from_str::<Calculator>(&lines(&[0])).is_err());
         // A running program needs Run mode and no error.
         let in_pr = json.replace("\"program_mode\":false", "\"program_mode\":true");
         assert_ne!(in_pr, json);
@@ -467,6 +687,129 @@ mod tests {
         let unknown = json.replace("\"run\":\"Running\"", "\"run\":\"Flying\"");
         assert_ne!(unknown, json);
         assert!(serde_json::from_str::<Calculator>(&unknown).is_err());
+    }
+
+    /// A program with label 1 computing 1/x and, at label A, a SOLVE of it from 0 and 1.
+    fn solving_program() -> Calculator {
+        with_program("f SST sqrt 0 ENTER 1 f / 1 STO 1 g GSB f SST 1 1/x")
+    }
+
+    #[test]
+    fn an_error_in_the_function_abandons_the_solve() {
+        // As a program line: the return line and the marker are both dropped.
+        let mut c = solving_program();
+        let free = c.memory_status().uncommitted_registers;
+        c.press_keys("f sqrt").unwrap();
+        while c.step(100) != RunState::Stopped {}
+        // 1/0 at the first evaluation.
+        assert_eq!(c.display().text, "Error 0");
+        assert!(c.solver.is_none());
+        assert_eq!(c.returns, ReturnStack::default());
+        c.press_keys("ENTER").unwrap();
+        assert_eq!(c.memory_status().uncommitted_registers, free);
+        // From the keyboard.
+        c.press_keys("0 ENTER 1 f / 1").unwrap();
+        while c.step(100) != RunState::Stopped {}
+        assert_eq!(c.display().text, "Error 0");
+        assert!(c.solver.is_none());
+        assert_eq!(c.returns, ReturnStack::default());
+    }
+
+    #[test]
+    fn a_halted_solve_has_its_marker_and_return_line() {
+        let mut c = with_program("f SST sqrt 0 ENTER 1 f / 1 g GSB f SST 1 R/S 1/x");
+        c.press_keys("f sqrt").unwrap();
+        while c.step(100) != RunState::Stopped {}
+        let run = c.solver.as_ref().expect("the SOLVE is in progress");
+        assert!(run.in_program);
+        // The SOLVE's own return line (the line after it) under the marker.
+        assert_eq!(c.returns.entries(), &[Return::Line(6), Return::Solver]);
+        // Keyboard RTN drops both.
+        c.press_keys("g GSB").unwrap();
+        assert!(c.solver.is_none());
+        assert!(c.returns.entries().is_empty());
+        // From the keyboard there is only the marker.
+        c.press_keys("0 ENTER 1 f / 1").unwrap();
+        while c.step(100) != RunState::Stopped {}
+        assert_eq!(c.returns.entries(), &[Return::Solver]);
+    }
+
+    #[test]
+    fn a_descriptor_in_x_at_the_return_is_error_1() {
+        // The function leaves matrix A's descriptor in X.
+        let mut c = with_program("f SST sqrt 0 ENTER 1 f / 1 g GSB f SST 1 RCL CHS sqrt");
+        let free = c.memory_status().uncommitted_registers;
+        c.press_keys("f sqrt").unwrap();
+        while c.step(100) != RunState::Stopped {}
+        assert_eq!(c.display().text, "Error 1");
+        // The program stops at the RTN (the automatic one after the last line).
+        assert!(c.solver.is_none());
+        assert_eq!(c.returns, ReturnStack::default());
+        c.press_keys("ENTER").unwrap();
+        assert_eq!(c.memory_status().uncommitted_registers, free);
+        // From the keyboard too.
+        c.press_keys("0 ENTER 1 f / 1").unwrap();
+        while c.step(100) != RunState::Stopped {}
+        assert_eq!(c.display().text, "Error 1");
+        assert!(c.solver.is_none());
+        assert_eq!(c.returns, ReturnStack::default());
+    }
+
+    #[test]
+    fn a_keyboard_solve_clears_the_returns_left_by_a_halted_program() {
+        // Label 2 halts inside a subroutine of label 1, and label 3 is the function.
+        let mut c = with_program("f SST 1 GSB 2 g GSB f SST 2 R/S g GSB f SST 3 R/S g GSB");
+        c.press_keys("GSB 1").unwrap();
+        while c.step(100) != RunState::Stopped {}
+        assert_eq!(c.returns.entries(), &[Return::Line(3)]);
+        c.press_keys("0 ENTER 1 f / 3").unwrap();
+        while c.step(100) != RunState::Stopped {}
+        // Halted inside the function with only the solver's marker pending.
+        assert_eq!(c.returns.entries(), &[Return::Solver]);
+        // A second keyboard SOLVE while that one is halted starts afresh (no Error 7).
+        c.press_keys("0 ENTER 1 f / 3").unwrap();
+        assert_eq!(c.run_state(), RunState::Running);
+        while c.step(100) != RunState::Stopped {}
+        assert_eq!(c.returns.entries(), &[Return::Solver]);
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn deserialize_rejects_a_solver_that_disagrees_with_the_markers() {
+        let mut c = with_program("f SST 1 R/S 1/x");
+        c.press_keys("0 ENTER 1 f / 1").unwrap();
+        while c.step(100) != RunState::Stopped {}
+        let json = serde_json::to_string(&c).unwrap();
+        assert!(serde_json::from_str::<Calculator>(&json).is_ok(), "{json}");
+        let marker = "\"returns\":[\"Solver\"]";
+        assert!(json.contains(marker), "{json}");
+        let with = |new: &str| json.replace(marker, &format!("\"returns\":{new}"));
+        // A solver without its marker, two markers, and stale returns under one marker.
+        assert!(serde_json::from_str::<Calculator>(&with("[]")).is_err());
+        assert!(serde_json::from_str::<Calculator>(&with("[\"Solver\",\"Solver\"]")).is_err());
+        assert!(serde_json::from_str::<Calculator>(&with("[{\"Line\":2},\"Solver\"]")).is_ok());
+        // A marker without a solver.
+        let mut idle = with_program("f SST 1 1/x");
+        idle.press_keys("ENTER").unwrap();
+        let json = serde_json::to_string(&idle).unwrap();
+        let tampered = json.replace("\"returns\":[]", "\"returns\":[\"Solver\"]");
+        assert_ne!(tampered, json);
+        assert!(serde_json::from_str::<Calculator>(&tampered).is_err());
+        // A SOLVE run as a program line needs a return line under its marker.
+        let json = serde_json::to_string(&c).unwrap();
+        let program_line = json.replace("\"in_program\":false", "\"in_program\":true");
+        assert_ne!(program_line, json);
+        assert!(serde_json::from_str::<Calculator>(&program_line).is_err());
+        // The function must start at a label of the program.
+        let entry = json.replace("\"entry\":1", "\"entry\":2");
+        assert_ne!(entry, json);
+        assert!(serde_json::from_str::<Calculator>(&entry).is_err());
+        let entry = json.replace("\"entry\":1", "\"entry\":9");
+        assert!(serde_json::from_str::<Calculator>(&entry).is_err());
+        // Five registers are held: a pool that is full otherwise does not fit them.
+        let full = json.replace("\"highest\":19", "\"highest\":65");
+        assert_ne!(full, json);
+        assert!(serde_json::from_str::<Calculator>(&full).is_err());
     }
 
     #[cfg(feature = "serde")]
