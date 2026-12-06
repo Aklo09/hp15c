@@ -5,8 +5,8 @@
 //! This file covers dimensioning, descriptors, the result matrix and the memory pool, then
 //! single matrix elements: STO and RCL through R0 and R1 or through the stack, USER mode
 //! and the `u` program lines, register operations on elements, and descriptors in I.
-//! The matrix operations (+ − × ÷, CHS, 1/x and MATRIX 4 to 9) are at the end.
-//! MATRIX 2 and 3, Py,x and Cy,x with descriptors come in a later step.
+//! The matrix operations (+ − × ÷, CHS, 1/x and MATRIX 4 to 9) and the complex-matrix
+//! transforms (Py,x, Cy,x and MATRIX 2 and 3) are at the end.
 //!
 //! The letter keys A to E are `sqrt`, `ex`, `10x`, `yx` and `1/x`; `f CHS` is MATRIX,
 //! `f EEX` is RESULT and `f SIN` is DIM. The Handbook shows B as `b` in the display.
@@ -331,19 +331,6 @@ fn matrix_0_and_matrix_1() {
     // It replaces a descriptor in R0 too.
     calc.press_keys("RCL CHS sqrt STO 0 f CHS 1").unwrap();
     assert_eq!(calc.register_value(Reg::numbered(0).unwrap()), Ok(num(1.0)));
-}
-
-/// MATRIX 2 and 3 (the complex transforms) arrive in a later step; until then they are
-/// Error 1. MATRIX 4 to 9 are in `matrix_operations` below.
-#[test]
-fn matrix_2_and_3_are_error_1_for_now() {
-    for n in 2..=3 {
-        let mut calc = with_a(2, 2);
-        calc.press_keys("RCL CHS sqrt").unwrap();
-        assert_fails(&mut calc, &format!("f CHS {n}"), 1);
-        calc.press_keys("5").unwrap();
-        assert_fails(&mut calc, &format!("f CHS {n}"), 1);
-    }
 }
 
 /// Copying A into B, p. 150, and storing a number in every element, p. 147.
@@ -704,7 +691,6 @@ fn functions_with_a_descriptor_are_error_1() {
         "RCL / 1",
         "STO ENTER",
         "f SIN COS",
-        "f CHS 2",
         "S+",
         "g S+",
         "f TAN",
@@ -716,15 +702,20 @@ fn functions_with_a_descriptor_are_error_1() {
         assert_fails(&mut calc, keys, 1);
     }
     // The functions of Y and X, with a descriptor in Y or in both.
-    let of_y_and_x = [
-        "yx", "f +", "g +", "g yx", "g 1/x", "f 1", "g 1", "S+", "g S+",
-    ];
+    let of_y_and_x = ["yx", "g yx", "g 1/x", "f 1", "g 1", "S+", "g S+"];
     for keys in of_y_and_x {
         let mut calc = with_a(2, 2);
         calc.press_keys("RCL CHS sqrt 5").unwrap();
         assert_fails(&mut calc, keys, 1);
         let mut calc = with_a(2, 2);
         calc.press_keys("RCL CHS sqrt RCL CHS ex").unwrap();
+        assert_fails(&mut calc, keys, 1);
+    }
+    // Py,x and Cy,x with a number in X keep their numeric meaning, so a descriptor in Y
+    // is Error 1 (a descriptor in X is a matrix transform, tested below).
+    for keys in ["f +", "g +"] {
+        let mut calc = with_a(2, 2);
+        calc.press_keys("RCL CHS sqrt 5").unwrap();
         assert_fails(&mut calc, keys, 1);
     }
     // The statistics functions use R2 to R7 as numbers.
@@ -2865,4 +2856,264 @@ fn a_divided_by_a() {
         .unwrap();
     assert_elements(&calc, MB, &[1.0, 0.0, 0.0, 1.0]);
     assert!(calc.matrix(MA).is_lu());
+}
+
+// ---------------------------------------------------------------------------------------
+// Complex matrices: Py,x, Cy,x and MATRIX 2 and 3 (pp. 160 to 172, Appendix A p. 208)
+// ---------------------------------------------------------------------------------------
+
+/// Py,x is `f +` and Cy,x is `g +`; MATRIX 2 and 3 are `f CHS 2` and `f CHS 3`.
+const PYX: &str = "f +";
+const CYX: &str = "g +";
+const MATRIX_2: &str = "f CHS 2";
+const MATRIX_3: &str = "f CHS 3";
+
+/// Py,x turns ZC into ZP and Cy,x back (p. 163): A is 2×4 and becomes 4×2.
+#[test]
+fn py_x_and_cy_x_p163() {
+    let zc = [4.0, 3.0, 7.0, -2.0, 1.0, 5.0, 3.0, 8.0];
+    let mut calc = with(&[(MA, 2, 4, &["4", "3", "7", "-2", "1", "5", "3", "8"])]);
+    assert_display(&mut calc, &rcl(MA), "A     2   4");
+    assert_display(&mut calc, PYX, "A     4   2");
+    assert_eq!(dims(&calc, MA), (4, 2));
+    assert_elements(&calc, MA, &[4.0, 7.0, 1.0, 3.0, 3.0, -2.0, 5.0, 8.0]);
+    assert_display(&mut calc, CYX, "A     2   4");
+    assert_eq!(dims(&calc, MA), (2, 4));
+    assert_elements(&calc, MA, &zc);
+}
+
+/// MATRIX 2 and 3 on the ZP of p. 164: [[1, 6], [4, 5]] and back.
+#[test]
+fn matrix_2_and_3_p164() {
+    let mut calc = with(&[(MA, 2, 2, &["1", "6", "4", "5"])]);
+    calc.press_keys(&rcl(MA)).unwrap();
+    assert_display(&mut calc, MATRIX_2, "A     2   4");
+    assert_elements(&calc, MA, &[1.0, 6.0, -4.0, -5.0, 4.0, 5.0, 1.0, 6.0]);
+    assert_display(&mut calc, MATRIX_3, "A     2   2");
+    assert_elements(&calc, MA, &[1.0, 6.0, 4.0, 5.0]);
+}
+
+/// The element at the position of the `n`-th `RCL` of matrix `name` in USER mode, with
+/// MATRIX 1 and USER toggled around it. Used to read elements as the display shows them.
+#[track_caller]
+fn assert_shown(calc: &mut Calculator, name: MatrixName, shown: &[&str]) {
+    calc.press_keys("f CHS 1 f RCL").unwrap();
+    for text in shown {
+        assert_display(calc, &format!("RCL {}", letter(name)), text);
+    }
+    calc.press_keys("f RCL").unwrap();
+}
+
+/// The inverse of a complex matrix, pp. 165 to 166, and the product ZZ⁻¹, p. 167.
+#[test]
+fn complex_inverse_and_product_pp165_to_167() {
+    let mut calc = with(&[(MA, 2, 4, &["4", "3", "7", "-2", "1", "5", "3", "8"])]);
+    calc.press_keys(&format!("{} {}", rcl(MA), PYX)).unwrap();
+    assert_display(&mut calc, MATRIX_2, "A     4   4");
+    calc.press_keys(&result_keys(MB)).unwrap();
+    assert_display(&mut calc, "1/x", "b     4   4");
+    assert_display(&mut calc, MATRIX_3, "b     4   2");
+    // The real part of Z⁻¹ above its imaginary part, in FIX 4.
+    calc.press_keys("f 7 4").unwrap();
+    assert_shown(
+        &mut calc,
+        MB,
+        &[
+            "-0.0254", "0.2420", "-0.0122", "-0.1017", "-0.2829", "-0.0022", "0.1691", "-0.1315",
+        ],
+    );
+
+    // ZZ⁻¹: the Handbook's residuals (−2.85E−10 and so on) come from the calculator's
+    // own rounding, so only the closeness to the identity's ZP is checked.
+    assert_display(&mut calc, &rcl(MA), "A     4   4");
+    assert_display(&mut calc, &rcl(MB), "b     4   2");
+    calc.press_keys(&result_keys(MC)).unwrap();
+    assert_display(&mut calc, "*", "C     4   2");
+    let c = elements(&calc, MC);
+    let identity = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0];
+    for (got, want) in c.iter().zip(identity) {
+        assert!((got - want).abs() < 1e-9, "{c:?}");
+    }
+}
+
+/// Solving a complex system, pp. 169 to 171: A is 4×2 (ZP), B is 4×1 (ZP).
+#[test]
+fn complex_system_pp169_to_171() {
+    let mut calc = with(&[
+        (
+            MA,
+            4,
+            2,
+            &["10", "0", "0", "0", "200", "-200", "-200", "170"],
+        ),
+        (MB, 4, 1, &["5", "0", "0", "0"]),
+    ]);
+    calc.press_keys(&format!("{} {}", rcl(MB), rcl(MA)))
+        .unwrap();
+    assert_display(&mut calc, MATRIX_2, "A     4   4");
+    calc.press_keys(&result_keys(MC)).unwrap();
+    assert_display(&mut calc, "/", "C     4   1");
+    assert_display(&mut calc, CYX, "C     2   2");
+    calc.press_keys("f 7 4").unwrap();
+    assert_shown(&mut calc, MC, &["0.0372", "0.1311", "0.0437", "0.1543"]);
+}
+
+/// The Error 11 cases: an odd column count for Py,x and MATRIX 3, an odd row count for
+/// Cy,x and MATRIX 2 (Appendix A, p. 208), a number in X for MATRIX 2 and 3, and 0×0.
+/// `assert_fails` checks that nothing changes.
+#[test]
+fn complex_transforms_error_11() {
+    // (rows, columns, keys)
+    let odd = [
+        (2, 3, PYX),
+        (2, 3, MATRIX_3),
+        (3, 2, CYX),
+        (3, 2, MATRIX_2),
+        (3, 3, PYX),
+        (3, 3, CYX),
+        (1, 1, MATRIX_2),
+    ];
+    for (rows, cols, keys) in odd {
+        // Numbers below the descriptor, a result matrix and something in LASTx.
+        let mut calc = with_a(rows, cols);
+        calc.press_keys(&format!("{} 3 ENTER 4 ENTER 5 ENTER", result_keys(MB)))
+            .unwrap();
+        calc.press_keys(&rcl(MA)).unwrap();
+        assert_fails(&mut calc, keys, 11);
+    }
+    // A number in X with MATRIX 2 and 3.
+    for keys in [MATRIX_2, MATRIX_3] {
+        let mut calc = with_a(2, 2);
+        calc.press_keys("5").unwrap();
+        assert_fails(&mut calc, keys, 11);
+    }
+    // 0 × 0 (E has not been dimensioned), for all four.
+    for keys in [PYX, CYX, MATRIX_2, MATRIX_3] {
+        let mut calc = with_a(2, 2);
+        calc.press_keys(&rcl(MatrixName::E)).unwrap();
+        assert_fails(&mut calc, keys, 11);
+    }
+    // A matrix in LU form keeps its LU flag and pivot record on an error.
+    let mut calc = with(&[(MA, 3, 3, &["2", "1", "1", "1", "3", "2", "1", "0", "0"])]);
+    calc.press_keys(&format!("{} {} f CHS 9", result_keys(MA), rcl(MA)))
+        .unwrap();
+    assert!(calc.matrix(MA).is_lu());
+    calc.press_keys(&rcl(MA)).unwrap();
+    assert_fails(&mut calc, PYX, 11);
+    assert!(calc.matrix(MA).is_lu());
+}
+
+/// MATRIX 2 doubles the elements, so it needs room for them (Error 10). Power-up has 46
+/// registers free: a 4×5 ZP (20 elements) fits doubled, a 4×6 (24) does not.
+#[test]
+fn matrix_2_error_10() {
+    let mut calc = with_a(4, 6);
+    calc.press_keys(&rcl(MA)).unwrap();
+    assert_fails(&mut calc, MATRIX_2, 10);
+    assert_eq!(dims(&calc, MA), (4, 6));
+
+    let mut calc = with_a(4, 5);
+    calc.press_keys(&rcl(MA)).unwrap();
+    assert_display(&mut calc, MATRIX_2, "A     4  10");
+
+    // Other matrices count against the pool: with B at 10 elements, A at 4×4 doubles to
+    // 32 and fits (42 in all); at 4×5 it does not (20 more).
+    let mut calc = with_a(4, 4);
+    calc.press_keys(&dim_keys(5, 2, "ex")).unwrap();
+    calc.press_keys(&rcl(MA)).unwrap();
+    assert_display(&mut calc, MATRIX_2, "A     4   8");
+    let mut calc = with_a(4, 5);
+    calc.press_keys(&dim_keys(5, 2, "ex")).unwrap();
+    calc.press_keys(&rcl(MA)).unwrap();
+    assert_fails(&mut calc, MATRIX_2, 10);
+}
+
+/// The stack, LASTx, the result matrix, the other matrices and the imaginary stack are
+/// unchanged, with and without complex mode; the LU flag and pivot record are cleared;
+/// the result matrix keeps its elements.
+#[test]
+fn complex_transforms_leave_the_stack_alone() {
+    for complex in [false, true] {
+        for keys in [PYX, CYX, MATRIX_2, MATRIX_3] {
+            let mut calc = with(&[
+                (MA, 2, 2, &["2", "1", "1", "3"]),
+                (MB, 2, 2, &["7", "8", "9", "6"]),
+            ]);
+            // A into LU form (MATRIX 9 stores it in the result matrix, here A itself).
+            calc.press_keys(&format!("{} {} f CHS 9", result_keys(MA), rcl(MA)))
+                .unwrap();
+            assert!(calc.matrix(MA).is_lu());
+            calc.press_keys(&result_keys(MB)).unwrap();
+            if complex {
+                calc.press_keys("g 4 8 1 ENTER 2 f TAN").unwrap();
+            }
+            calc.press_keys("5 ENTER 6 ENTER 7 ENTER 8").unwrap();
+            calc.press_keys(&rcl(MA)).unwrap();
+            let before = (
+                stack(&calc),
+                calc.last_x_value(),
+                calc.result_matrix(),
+                elements(&calc, MB),
+                complex.then(|| imaginary(&calc)),
+            );
+            calc.press_keys(keys).unwrap();
+            assert_eq!(calc.x_value(), A, "{keys}");
+            assert!(!calc.matrix(MA).is_lu(), "{keys}");
+            assert!(calc.matrix(MA).pivots().is_empty(), "{keys}");
+            let after = (
+                stack(&calc),
+                calc.last_x_value(),
+                calc.result_matrix(),
+                elements(&calc, MB),
+                complex.then(|| imaginary(&calc)),
+            );
+            assert_eq!(after, before, "{keys} (complex: {complex})");
+        }
+    }
+}
+
+/// Py,x and Cy,x with a number in X keep their numeric meaning, in complex mode too, so
+/// a descriptor in Y stays Error 1; a descriptor in X is the transform whatever Y holds.
+#[test]
+fn py_x_and_cy_x_with_numbers_and_descriptors() {
+    let mut calc = Calculator::new();
+    calc.press_keys("5 ENTER 3").unwrap();
+    assert_display(&mut calc, PYX, "60.0000");
+    assert_display(&mut calc, "5 ENTER 3", "3.");
+    assert_display(&mut calc, CYX, "10.0000");
+    for complex in [false, true] {
+        for keys in [PYX, CYX] {
+            let mut calc = with_a(2, 2);
+            if complex {
+                calc.press_keys("g 4 8").unwrap();
+            }
+            // A number in X and a descriptor in Y.
+            calc.press_keys(&format!("{} 5", rcl(MA))).unwrap();
+            assert_fails(&mut calc, keys, 1);
+        }
+    }
+    // A descriptor in X with a descriptor or a number in Y: both transform.
+    let mut calc = with_a(2, 4);
+    calc.press_keys(&format!("{} {}", rcl(MA), rcl(MA)))
+        .unwrap();
+    assert_display(&mut calc, PYX, "A     4   2");
+    calc.press_keys(&format!("7 {}", rcl(MA))).unwrap();
+    assert_display(&mut calc, CYX, "A     2   4");
+}
+
+/// ZC to ZP to ZC and ZP to Z̃ to ZP are the identity, and the elements are not rounded.
+#[test]
+fn complex_transforms_round_trip() {
+    let values = ["1.2345678901", "-2", "3", "4E-50", "5", "-6E50", "7", "8"];
+    let mut calc = with(&[(MA, 2, 4, &values)]);
+    let original = elements(&calc, MA);
+    calc.press_keys(&format!("{} {} {}", rcl(MA), PYX, CYX))
+        .unwrap();
+    assert_eq!(elements(&calc, MA), original);
+    // As ZP (4×2), MATRIX 2 then 3.
+    calc.press_keys(PYX).unwrap();
+    let zp = elements(&calc, MA);
+    calc.press_keys(&format!("{MATRIX_2} {MATRIX_3}")).unwrap();
+    assert_eq!(elements(&calc, MA), zp);
+    assert_eq!(dims(&calc, MA), (4, 2));
 }
