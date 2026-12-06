@@ -372,6 +372,85 @@ impl Real {
         }
     }
 
+    /// The next larger 10-digit number: the one more unit in the 10th significant digit,
+    /// or `1E-99` for zero and zero for `-1E-99`. `None` for `9.999999999E99`, which has
+    /// no larger number.
+    ///
+    /// ```
+    /// use hp15c_core::number::Real;
+    /// let nine = Real::from_scaled(false, 9_999_999_999, -9);
+    /// assert_eq!(nine.next_up().unwrap().to_string(), "1.000000000E1");
+    /// ```
+    pub fn next_up(self) -> Option<Real> {
+        if self.negative {
+            Some(self.next_toward_zero())
+        } else {
+            self.next_away_from_zero()
+        }
+    }
+
+    /// The next smaller 10-digit number; see [`Real::next_up`]. `None` for
+    /// `-9.999999999E99`.
+    pub fn next_down(self) -> Option<Real> {
+        if self.negative {
+            self.next_away_from_zero()
+        } else if self.is_zero() {
+            Some(Real {
+                negative: true,
+                mantissa: MANTISSA_MIN,
+                exponent: EXPONENT_MIN,
+            })
+        } else {
+            Some(self.next_toward_zero())
+        }
+    }
+
+    /// The neighbor of a non-zero number that is closer to zero, or zero for `±1E-99`.
+    /// Zero gives zero.
+    fn next_toward_zero(self) -> Real {
+        if self.is_zero() {
+            return self;
+        }
+        if self.mantissa > MANTISSA_MIN {
+            return Real {
+                mantissa: self.mantissa - 1,
+                ..self
+            };
+        }
+        if self.exponent > EXPONENT_MIN {
+            Real {
+                mantissa: MANTISSA_MAX,
+                exponent: self.exponent - 1,
+                ..self
+            }
+        } else {
+            Real::ZERO
+        }
+    }
+
+    /// The neighbor that is farther from zero (`1E-99` for zero, with the sign of
+    /// `self`), or `None` at `±9.999999999E99`.
+    fn next_away_from_zero(self) -> Option<Real> {
+        if self.is_zero() {
+            return Some(Real {
+                negative: false,
+                mantissa: MANTISSA_MIN,
+                exponent: EXPONENT_MIN,
+            });
+        }
+        if self.mantissa < MANTISSA_MAX {
+            return Some(Real {
+                mantissa: self.mantissa + 1,
+                ..self
+            });
+        }
+        (self.exponent < EXPONENT_MAX).then_some(Real {
+            mantissa: MANTISSA_MIN,
+            exponent: self.exponent + 1,
+            ..self
+        })
+    }
+
     /// Returns `self + other`.
     pub fn plus(self, other: Real) -> Arith {
         let done = |value| Arith {
@@ -603,6 +682,44 @@ mod tests {
 
     fn r(neg: bool, mag: u64, exp10: i32) -> Real {
         Real::from_scaled(neg, mag, exp10)
+    }
+
+    #[test]
+    fn neighbors_step_one_unit_in_the_tenth_digit() {
+        let one = r(false, 1, 0);
+        assert_eq!(one.next_up(), Some(r(false, 1_000_000_001, -9)));
+        assert_eq!(one.next_down(), Some(r(false, 9_999_999_999, -10)));
+        // Carries across a power of ten, in both signs.
+        let nine = r(false, 9_999_999_999, -9);
+        assert_eq!(nine.next_up(), Some(r(false, 10, 0)));
+        assert_eq!(r(false, 10, 0).next_down(), Some(nine));
+        assert_eq!(nine.negated().next_down(), Some(r(true, 10, 0)));
+        assert_eq!(r(true, 10, 0).next_up(), Some(nine.negated()));
+        // Around zero.
+        let tiny = r(false, 1, -99);
+        assert_eq!(Real::ZERO.next_up(), Some(tiny));
+        assert_eq!(Real::ZERO.next_down(), Some(tiny.negated()));
+        assert_eq!(tiny.next_down(), Some(Real::ZERO));
+        assert_eq!(tiny.negated().next_up(), Some(Real::ZERO));
+        // The ends of the range.
+        let max = r(false, 9_999_999_999, 90);
+        assert_eq!(max.next_up(), None);
+        assert_eq!(max.negated().next_down(), None);
+        assert!(max.next_down().is_some_and(|d| d < max));
+    }
+
+    #[test]
+    fn neighbors_are_adjacent_in_order() {
+        for x in [
+            r(false, 123, -2),
+            r(true, 5, 40),
+            r(false, 1, -99),
+            r(true, 1, 99),
+        ] {
+            let up = x.next_up().unwrap();
+            assert!(up > x);
+            assert_eq!(up.next_down(), Some(x));
+        }
     }
 
     #[test]

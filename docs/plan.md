@@ -8,10 +8,17 @@
 | 2. Scientific functions | Merged into `main` (PR #1) |
 | 3. Programming | Merged into `main` (PR #2) |
 | 4. Complex numbers | Merged into `main` (PR #3) |
-| 5. Matrices | Done on branch `matrices` (steps 1a to 4); not yet merged into `main` |
-| 6. SOLVE and ∫ | Not started |
+| 5. Matrices | Merged into `main` (PR #4) |
+| 6. SOLVE and ∫ | In progress on branch `solve-integrate`: step 1 (SOLVE) done |
 
-Milestone 5 steps (Owner's Handbook Section 12, pp. 138–179, and Appendix C; Advanced Functions Handbook Section 4, pp. 82–99):
+Milestone 6 steps (Owner's Handbook Sections 13 and 14, pp. 180–204, and Appendices C–E; Advanced Functions Handbook Sections 1 and 2, pp. 10–55, and p. 63):
+1. **1, SOLVE:** the instruction (`f ÷ label`, keycode `42,10,n`, two bytes); running the user's function through the executor, with the stack filled with x before each call; the root search; the results in X, Y, Z and T; Error 8 from the keyboard and the skip in a program; the single-estimate rule; Error 7 for SOLVE inside SOLVE; Error 10 when 5 pool registers are not free; the pending returns it uses; R/S halting and resuming it; complex mode using the real stack only. Tested with the examples of Section 13 and Appendix D, in `tests/handbook_m6.rs`. Done: the search is in `math/solve.rs`, its driving in `exec.rs`.
+2. **2, ∫:** the instruction (`f ×`, keycode `42,20,n`); a Romberg method on the substitution x = 3u/2 − u³/2 with 13-digit sums (AFH pp. 40–41); the uncertainty from the display format (FIX absolute, SCI and ENG relative, n from I down to −6); X, Y, Z and T after it (integral, uncertainty, upper and lower limit); the current approximation in LASTx; Error 7 for ∫ inside ∫; ∫ inside SOLVE's function and SOLVE inside ∫'s both work (pp. 193 and 203); Error 10 when 23 pool registers are not free, for ∫ alone or with SOLVE. Tested with the examples of Section 14 and Appendix E.
+3. **3, end to end:** the applications of AFH Sections 1 and 2, and the three applications left waiting: Solving a System of Nonlinear Equations (AFH Section 4), Contour Integrals and Complex Potentials (AFH Section 3).
+
+The root search and the integration follow the Handbooks' descriptions, not HP's ROM, so roots and integrals match the Handbooks to the digits they show, while values that depend on the exact search path (the x left after Error 8, the "previous estimate" in Y, a root found inside a tolerance band, the digits of an uncertainty) may differ. Tests assert those through the property the Handbook describes instead.
+
+Milestone 5 steps (done; Owner's Handbook Section 12, pp. 138–179, and Appendix C; Advanced Functions Handbook Section 4, pp. 82–99):
 1. **1a, descriptors and matrix memory:** a stack or storage register holds a number or a matrix descriptor (A–E); matrices A–E with their dimensions and elements in the shared pool (one register per element, Error 10); DIM A–E, MATRIX 0 and 1, RCL DIM, RCL MATRIX, STO MATRIX (copy or fill), RESULT; the descriptor display; the tests on descriptors; Error 1 for any number operation given a descriptor. Done.
 2. **1b, matrix elements:** STO and RCL A–E through R0 and R1, STO g and RCL g through Y and X, USER-mode auto-increment (and the `u` program lines that skip after the last element), register arithmetic, x⇄, ISG and DSE on elements, and descriptors in I: (i), DIM I, RCL DIM I, GTO I and GSB I. Done.
 3. **2, matrix operations:** + − × ÷ with matrices and scalars, CHS, 1/x (inverse), MATRIX 4–9 (transpose, YᵀX, residual, row norm, Frobenius norm, determinant), LU form and AX = B, Error 11, and the stack and LASTx rules for matrix results. Done: the operations are in `matrix_ops.rs`, the arithmetic in `math/linalg.rs`.
@@ -61,20 +68,22 @@ crates/hp15c-core/src/
   entry.rs      digit entry (digits, ., EEX, CHS, ←)
   stack.rs      X Y Z T, LASTx, stack lift
   program.rs    program memory: the lines, the current line, editing, label search
-  exec.rs       running programs: RunState, step(), the return stack
+  exec.rs       running programs: RunState, step(), the return stack, driving SOLVE
   program_text.rs  saving and loading programs as text, mnemonics
   matrix.rs     matrices A–E, descriptors and the Value type
+  matrix_ops.rs the matrix operations: + − × ÷, 1/x, CHS, MATRIX 2–9, Py,x, Cy,x
   memory.rs     R0–R65 up to the highest allocated register (DIM (i)), and I; statistics registers R2–R7
   flags.rs      flags 0–9 (8 complex, 9 overflow)
   display.rs    FIX/SCI/ENG text, annunciators, RND rounding
   error.rs      HP errors 0–11
   math/         sci.rs, conv.rs, prob.rs, stats.rs: pure functions of Real;
-                complex.rs: the complex functions
+                complex.rs: the complex functions; linalg.rs: matrix arithmetic;
+                solve.rs: the SOLVE search
 crates/hp15c-core/tests/
   common/mod.rs        assert_display / assert_stack helpers
   handbook_m1.rs, handbook_m2.rs, handbook_m3.rs, handbook_m4.rs,
-  handbook_m5.rs, handbook_programs.rs, handbook_complex_programs.rs,
-  program_files.rs
+  handbook_m5.rs, handbook_m6.rs, handbook_programs.rs,
+  handbook_complex_programs.rs, handbook_matrix_programs.rs, program_files.rs
 ```
 
 Tests press keys by mnemonic, for example `calc.press_keys("9 ENTER 4 - 6 *")`. Mnemonics name the physical key by its primary label (`sqrt ex 10x yx 1/x CHS / SST GTO SIN COS TAN EEX * R/S GSB RDN x<>y BSP ENTER - ON f g STO RCL . S+ +` and the digits). Multi-digit numbers are separate keys: `1 0`, not `10`.

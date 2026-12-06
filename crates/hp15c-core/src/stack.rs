@@ -286,6 +286,23 @@ impl Stack {
         self.x = value;
     }
 
+    /// Sets the real X, Y, Z and T to `x`, as SOLVE does before each run of the user's
+    /// function (Owner's Handbook p. 181). LASTx, the imaginary stack and the lift flag
+    /// are unchanged.
+    pub(crate) fn fill_real(&mut self, x: Real) {
+        let v = Value::Number(x);
+        (self.x, self.y, self.z, self.t) = (v, v, v, v);
+    }
+
+    /// Sets the real X, Y, Z and T, as SOLVE does when it finishes. LASTx, the imaginary
+    /// stack and the lift flag are unchanged.
+    pub(crate) fn set_real_stack(&mut self, x: Real, y: Real, z: Real, t: Value) {
+        self.x = Value::Number(x);
+        self.y = Value::Number(y);
+        self.z = Value::Number(z);
+        self.t = t;
+    }
+
     /// ENTER: copies X into Y, lifting the stack (both stacks in complex mode).
     pub fn enter(&mut self) {
         self.t = self.z;

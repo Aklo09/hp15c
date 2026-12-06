@@ -1,6 +1,6 @@
 //! Data storage registers (R0 to R9, R.0 to R.9, R20 to R65 and I), the accounting of
-//! the register pool they share with program memory, the complex stack and the matrix
-//! elements, and the MEM status.
+//! the register pool they share with program memory, the complex stack, the matrix
+//! elements and the state of a SOLVE in progress, and the MEM status.
 
 use crate::error::Error;
 use crate::matrix::Value;
@@ -115,25 +115,36 @@ pub const POOL_REGISTERS: usize = 64;
 /// complex mode is on.
 pub const COMPLEX_REGISTERS: usize = 5;
 
+/// Pool registers that a SOLVE in progress keeps for its state (Owner's Handbook p. 193).
+pub const SOLVE_REGISTERS: usize = 5;
+
+/// The pool registers held while a SOLVE is in progress: [`SOLVE_REGISTERS`], or none
+/// when `solve_active` is false.
+pub(crate) fn iteration_registers(solve_active: bool) -> usize {
+    if solve_active { SOLVE_REGISTERS } else { 0 }
+}
+
 /// The registers of the shared pool that nothing uses, or `None` if the data registers
 /// R2 to R`dd`, `program_registers` registers of program memory, when `complex` is true
-/// the 5 registers of the complex stack, and `matrix_elements` matrix elements (one
-/// register each) need more than the pool holds.
+/// the 5 registers of the complex stack, `matrix_elements` matrix elements (one register
+/// each) and `iteration_registers` registers held by a SOLVE in progress (see
+/// [`iteration_registers`]) need more than the pool holds.
 ///
-/// This is the one place that adds up what draws on the pool. Features that take
-/// registers from it later (SOLVE, integration) subtract their share here.
+/// This is the one place that adds up what draws on the pool.
 pub(crate) fn uncommitted_registers(
     dd: u8,
     program_registers: usize,
     complex: bool,
     matrix_elements: usize,
+    iteration_registers: usize,
 ) -> Option<usize> {
     let data = usize::from(dd).saturating_sub(1);
     let complex = if complex { COMPLEX_REGISTERS } else { 0 };
     POOL_REGISTERS.checked_sub(
         data.checked_add(program_registers)?
             .checked_add(complex)?
-            .checked_add(matrix_elements)?,
+            .checked_add(matrix_elements)?
+            .checked_add(iteration_registers)?,
     )
 }
 
@@ -142,8 +153,8 @@ pub(crate) fn uncommitted_registers(
 pub struct MemoryStatus {
     /// `dd`: the highest allocated data register (1 to 65).
     pub highest_data_register: u8,
-    /// `uu`: the pool registers that neither data, program memory, the complex stack nor
-    /// matrix elements use.
+    /// `uu`: the pool registers that neither data, program memory, the complex stack, matrix
+    /// elements nor a SOLVE in progress use.
     pub uncommitted_registers: u8,
     /// `pp`: the pool registers that program memory takes.
     pub program_registers: u8,
@@ -459,11 +470,20 @@ mod tests {
     fn the_pool_counts_every_user() {
         // 18 data registers (R2 to R19), 3 program registers, 5 for the complex stack and
         // 10 matrix elements leave 28 of the 64.
-        assert_eq!(uncommitted_registers(19, 3, true, 10), Some(28));
-        assert_eq!(uncommitted_registers(19, 3, false, 10), Some(33));
-        assert_eq!(uncommitted_registers(1, 0, false, 64), Some(0));
-        assert_eq!(uncommitted_registers(1, 0, false, 65), None);
-        assert_eq!(uncommitted_registers(19, 0, false, usize::MAX), None);
+        assert_eq!(uncommitted_registers(19, 3, true, 10, 0), Some(28));
+        assert_eq!(uncommitted_registers(19, 3, false, 10, 0), Some(33));
+        assert_eq!(uncommitted_registers(1, 0, false, 64, 0), Some(0));
+        assert_eq!(uncommitted_registers(1, 0, false, 65, 0), None);
+        assert_eq!(uncommitted_registers(19, 0, false, usize::MAX, 0), None);
+        // A SOLVE in progress holds 5 registers.
+        assert_eq!(iteration_registers(true), SOLVE_REGISTERS);
+        assert_eq!(iteration_registers(false), 0);
+        assert_eq!(
+            uncommitted_registers(19, 3, true, 10, SOLVE_REGISTERS),
+            Some(23)
+        );
+        assert_eq!(uncommitted_registers(1, 0, false, 59, 5), Some(0));
+        assert_eq!(uncommitted_registers(1, 0, false, 59, 6), None);
     }
 
     #[test]

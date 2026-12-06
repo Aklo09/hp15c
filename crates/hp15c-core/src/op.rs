@@ -295,6 +295,27 @@ pub enum Op {
     Gto(Target),
     /// `GSB` label, or `GSB I`: run the subroutine at a label and return after it.
     Gsb(Target),
+    /// `SOLVE` label (f ÷, then the label; I is not accepted): find a root of f(x) = 0,
+    /// where f is the subroutine at the label, starting from the estimates in Y and X
+    /// (Owner's Handbook Section 13 and Appendix D). Programmable, two bytes.
+    ///
+    /// Before each run of the subroutine, x fills X, Y, Z and T of the real stack and
+    /// the subroutine returns f(x) in X (the real part in complex mode, and a descriptor
+    /// is Error 1). When the search ends, X is the root (or with no root the estimate
+    /// with the smallest |f|), Y the previous estimate, Z f(X) and T what the last run
+    /// left in Y; LASTx is whatever the subroutine left, and stack lift is enabled. A
+    /// root continues the program at the next line. From the keyboard the program stops
+    /// and X shows; with no root a keyboard SOLVE shows Error 8, and a program line skips
+    /// the next line with no error (p. 192).
+    ///
+    /// A program line uses one pending return and each run of the subroutine another; a
+    /// keyboard SOLVE uses none of its own. It holds 5 free registers of the pool while it
+    /// works. Errors, in this order: 7 for a SOLVE program line inside a SOLVE, 4 for a
+    /// missing label, 5 for no room on the return stack (program line only), 10 for no
+    /// room in the pool, 1 for a descriptor in X or Y. A keyboard SOLVE first clears the
+    /// return stack and drops a SOLVE halted earlier, as a keyboard GSB clears the
+    /// returns. An error inside the subroutine stops the program and drops the SOLVE.
+    Solve(Label),
     /// `RTN` (g GSB): end the program, or return from a subroutine.
     Rtn,
     /// `R/S`: start or stop the program.
@@ -462,6 +483,7 @@ impl Op {
             | Op::Label(_)
             | Op::Gto(_)
             | Op::Gsb(_)
+            | Op::Solve(_)
             | Op::Rtn
             | Op::Test(_)
             | Op::SetFlag(_)
@@ -882,6 +904,7 @@ impl Op {
             Op::Label(l) => list(&[C(42), C(21), l.field()]),
             Op::Gto(t) => list(&[C(22), target_field(t)]),
             Op::Gsb(t) => list(&[C(32), target_field(t)]),
+            Op::Solve(l) => list(&[C(42), C(10), l.field()]),
             Op::Rtn => codes(&[43, 32]),
             Op::RunStop => codes(&[31]),
             Op::Pause => codes(&[42, 31]),
@@ -940,8 +963,9 @@ impl Op {
     ///
     /// Two bytes: `LBL .n`, `GTO .n`, `SF`, `CF`, `F?`, `FIX`, `SCI` and `ENG` (all
     /// forms), `x⇄`, `DSE` and `ISG` on R2 to R.9, `STO` and `RCL` with an arithmetic
-    /// operator, `MATRIX n`, `STO MATRIX A` to `E`, the "User" forms of `STO` and `RCL`
-    /// ([`Op::StoUser`], [`Op::RclUser`]), and `STO g (i)` and `RCL g (i)`. Everything
+    /// operator, `MATRIX n`, `STO MATRIX A` to `E`, `SOLVE` (every label), the "User" forms
+    /// of `STO` and `RCL` ([`Op::StoUser`], [`Op::RclUser`]), and `STO g (i)` and
+    /// `RCL g (i)`. Everything
     /// else, including `GSB .n`, `DIM A` to `E` and `DIM I`, `RCL MATRIX`, the RESULT
     /// forms and `STO g A` to `E`, takes one byte (Owner's Handbook p. 218 lists the
     /// two-byte instructions).
@@ -964,6 +988,7 @@ impl Op {
             | Op::StoArith(..)
             | Op::RclArith(..)
             | Op::StoMatrix(_)
+            | Op::Solve(_)
             | Op::StoUser(_)
             | Op::RclUser(_)
             | Op::StoRowCol(ElementArg::Indirect)
@@ -1089,6 +1114,9 @@ mod tests {
             (Op::Gto(Target::Label(label(10))), "22 .0"),
             (Op::Gto(Target::Indirect), "22 25"),
             (Op::Gsb(Target::Label(label(3))), "32  3"),
+            (Op::Solve(label(0)), "42,10, 0"),
+            (Op::Solve(label(12)), "42,10,.2"),
+            (Op::Solve(label(20)), "42,10,11"),
             (Op::Gsb(Target::Indirect), "32 25"),
             (Op::Rtn, "43 32"),
             (Op::RunStop, "31"),
@@ -1174,6 +1202,9 @@ mod tests {
             Op::StoMatrix(MatrixName::E),
             Op::Matrix(MatrixFn::ClearAll),
             Op::Matrix(MatrixFn::Determinant),
+            Op::Solve(label(0)),
+            Op::Solve(label(12)),
+            Op::Solve(label(24)),
         ];
         for op in two {
             assert_eq!(op.bytes(), 2, "{op:?}");
