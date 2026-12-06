@@ -131,10 +131,10 @@ pub enum StatFn {
 
 /// The ten matrix functions of `f MATRIX n` (`n` from 0 to 9).
 ///
-/// MATRIX 0 and 1 set up the matrices and the row and column numbers. MATRIX 4 to 9 are
-/// the transpose, `YᵀX`, the residual, the norms and the determinant. MATRIX 2 and 3 (the
-/// complex transforms) are recorded and listed like any instruction, but executing one
-/// fails with Error 1 for now.
+/// MATRIX 0 and 1 set up the matrices and the row and column numbers. MATRIX 2 and 3
+/// convert a complex matrix between its partitioned form ZP and the form Z̃ that complex
+/// arithmetic needs (Owner's Handbook pp. 164 to 166). MATRIX 4 to 9 are the transpose,
+/// `YᵀX`, the residual, the norms and the determinant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum MatrixFn {
@@ -142,10 +142,11 @@ pub enum MatrixFn {
     ClearAll,
     /// `MATRIX 1`: store 1 in R0 and R1, the row and column numbers.
     ResetIndices,
-    /// `MATRIX 2`: transform ZP into ZC.
-    ToComplex,
-    /// `MATRIX 3`: transform ZC into ZP.
-    ToPartitioned,
+    /// `MATRIX 2`: transform the partitioned form ZP (`2m × n`, real parts above
+    /// imaginary parts) into Z̃ (`2m × 2n`, `[[X, −Y], [Y, X]]`).
+    PartitionedToTilde,
+    /// `MATRIX 3`: transform Z̃ (`2m × 2n`) back into ZP (`2m × n`).
+    TildeToPartitioned,
     /// `MATRIX 4`: transpose.
     Transpose,
     /// `MATRIX 5`: transpose of Y times X.
@@ -166,8 +167,8 @@ impl MatrixFn {
         Some(match n {
             0 => MatrixFn::ClearAll,
             1 => MatrixFn::ResetIndices,
-            2 => MatrixFn::ToComplex,
-            3 => MatrixFn::ToPartitioned,
+            2 => MatrixFn::PartitionedToTilde,
+            3 => MatrixFn::TildeToPartitioned,
             4 => MatrixFn::Transpose,
             5 => MatrixFn::TransposeMultiply,
             6 => MatrixFn::Residual,
@@ -183,8 +184,8 @@ impl MatrixFn {
         match self {
             MatrixFn::ClearAll => 0,
             MatrixFn::ResetIndices => 1,
-            MatrixFn::ToComplex => 2,
-            MatrixFn::ToPartitioned => 3,
+            MatrixFn::PartitionedToTilde => 2,
+            MatrixFn::TildeToPartitioned => 3,
             MatrixFn::Transpose => 4,
             MatrixFn::TransposeMultiply => 5,
             MatrixFn::Residual => 6,

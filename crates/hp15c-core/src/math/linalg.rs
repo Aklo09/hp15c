@@ -1,5 +1,6 @@
 //! Linear algebra on row-major slices of [`Real`]: products, residual, norms, LU
-//! decomposition, determinant, solving and inverse.
+//! decomposition, determinant, solving, inverse and the rearrangements of complex
+//! matrices.
 //!
 //! Nothing here knows about the calculator. A matrix is a slice of `rows * cols` numbers,
 //! row by row; a slice that is too short reads as zeros past its end, so no function
@@ -376,6 +377,61 @@ pub fn transpose(a: &[Real], rows: usize, cols: usize) -> Vec<Real> {
     (0..cols)
         .flat_map(|j| (0..rows).map(move |i| (i, j)))
         .map(|(i, j)| g.at(i, j))
+        .collect()
+}
+
+/// The ZP form of the ZC matrix `a`, which is `rows × cols` with `cols` even: the
+/// real parts of every row go to the top `rows` rows and the imaginary parts to the
+/// `rows` rows below, so the result is `2·rows × cols/2` (Py,x with a descriptor,
+/// Owner's Handbook p. 163). An odd `cols` ignores its last column.
+pub fn zc_to_zp(a: &[Real], rows: usize, cols: usize) -> Vec<Real> {
+    let g = Grid { data: a, cols };
+    let n = cols / 2;
+    let part =
+        |offset: usize| (0..rows).flat_map(move |i| (0..n).map(move |j| g.at(i, 2 * j + offset)));
+    part(0).chain(part(1)).collect()
+}
+
+/// The ZC form of the ZP matrix `a`, which is `rows × cols` with `rows` even: the
+/// inverse of [`zc_to_zp`], giving `rows/2 × 2·cols` (Cy,x with a descriptor, p. 163).
+/// An odd `rows` ignores its last row.
+pub fn zp_to_zc(a: &[Real], rows: usize, cols: usize) -> Vec<Real> {
+    let g = Grid { data: a, cols };
+    let m = rows / 2;
+    (0..m)
+        .flat_map(|i| (0..cols).flat_map(move |j| [g.at(i, j), g.at(m + i, j)]))
+        .collect()
+}
+
+/// The Z̃ form `[[X, −Y], [Y, X]]` of the ZP matrix `a`, which is `rows × cols` with
+/// `rows` even, giving `rows × 2·cols` (MATRIX 2, p. 164). An odd `rows` ignores its
+/// last row.
+pub fn zp_to_tilde(a: &[Real], rows: usize, cols: usize) -> Vec<Real> {
+    let g = Grid { data: a, cols };
+    let m = rows / 2;
+    let row = |i: usize| {
+        // Row `i` of the top half is `x, −y` and of the bottom half `y, x`, where
+        // x and y are rows `i` and `m + i` of `a`.
+        let (x, y) = (i, m + i);
+        (0..cols)
+            .map(move |j| g.at(x, j))
+            .chain((0..cols).map(move |j| g.at(y, j).negated()))
+    };
+    let below = |i: usize| {
+        let (x, y) = (i, m + i);
+        (0..cols)
+            .map(move |j| g.at(y, j))
+            .chain((0..cols).map(move |j| g.at(x, j)))
+    };
+    (0..m).flat_map(row).chain((0..m).flat_map(below)).collect()
+}
+
+/// The ZP form of the Z̃ matrix `a`, which is `rows × cols` with `cols` even: its left
+/// `cols/2` columns (MATRIX 3, p. 164). An odd `cols` rounds the half down.
+pub fn tilde_to_zp(a: &[Real], rows: usize, cols: usize) -> Vec<Real> {
+    let g = Grid { data: a, cols };
+    (0..rows)
+        .flat_map(|i| (0..cols / 2).map(move |j| g.at(i, j)))
         .collect()
 }
 

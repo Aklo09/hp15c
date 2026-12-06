@@ -1,5 +1,6 @@
 //! The matrix operations of the Owner's Handbook, Section 12 (pp. 147 to 160 and 174 to
-//! 179) and Appendix A: `+ − × ÷`, CHS and 1/x with a descriptor, and MATRIX 4 to 9.
+//! 179) and Appendix A: `+ − × ÷`, CHS and 1/x with a descriptor, MATRIX 4 to 9, and the
+//! complex-matrix transforms Py,x, Cy,x and MATRIX 2 and 3 (pp. 160 to 172).
 //!
 //! Every operation works in three steps: check the arguments (Error 11 for an improper
 //! matrix argument), check that the result fits the register pool (Error 10), then compute
@@ -18,6 +19,21 @@ use crate::math::linalg;
 use crate::matrix::{MatrixName, Value};
 use crate::number::{Arith, Real};
 use crate::op::{ArithOp, MatrixFn};
+
+/// The four rearrangements of a complex matrix (pp. 160 to 166). ZC is `m × 2n` with
+/// each complex element in two adjacent columns, ZP is `2m × n` with the real parts above
+/// the imaginary parts, and Z̃ is `2m × 2n`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ComplexTransform {
+    /// Py,x: ZC to ZP.
+    ZcToZp,
+    /// Cy,x: ZP to ZC.
+    ZpToZc,
+    /// MATRIX 2: ZP to Z̃.
+    ZpToTilde,
+    /// MATRIX 3: Z̃ to ZP.
+    TildeToZp,
+}
 
 /// A matrix an operation reads: a copy, so the operation can write to the same matrix
 /// while it still uses the old elements.
@@ -434,13 +450,16 @@ impl Calculator {
     /// * 9: the determinant of X, with the LU decomposition of X in `R` (redimensioned
     ///   `n × n`). An X that is in LU form is used as it is and copied into `R`.
     ///
-    /// Any other function is Error 1 (MATRIX 2 and 3 come in a later step).
+    /// * 2, 3: the transforms ZP to Z̃ and Z̃ to ZP of X, see
+    ///   [`Calculator::matrix_transform`].
+    ///
+    /// MATRIX 0 and 1 are not handled here and give Error 1.
     ///
     /// # Errors
     ///
     /// [`Error::ImproperMatrixArgument`], [`Error::InsufficientMemory`] and
     /// [`Error::ImproperMath`] as for [`Calculator::matrix_arith`], and
-    /// [`Error::ImproperMatrixOperation`] for MATRIX 2 and 3. Nothing changes on an error.
+    /// [`Error::ImproperMatrixOperation`] for MATRIX 0 and 1. Nothing changes on an error.
     pub(crate) fn matrix_function(&mut self, f: MatrixFn) -> Result<bool, Error> {
         let r = self.matrices.result();
         match f {
@@ -527,8 +546,69 @@ impl Calculator {
                     overflow: det.overflow || lu.overflow,
                 });
             }
-            _ => return Err(Error::ImproperMatrixOperation),
+            MatrixFn::PartitionedToTilde => self.matrix_transform(ComplexTransform::ZpToTilde)?,
+            MatrixFn::TildeToPartitioned => self.matrix_transform(ComplexTransform::TildeToZp)?,
+            MatrixFn::ClearAll | MatrixFn::ResetIndices => {
+                return Err(Error::ImproperMatrixOperation);
+            }
         }
         Ok(false)
+    }
+
+    /// Rearranges the complex matrix whose descriptor is in X, in place: Py,x (ZC to
+    /// ZP), Cy,x (ZP to ZC), MATRIX 2 (ZP to Z̃) and MATRIX 3 (Z̃ to ZP), pp. 160 to 166.
+    ///
+    /// The descriptor stays in X, so the display shows the new dimensions. The stack,
+    /// LASTx, the result matrix and the imaginary stack do not change (pp. 162 and 164),
+    /// and the matrix loses its LU flag and pivot record. Only MATRIX 2 changes the
+    /// number of elements, doubling it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ImproperMatrixArgument`] if X holds a number or a 0 × 0 matrix, if Py,x
+    /// or MATRIX 3 meets an odd column count, or if Cy,x or MATRIX 2 meets an odd row
+    /// count. [`Error::InsufficientMemory`] if the matrix doubled by MATRIX 2 does not fit
+    /// in the pool. Nothing changes on an error.
+    pub(crate) fn matrix_transform(&mut self, t: ComplexTransform) -> Result<(), Error> {
+        let x = self.operand_x()?;
+        let (rows, cols) = (x.rows, x.cols);
+        let proper = match t {
+            ComplexTransform::ZcToZp | ComplexTransform::TildeToZp => cols % 2 == 0,
+            ComplexTransform::ZpToZc | ComplexTransform::ZpToTilde => rows % 2 == 0,
+        };
+        if !proper {
+            return Err(Error::ImproperMatrixArgument);
+        }
+        let (new_rows, new_cols, elements) = match t {
+            ComplexTransform::ZcToZp => (
+                2 * rows,
+                cols / 2,
+                linalg::zc_to_zp(&x.elements, rows, cols),
+            ),
+            ComplexTransform::ZpToZc => (
+                rows / 2,
+                2 * cols,
+                linalg::zp_to_zc(&x.elements, rows, cols),
+            ),
+            ComplexTransform::ZpToTilde => {
+                (rows, 2 * cols, linalg::zp_to_tilde(&x.elements, rows, cols))
+            }
+            ComplexTransform::TildeToZp => {
+                (rows, cols / 2, linalg::tilde_to_zp(&x.elements, rows, cols))
+            }
+        };
+        self.check_result_room(x.name, new_rows * new_cols)?;
+        let result = Arith {
+            value: elements,
+            overflow: false,
+        };
+        self.commit(Outcome::store(
+            x.name,
+            new_rows,
+            new_cols,
+            result,
+            StackEffect::Keep,
+        ));
+        Ok(())
     }
 }

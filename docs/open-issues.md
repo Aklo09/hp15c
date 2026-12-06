@@ -4,7 +4,6 @@
 
 Check these against a real HP-15C or the Owner's Handbook (see [reference.md](reference.md)):
 - RAN# generator constants and the STO RAN# seed rule.
-- SCI 7–9 display: hidden digits cut or rounded.
 - Overflow shown in FIX 4 (`9.9999 99`).
 - tan at 90°: overflow, or something else.
 - →H.MS showing 60 seconds.
@@ -22,7 +21,6 @@ Check these against a real HP-15C or the Owner's Handbook (see [reference.md](re
 - Whether GTO from the keyboard clears pending returns. Here it keeps them, so R/S after a keyboard GTO can still return to an earlier caller.
 - Matrices: Error 1 when a descriptor is stored into an element; Error 11 for `STO g (i)` and `RCL g (i)` with a number in I; the USER form of STO/RCL (i) with a number in I (no increment, no skip); whether storing one element keeps the LU flag; the spacing of the descriptor display and the `d` for matrix D.
 - Matrix operations: the zero-pivot replacement (10⁻¹⁰ × the column's largest |element|), pivot ties, Error 11 for 0×0 arguments, number ÷ matrix (X unchanged, 0 ÷ matrix a zero matrix), A ÷ A, and Error 0 for a 0 stored on the diagonal of an LU form. Compare a few determinants and inverses of ill-conditioned matrices digit by digit: the emulator sums exactly, which may be more precise than the calculator.
-- Digit entry: whether `.` followed by ten 9s keeps all ten digits. The emulator keeps nine, counting the leading `0.` as a digit.
 - Matrix keycodes not shown in any Handbook listing: RCL RESULT (`45 26`), `STO g (i)` (`44,43,24`), `RCL g (i)` (`45,43,24`), DIM I (`42,23,25`) and RCL DIM I (`45,23,25`).
 
 Known limits:

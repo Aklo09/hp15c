@@ -35,8 +35,9 @@
 //!   The matrix operations work too: `+ − × ÷`, CHS and 1/x with descriptors, and MATRIX
 //!   4 to 9 (transpose, `YᵀX`, the residual, the row and Frobenius norms and the
 //!   determinant with LU decomposition), computed with exact sums rounded once
-//!   ([`math::linalg`]). MATRIX 2 and 3, Py,x and Cy,x with descriptors, and any other
-//!   operation that meets a descriptor give Error 1.
+//!   ([`math::linalg`]). The complex-matrix transforms work as well: Py,x and Cy,x with a
+//!   descriptor in X (ZC to ZP and back) and MATRIX 2 and 3 (ZP to Z̃ and back). Any other
+//!   operation that meets a descriptor gives Error 1.
 
 pub mod display;
 pub mod entry;
@@ -77,6 +78,7 @@ use exec::ReturnStack;
 use flags::Flags;
 use math::prob::Rng;
 use math::stats::Sums;
+use matrix_ops::ComplexTransform;
 use memory::{Memory, Slot};
 use number::Arith;
 use parser::{Parser, Prefix};
@@ -942,8 +944,7 @@ impl Calculator {
                 self.memory.write(Slot::Number(0), Real::ONE.into())?;
                 self.memory.write(Slot::Number(1), Real::ONE.into())?;
             }
-            // MATRIX 4 to 9 are in `matrix_ops`; MATRIX 2 and 3 are not implemented yet and
-            // are Error 1, like any matrix operation that cannot work.
+            // MATRIX 2 to 9 are in `matrix_ops`.
             Op::Matrix(f) => skip = self.matrix_function(f)?,
             Op::IndirectFormat(kind) => {
                 let i = self.memory.index_value().number()?.trunc();
@@ -1006,6 +1007,12 @@ impl Calculator {
             Op::SetAngle(mode) => self.angle = mode,
             Op::Monadic(MonadicFn::Reciprocal) if self.stack.x_value().as_matrix().is_some() => {
                 self.matrix_reciprocal()?;
+            }
+            Op::Dyadic(DyadicFn::Permutations) if self.stack.x_value().as_matrix().is_some() => {
+                self.matrix_transform(ComplexTransform::ZcToZp)?;
+            }
+            Op::Dyadic(DyadicFn::Combinations) if self.stack.x_value().as_matrix().is_some() => {
+                self.matrix_transform(ComplexTransform::ZpToZc)?;
             }
             Op::Monadic(f) => {
                 let real_x = self.stack.number_x()?;
