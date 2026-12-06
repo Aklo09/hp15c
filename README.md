@@ -17,9 +17,9 @@ Keys are named by their primary label, separated by spaces. Type a multi-digit n
 
 ## Status
 
-Done: number entry, the stack, storage registers, the FIX/SCI/ENG display, the scientific, conversion, probability and statistics functions, and programming: program mode and editing, running programs, subroutines, conditional tests, flags, loop counters and indirect addressing.
+Done: number entry, the stack, storage registers, the FIX/SCI/ENG display, the scientific, conversion, probability and statistics functions, and programming: program mode and editing, running programs, subroutines, conditional tests, flags, loop counters and indirect addressing, and complex numbers: complex mode, the imaginary stack and the complex functions.
 
-Not done yet: complex numbers, matrices, SOLVE and ∫. The milestone plan is in [docs/plan.md](docs/plan.md), and behavior still to check against real hardware is in [docs/open-issues.md](docs/open-issues.md).
+Not done yet: matrices, SOLVE and ∫. The milestone plan is in [docs/plan.md](docs/plan.md), and behavior still to check against real hardware is in [docs/open-issues.md](docs/open-issues.md).
 
 ## Programs
 

@@ -45,6 +45,17 @@ pub fn reg(calc: &Calculator, n: u8, dotted: bool) -> f64 {
     calc.register(r).expect("register exists").to_f64()
 }
 
+/// Asserts both displayed parts of X in complex mode: the real part now, then the
+/// imaginary part that `f (i)` shows until the next key. The `(i)` display is released
+/// again by the key that follows, so X and the stacks are left as they were.
+#[track_caller]
+pub fn assert_parts(calc: &mut Calculator, re: &str, im: &str) {
+    assert_eq!(calc.display().text, re, "real part");
+    calc.press_keys("f COS")
+        .unwrap_or_else(|e| panic!("cannot show the imaginary part: {e}"));
+    assert_eq!(calc.display().text, im, "imaginary part");
+}
+
 /// Lines one call to `step` may run, and how many calls the run helpers allow: together
 /// 1,000,000 lines.
 const LINES_PER_CALL: usize = 1_000;
