@@ -7,8 +7,8 @@ use hp15c_core::parser::Parser;
 
 use common::{assert_display, key_in_program, run_to_stop};
 use hp15c_core::{
-    ArithOp, Calculator, DyadicFn, FlagArg, FormatKind, Label, MonadicFn, Op, ProgramTextError,
-    ProgramTextErrorKind as Kind, Reg, RegArg, RunState, StatFn, Target, Test,
+    ArithOp, Calculator, DyadicFn, FlagArg, FormatKind, Label, MatrixFn, MatrixName, MonadicFn, Op,
+    ProgramTextError, ProgramTextErrorKind as Kind, Reg, RegArg, RunState, StatFn, Target, Test,
 };
 
 fn r(n: u8) -> RegArg {
@@ -79,6 +79,93 @@ fn every_programmable_op_round_trips() {
     }
 }
 
+/// Every matrix instruction, with its listing, mnemonic and size in bytes.
+fn matrix_instructions() -> Vec<(Op, String, String, u8)> {
+    let mut all = Vec::new();
+    for (name, letter, code) in [
+        (MatrixName::A, "A", "11"),
+        (MatrixName::B, "B", "12"),
+        (MatrixName::C, "C", "13"),
+        (MatrixName::D, "D", "14"),
+        (MatrixName::E, "E", "15"),
+    ] {
+        let mut add = |op, listing: String, mnemonic: String, bytes| {
+            all.push((op, listing, mnemonic, bytes));
+        };
+        add(
+            Op::DimMatrix(name),
+            format!("42,23,{code}"),
+            format!("DIM {letter}"),
+            1,
+        );
+        add(
+            Op::RclDimMatrix(name),
+            format!("45,23,{code}"),
+            format!("RCL DIM {letter}"),
+            1,
+        );
+        add(
+            Op::RclMatrix(name),
+            format!("45,16,{code}"),
+            format!("RCL MATRIX {letter}"),
+            1,
+        );
+        add(
+            Op::StoMatrix(name),
+            format!("44,16,{code}"),
+            format!("STO MATRIX {letter}"),
+            2,
+        );
+        add(
+            Op::SetResult(name),
+            format!("42,26,{code}"),
+            format!("RESULT {letter}"),
+            1,
+        );
+    }
+    all.push((Op::StoResult, "44 26".into(), "STO RESULT".into(), 1));
+    all.push((Op::RclResult, "45 26".into(), "RCL RESULT".into(), 1));
+    for n in 0..=9 {
+        let f = MatrixFn::from_digit(n).unwrap();
+        all.push((
+            Op::Matrix(f),
+            format!("42,16, {n}"),
+            format!("MATRIX {n}"),
+            2,
+        ));
+    }
+    all
+}
+
+/// The matrix instructions are among the ops that round-trip, and each one lists, reads
+/// back, is named and takes the number of bytes of Appendix C (p. 218).
+#[test]
+fn matrix_instructions_round_trip() {
+    let ops = all_ops();
+    let table = matrix_instructions();
+    for (op, listing, name, bytes) in &table {
+        assert!(ops.contains(op), "{op:?} cannot be keyed in");
+        assert_eq!(op.listing().unwrap().to_string(), *listing, "{op:?}");
+        assert_eq!(hp15c_core::program_text::mnemonic(*op), *name);
+        assert_eq!(op.bytes(), *bytes, "{op:?}");
+    }
+    let lines: Vec<Op> = table.iter().map(|t| t.0).collect();
+    let mut calc = Calculator::new();
+    calc.load_program(&bare_text(&lines)).unwrap();
+    assert_eq!(calc.program_lines(), lines);
+    let text = calc.save_program();
+    assert!(text.contains("001-42,23,11  # DIM A\n"), "{text}");
+    assert!(text.contains("-   44 26  # STO RESULT\n"), "{text}");
+    let mut fresh = Calculator::new();
+    fresh.load_program(&text).unwrap();
+    assert_eq!(fresh.program_lines(), lines);
+    // A listing that reads as another instruction is rejected: there is no MATRIX 10 and
+    // no matrix letter above E.
+    for bad in ["42,16,10", "42,23,16", "44,16,16", "42,26,10"] {
+        assert!(Calculator::new().load_program(bad).is_err(), "{bad}");
+    }
+}
+
 #[test]
 fn saved_text_format() {
     let mut calc = Calculator::new();
@@ -141,6 +228,9 @@ fn mnemonics_use_key_labels() {
         Op::RclDim,
         Op::ClearReg,
         Op::Stat(StatFn::Clear),
+        Op::DimMatrix(MatrixName::A),
+        Op::RclMatrix(MatrixName::B),
+        Op::Matrix(MatrixFn::ResetIndices),
     ];
     let names = [
         "LBL A",
@@ -177,6 +267,9 @@ fn mnemonics_use_key_labels() {
         "RCL DIM (i)",
         "CLEAR REG",
         "CLEAR Σ",
+        "DIM A",
+        "RCL MATRIX B",
+        "MATRIX 1",
     ];
     assert_eq!(ops.len(), names.len());
     for (op, name) in ops.iter().zip(names) {

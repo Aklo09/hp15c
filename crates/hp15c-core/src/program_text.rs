@@ -84,13 +84,13 @@ pub enum ProgramTextErrorKind {
         found: u64,
     },
     /// The program up to this line does not fit in the shared register pool next to the
-    /// data registers and, in complex mode, the complex stack.
+    /// data registers, the matrix elements and, in complex mode, the complex stack.
     #[error("the program needs {bytes} {} but only {available} are available", if *.bytes == 1 { "byte" } else { "bytes" })]
     DoesNotFit {
         /// The program bytes up to and including this line.
         bytes: usize,
-        /// The program bytes the pool can hold with the current data registers and, in
-        /// complex mode, the complex stack.
+        /// The program bytes the pool can hold with the current data registers, the
+        /// matrix elements and, in complex mode, the complex stack.
         available: usize,
     },
 }
@@ -107,9 +107,16 @@ pub(crate) fn save(lines: &[Op]) -> String {
 }
 
 /// Reads program text into program lines, checking that they fit with the data
-/// registers up to `dd` and, if `complex` is true, the complex stack.
-pub(crate) fn load(text: &str, dd: u8, complex: bool) -> Result<Vec<Op>, ProgramTextError> {
-    let available = memory::uncommitted_registers(dd, 0, complex).unwrap_or(0) * BYTES_PER_REGISTER;
+/// registers up to `dd`, `matrix_elements` matrix elements and, if `complex` is true, the
+/// complex stack.
+pub(crate) fn load(
+    text: &str,
+    dd: u8,
+    complex: bool,
+    matrix_elements: usize,
+) -> Result<Vec<Op>, ProgramTextError> {
+    let available = memory::uncommitted_registers(dd, 0, complex, matrix_elements).unwrap_or(0)
+        * BYTES_PER_REGISTER;
     let mut ops: Vec<Op> = Vec::new();
     let mut bytes = 0usize;
     for (index, raw) in text.lines().enumerate() {
@@ -135,7 +142,8 @@ pub(crate) fn load(text: &str, dd: u8, complex: bool) -> Result<Vec<Op>, Program
         }
         let op = decode(rest).map_err(fail)?;
         bytes += usize::from(op.bytes());
-        if memory::uncommitted_registers(dd, bytes.div_ceil(BYTES_PER_REGISTER), complex).is_none()
+        let program_registers = bytes.div_ceil(BYTES_PER_REGISTER);
+        if memory::uncommitted_registers(dd, program_registers, complex, matrix_elements).is_none()
         {
             return Err(fail(ProgramTextErrorKind::DoesNotFit { bytes, available }));
         }
@@ -282,6 +290,14 @@ pub fn mnemonic(op: Op) -> String {
         Op::Isg(r) => format!("ISG {}", reg(r)),
         Op::DimRegisters => "DIM (i)".into(),
         Op::RclDim => "RCL DIM (i)".into(),
+        Op::DimMatrix(m) => format!("DIM {m}"),
+        Op::RclDimMatrix(m) => format!("RCL DIM {m}"),
+        Op::RclMatrix(m) => format!("RCL MATRIX {m}"),
+        Op::StoMatrix(m) => format!("STO MATRIX {m}"),
+        Op::SetResult(m) => format!("RESULT {m}"),
+        Op::StoResult => "STO RESULT".into(),
+        Op::RclResult => "RCL RESULT".into(),
+        Op::Matrix(f) => format!("MATRIX {}", f.digit()),
         Op::IndirectFormat(kind) => format!("{} I", format_kind(kind)),
         Op::GotoLine(n) => format!("GTO CHS {n:03}"),
         Op::ProgramMode => "P/R".into(),

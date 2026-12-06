@@ -281,12 +281,13 @@ impl Calculator {
     /// # Errors
     ///
     /// Fails with [`Error::ImproperLine`] if the label is not in the program, if I holds a
-    /// label index above 24, or if I is negative and names a line past the last one.
+    /// label index above 24, or if I is negative and names a line past the last one, and
+    /// with [`Error::ImproperMatrixOperation`] if I holds a matrix descriptor.
     fn resolve_target(&self, target: Target, from: usize) -> Result<usize, Error> {
         let label = match target {
             Target::Label(label) => label,
             Target::Indirect => {
-                let index = self.index_magnitude();
+                let index = self.index_magnitude()?;
                 if self.memory.index_register().is_negative() {
                     return usize::try_from(index)
                         .ok()

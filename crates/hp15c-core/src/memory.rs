@@ -1,8 +1,9 @@
 //! Data storage registers (R0 to R9, R.0 to R.9, R20 to R65 and I), the accounting of
-//! the register pool they share with program memory and the complex stack, and the MEM
-//! status.
+//! the register pool they share with program memory, the complex stack and the matrix
+//! elements, and the MEM status.
 
 use crate::error::Error;
+use crate::matrix::Value;
 use crate::number::Real;
 use std::fmt;
 
@@ -115,19 +116,25 @@ pub const POOL_REGISTERS: usize = 64;
 pub const COMPLEX_REGISTERS: usize = 5;
 
 /// The registers of the shared pool that nothing uses, or `None` if the data registers
-/// R2 to R`dd`, `program_registers` registers of program memory and, when `complex` is
-/// true, the 5 registers of the complex stack need more than the pool holds.
+/// R2 to R`dd`, `program_registers` registers of program memory, when `complex` is true
+/// the 5 registers of the complex stack, and `matrix_elements` matrix elements (one
+/// register each) need more than the pool holds.
 ///
 /// This is the one place that adds up what draws on the pool. Features that take
-/// registers from it later (matrices, SOLVE, integration) subtract their share here.
+/// registers from it later (SOLVE, integration) subtract their share here.
 pub(crate) fn uncommitted_registers(
     dd: u8,
     program_registers: usize,
     complex: bool,
+    matrix_elements: usize,
 ) -> Option<usize> {
     let data = usize::from(dd).saturating_sub(1);
     let complex = if complex { COMPLEX_REGISTERS } else { 0 };
-    POOL_REGISTERS.checked_sub(data.checked_add(program_registers)?.checked_add(complex)?)
+    POOL_REGISTERS.checked_sub(
+        data.checked_add(program_registers)?
+            .checked_add(complex)?
+            .checked_add(matrix_elements)?,
+    )
 }
 
 /// The memory allocation that MEM shows: `dd uu pp-b`.
@@ -135,8 +142,8 @@ pub(crate) fn uncommitted_registers(
 pub struct MemoryStatus {
     /// `dd`: the highest allocated data register (1 to 65).
     pub highest_data_register: u8,
-    /// `uu`: the pool registers that neither data, program memory nor the complex stack
-    /// uses.
+    /// `uu`: the pool registers that neither data, program memory, the complex stack nor
+    /// matrix elements use.
     pub uncommitted_registers: u8,
     /// `pp`: the pool registers that program memory takes.
     pub program_registers: u8,
@@ -164,6 +171,10 @@ const DEFAULT_HIGHEST: u8 = 19;
 
 /// The data registers and the index register I.
 ///
+/// Each holds a [`Value`]: a number or a matrix descriptor. [`Memory::get`] and
+/// [`Memory::set`] read and write numbers; [`Memory::get_value`] and [`Memory::set_value`]
+/// read and write either.
+///
 /// Data registers are numbered 0 to `dd` in indirect numbering: 0 to 9 are R0 to R9, 10
 /// to 19 are R.0 to R.9, and 20 to 65 are R20 to R65. `dd` is the highest allocated
 /// register, 1 to 65, and starts at 19. Reading or writing a register above `dd` is
@@ -176,8 +187,8 @@ const DEFAULT_HIGHEST: u8 = 19;
 #[cfg_attr(feature = "serde", serde(try_from = "MemoryRepr"))]
 pub struct Memory {
     /// Registers 0 to `highest`, so its length is `highest + 1`.
-    registers: Vec<Real>,
-    index: Real,
+    registers: Vec<Value>,
+    index: Value,
     highest: u8,
 }
 
@@ -185,8 +196,8 @@ pub struct Memory {
 #[cfg(feature = "serde")]
 #[derive(serde::Deserialize)]
 struct MemoryRepr {
-    registers: Vec<Real>,
-    index: Real,
+    registers: Vec<Value>,
+    index: Value,
     highest: u8,
 }
 
@@ -216,36 +227,57 @@ impl TryFrom<MemoryRepr> for Memory {
 impl Default for Memory {
     fn default() -> Self {
         Memory {
-            registers: vec![Real::ZERO; usize::from(DEFAULT_HIGHEST) + 1],
-            index: Real::ZERO,
+            registers: vec![Value::Number(Real::ZERO); usize::from(DEFAULT_HIGHEST) + 1],
+            index: Value::Number(Real::ZERO),
             highest: DEFAULT_HIGHEST,
         }
     }
 }
 
 impl Memory {
-    /// Reads a register.
+    /// Reads a register as a number.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::ImproperRegister`] if the register is above the highest
+    /// allocated one, and [`Error::ImproperMatrixOperation`] if it holds a matrix
+    /// descriptor.
+    pub fn get(&self, reg: Reg) -> Result<Real, Error> {
+        self.read_number(reg.into())
+    }
+
+    /// Reads a register, which holds a number or a matrix descriptor.
     ///
     /// # Errors
     ///
     /// Returns [`Error::ImproperRegister`] if the register is above the highest
     /// allocated one.
-    pub fn get(&self, reg: Reg) -> Result<Real, Error> {
+    pub fn get_value(&self, reg: Reg) -> Result<Value, Error> {
         self.read(reg.into())
     }
 
-    /// Writes a register.
+    /// Writes a number to a register.
     ///
     /// # Errors
     ///
     /// Returns [`Error::ImproperRegister`] if the register is above the highest
     /// allocated one.
     pub fn set(&mut self, reg: Reg, value: Real) -> Result<(), Error> {
+        self.write(reg.into(), value.into())
+    }
+
+    /// Writes a number or a matrix descriptor to a register.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::ImproperRegister`] if the register is above the highest
+    /// allocated one.
+    pub fn set_value(&mut self, reg: Reg, value: Value) -> Result<(), Error> {
         self.write(reg.into(), value)
     }
 
     /// Reads a register by slot. Fails with [`Error::ImproperRegister`] above `dd`.
-    pub(crate) fn read(&self, slot: Slot) -> Result<Real, Error> {
+    pub(crate) fn read(&self, slot: Slot) -> Result<Value, Error> {
         match slot {
             Slot::Index => Ok(self.index),
             Slot::Number(n) => self
@@ -256,8 +288,14 @@ impl Memory {
         }
     }
 
+    /// Reads a register by slot as a number. Fails with [`Error::ImproperRegister`] above
+    /// `dd` and with [`Error::ImproperMatrixOperation`] for a descriptor.
+    pub(crate) fn read_number(&self, slot: Slot) -> Result<Real, Error> {
+        self.read(slot)?.number()
+    }
+
     /// Writes a register by slot. Fails with [`Error::ImproperRegister`] above `dd`.
-    pub(crate) fn write(&mut self, slot: Slot, value: Real) -> Result<(), Error> {
+    pub(crate) fn write(&mut self, slot: Slot, value: Value) -> Result<(), Error> {
         let target = match slot {
             Slot::Index => &mut self.index,
             Slot::Number(n) => self
@@ -286,7 +324,8 @@ impl Memory {
             return Err(Error::InsufficientMemory);
         }
         let dd = dd.max(1);
-        self.registers.resize(usize::from(dd) + 1, Real::ZERO);
+        self.registers
+            .resize(usize::from(dd) + 1, Value::Number(Real::ZERO));
         self.highest = dd;
         Ok(())
     }
@@ -295,36 +334,54 @@ impl Memory {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::ImproperRegister`] if R7 is not allocated.
+    /// Returns [`Error::ImproperRegister`] if R7 is not allocated, and
+    /// [`Error::ImproperMatrixOperation`] if one of the registers holds a matrix
+    /// descriptor.
     pub fn statistics(&self) -> Result<[Real; STAT_COUNT], Error> {
         match self.registers.get(2..8) {
-            Some(&[r2, r3, r4, r5, r6, r7]) => Ok([r2, r3, r4, r5, r6, r7]),
+            Some(&[r2, r3, r4, r5, r6, r7]) => Ok([
+                r2.number()?,
+                r3.number()?,
+                r4.number()?,
+                r5.number()?,
+                r6.number()?,
+                r7.number()?,
+            ]),
             _ => Err(Error::ImproperRegister),
         }
     }
 
-    /// Overwrites the statistics registers R2 to R7.
+    /// Overwrites the statistics registers R2 to R7 with numbers.
     ///
     /// # Errors
     ///
     /// Returns [`Error::ImproperRegister`] if R7 is not allocated.
     pub fn set_statistics(&mut self, values: [Real; STAT_COUNT]) -> Result<(), Error> {
-        self.registers
+        let registers = self
+            .registers
             .get_mut(2..8)
-            .ok_or(Error::ImproperRegister)?
-            .copy_from_slice(&values);
+            .ok_or(Error::ImproperRegister)?;
+        for (register, value) in registers.iter_mut().zip(values) {
+            *register = Value::Number(value);
+        }
         Ok(())
     }
 
-    /// The index register I.
+    /// The index register I as a number, or zero if it holds a matrix descriptor (see
+    /// [`Memory::index_value`]).
     pub fn index_register(&self) -> Real {
+        self.index.number_or_zero()
+    }
+
+    /// The index register I, which holds a number or a matrix descriptor.
+    pub fn index_value(&self) -> Value {
         self.index
     }
 
-    /// Sets all registers R0 to R`dd`, and I, to zero. `dd` is unchanged.
+    /// Sets all registers R0 to R`dd`, and I, to the number zero. `dd` is unchanged.
     pub fn clear(&mut self) {
-        self.registers.fill(Real::ZERO);
-        self.index = Real::ZERO;
+        self.registers.fill(Value::Number(Real::ZERO));
+        self.index = Value::Number(Real::ZERO);
     }
 }
 
@@ -364,15 +421,61 @@ mod tests {
     }
 
     #[test]
+    fn registers_hold_descriptors() {
+        use crate::matrix::MatrixName;
+        let mut m = Memory::default();
+        let reg = Reg::numbered(4).unwrap();
+        let a = Value::Matrix(MatrixName::A);
+        m.set_value(reg, a).unwrap();
+        assert_eq!(m.get_value(reg), Ok(a));
+        assert_eq!(m.get(reg), Err(Error::ImproperMatrixOperation));
+        // A register that does not exist is reported before the descriptor is.
+        assert_eq!(
+            m.read_number(Slot::Number(66)),
+            Err(Error::ImproperRegister)
+        );
+        // A descriptor in R2 to R7 stops the statistics; I reads as zero as a number.
+        m.set_value(Reg::numbered(7).unwrap(), a).unwrap();
+        assert_eq!(m.statistics(), Err(Error::ImproperMatrixOperation));
+        m.set_value(Reg::I, a).unwrap();
+        assert_eq!(m.index_value(), a);
+        assert_eq!(m.index_register(), Real::ZERO);
+        // A number replaces the descriptor; CLEAR REG sets descriptors to zero.
+        m.set(reg, Real::ONE).unwrap();
+        assert_eq!(m.get(reg), Ok(Real::ONE));
+        m.clear();
+        assert_eq!(
+            m.get_value(Reg::numbered(7).unwrap()),
+            Ok(Value::Number(Real::ZERO))
+        );
+        assert_eq!(m.index_value(), Value::Number(Real::ZERO));
+        // Overwriting the statistics registers replaces descriptors too.
+        m.set_value(Reg::numbered(3).unwrap(), a).unwrap();
+        m.set_statistics([Real::ONE; STAT_COUNT]).unwrap();
+        assert_eq!(m.statistics(), Ok([Real::ONE; STAT_COUNT]));
+    }
+
+    #[test]
+    fn the_pool_counts_every_user() {
+        // 18 data registers (R2 to R19), 3 program registers, 5 for the complex stack and
+        // 10 matrix elements leave 28 of the 64.
+        assert_eq!(uncommitted_registers(19, 3, true, 10), Some(28));
+        assert_eq!(uncommitted_registers(19, 3, false, 10), Some(33));
+        assert_eq!(uncommitted_registers(1, 0, false, 64), Some(0));
+        assert_eq!(uncommitted_registers(1, 0, false, 65), None);
+        assert_eq!(uncommitted_registers(19, 0, false, usize::MAX), None);
+    }
+
+    #[test]
     fn resize_keeps_and_zeroes() {
         let mut m = Memory::default();
         assert_eq!(m.highest(), 19);
-        m.write(Slot::Number(19), Real::ONE).unwrap();
+        m.write(Slot::Number(19), Real::ONE.into()).unwrap();
         m.resize(10).unwrap();
         assert_eq!(m.read(Slot::Number(19)), Err(Error::ImproperRegister));
         assert_eq!(m.statistics().map(|s| s[0]), Ok(Real::ZERO));
         m.resize(30).unwrap();
-        assert_eq!(m.read(Slot::Number(19)), Ok(Real::ZERO));
+        assert_eq!(m.read_number(Slot::Number(19)), Ok(Real::ZERO));
         m.resize(0).unwrap();
         assert_eq!(m.highest(), 1);
         assert_eq!(m.statistics(), Err(Error::ImproperRegister));

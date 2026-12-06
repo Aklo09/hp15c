@@ -7,11 +7,18 @@
 | 1. Foundation | Merged into `main` (PR #1) |
 | 2. Scientific functions | Merged into `main` (PR #1) |
 | 3. Programming | Merged into `main` (PR #2) |
-| 4. Complex numbers | Done on branch `complex`; awaiting the merge into `main` |
-| 5. Matrices | Not started |
+| 4. Complex numbers | Merged into `main` (PR #3) |
+| 5. Matrices | In progress on branch `matrices`: step 1a next |
 | 6. SOLVE and ∫ | Not started |
 
-Milestone 4 steps (Owner's Handbook Section 11, pp. 120–137; Advanced Functions Handbook Section 3, pp. 56–64):
+Milestone 5 steps (Owner's Handbook Section 12, pp. 138–179, and Appendix C; Advanced Functions Handbook Section 4, pp. 82–99):
+1. **1a, descriptors and matrix memory:** a stack or storage register holds a number or a matrix descriptor (A–E); matrices A–E with their dimensions and elements in the shared pool (one register per element, Error 10); DIM A–E, MATRIX 0 and 1, RCL DIM, RCL MATRIX, STO MATRIX (copy or fill), RESULT; the descriptor display; the tests on descriptors; Error 1 for any number operation given a descriptor.
+2. **1b, matrix elements:** STO and RCL A–E through R0 and R1, STO g and RCL g through Y and X, USER-mode auto-increment (and the `u` program lines that skip after the last element), register arithmetic, x⇄, ISG and DSE on elements, and descriptors in I: (i), DIM I, RCL DIM I, GTO I and GSB I.
+3. **2, matrix operations:** + − × ÷ with matrices and scalars, CHS, 1/x (inverse), MATRIX 4–9 (transpose, YᵀX, residual, row norm, Frobenius norm, determinant), LU form and AX = B, Error 11, and the stack and LASTx rules for matrix results.
+4. **3, complex matrices:** Py,x and Cy,x on descriptors (Zᶜ and Zᴾ) and MATRIX 2 and 3.
+5. **4, end to end:** the Section 12 examples and the Advanced Functions Handbook Section 4 applications that need no SOLVE or ∫, as integration tests.
+
+Milestone 4 steps (done; Owner's Handbook Section 11, pp. 120–137; Advanced Functions Handbook Section 3, pp. 56–64):
 1. **1, complex mode and stack:** flag 8 and the imaginary stack (X, Y, Z, T and LASTx, five registers from the pool, Error 10 when they are not free), the C annunciator, `f I` (keycode 42 25), `Re⇄Im` (42 30), `f (i)` to show the imaginary part, the rule that a new number zeroes imaginary X (except after ← and CLx), the stack operations on both stacks, and the real-only operations (CHS, CLx, ←, STO, RCL). Done.
 2. **2, complex functions:** + − × ÷ yˣ, √x x² LN LOG eˣ 10ˣ 1/x ABS, the trigonometric and hyperbolic functions and their inverses in radians, →P and →R in the angle mode, complex results from real arguments in complex mode (√−5, asin 2.404), the complex tests x=0, TEST 0, 5 and 6, and the principal branches of the Advanced Functions Handbook (pp. 59–62). Done, in `math/complex.rs`.
 3. **3, end to end:** the Section 11 examples and problems, including the two programs, as integration tests. Done, in `tests/handbook_m4.rs` and `tests/handbook_complex_programs.rs`, with the Advanced Functions Handbook applications that need no matrices, SOLVE or ∫ (nth roots, Newton's method for complex roots). The matrix storage, contour-integral and complex-potential applications wait for Milestones 5 and 6.
@@ -56,6 +63,7 @@ crates/hp15c-core/src/
   program.rs    program memory: the lines, the current line, editing, label search
   exec.rs       running programs: RunState, step(), the return stack
   program_text.rs  saving and loading programs as text, mnemonics
+  matrix.rs     matrices A–E, descriptors and the Value type
   memory.rs     R0–R65 up to the highest allocated register (DIM (i)), and I; statistics registers R2–R7
   flags.rs      flags 0–9 (8 complex, 9 overflow)
   display.rs    FIX/SCI/ENG text, annunciators, RND rounding
@@ -65,7 +73,8 @@ crates/hp15c-core/src/
 crates/hp15c-core/tests/
   common/mod.rs        assert_display / assert_stack helpers
   handbook_m1.rs, handbook_m2.rs, handbook_m3.rs, handbook_m4.rs,
-  handbook_programs.rs, handbook_complex_programs.rs, program_files.rs
+  handbook_m5.rs, handbook_programs.rs, handbook_complex_programs.rs,
+  program_files.rs
 ```
 
 Tests press keys by mnemonic, for example `calc.press_keys("9 ENTER 4 - 6 *")`. Mnemonics name the physical key by its primary label (`sqrt ex 10x yx 1/x CHS / SST GTO SIN COS TAN EEX * R/S GSB RDN x<>y BSP ENTER - ON f g STO RCL . S+ +` and the digits). Multi-digit numbers are separate keys: `1 0`, not `10`.

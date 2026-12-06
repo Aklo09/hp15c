@@ -1,0 +1,511 @@
+//! Register values, matrix descriptors and the five matrices A to E.
+//!
+//! A register of the stack or of storage holds a [`Value`]: a number, or the descriptor
+//! of one of the matrices. A [`Matrix`] has its own rows, columns and elements; the
+//! calculator keeps the five of them in [`Matrices`], together with the result matrix.
+//! Every element takes one register of the pool shared with data registers, program
+//! memory and the complex stack, at most [`MAX_ELEMENTS`] in all (Owner's Handbook
+//! pp. 140 and 218).
+
+use crate::error::Error;
+use crate::memory::POOL_REGISTERS;
+use crate::number::Real;
+use std::fmt;
+
+/// The most elements all five matrices can hold together: the whole pool.
+pub const MAX_ELEMENTS: usize = POOL_REGISTERS;
+
+/// One of the five matrices, A to E.
+///
+/// The name is also what a matrix descriptor holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum MatrixName {
+    /// Matrix A.
+    A,
+    /// Matrix B.
+    B,
+    /// Matrix C.
+    C,
+    /// Matrix D.
+    D,
+    /// Matrix E.
+    E,
+}
+
+impl MatrixName {
+    /// The five names in order.
+    pub const ALL: [MatrixName; 5] = [
+        MatrixName::A,
+        MatrixName::B,
+        MatrixName::C,
+        MatrixName::D,
+        MatrixName::E,
+    ];
+
+    /// The position of the matrix: 0 for A to 4 for E.
+    pub fn index(self) -> usize {
+        match self {
+            MatrixName::A => 0,
+            MatrixName::B => 1,
+            MatrixName::C => 2,
+            MatrixName::D => 3,
+            MatrixName::E => 4,
+        }
+    }
+
+    /// The name at position `n` (0 for A to 4 for E), or `None` above 4.
+    pub fn from_index(n: usize) -> Option<MatrixName> {
+        MatrixName::ALL.get(n).copied()
+    }
+
+    /// The capital letter, `A` to `E`.
+    pub fn letter(self) -> char {
+        match self {
+            MatrixName::A => 'A',
+            MatrixName::B => 'B',
+            MatrixName::C => 'C',
+            MatrixName::D => 'D',
+            MatrixName::E => 'E',
+        }
+    }
+
+    /// The letter as the seven-segment display draws it: `A`, `b`, `C`, `d` and `E`.
+    ///
+    /// The Handbook shows B as `b` (pp. 140, 142 and 149). `d` for D is the same
+    /// seven-segment shape and is not shown in the Handbook.
+    pub fn display_letter(self) -> char {
+        match self {
+            MatrixName::B => 'b',
+            MatrixName::D => 'd',
+            other => other.letter(),
+        }
+    }
+}
+
+impl fmt::Display for MatrixName {
+    /// Formats as the capital letter, `A` to `E`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.letter())
+    }
+}
+
+/// What a stack or storage register holds: a number or a matrix descriptor.
+///
+/// A descriptor names one of the matrices A to E. It moves through ENTER, `x⇄y`, `R↓`,
+/// STO, RCL and the other stack operations like a number, but any operation that needs
+/// a number fails with Error 1 when it meets one (Owner's Handbook pp. 148, 175 and
+/// 206).
+///
+/// With the `serde` feature a number is written as the number and a descriptor as the
+/// letter of the matrix, so that the saved form of a number does not change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(untagged))]
+pub enum Value {
+    /// A number.
+    Number(Real),
+    /// The descriptor of a matrix.
+    Matrix(MatrixName),
+}
+
+impl Value {
+    /// The number, or `None` for a descriptor.
+    pub fn as_number(self) -> Option<Real> {
+        match self {
+            Value::Number(x) => Some(x),
+            Value::Matrix(_) => None,
+        }
+    }
+
+    /// The matrix the descriptor names, or `None` for a number.
+    pub fn as_matrix(self) -> Option<MatrixName> {
+        match self {
+            Value::Number(_) => None,
+            Value::Matrix(name) => Some(name),
+        }
+    }
+
+    /// The number, or zero for a descriptor. The plain number accessors of
+    /// [`Calculator`](crate::Calculator) use this.
+    pub fn number_or_zero(self) -> Real {
+        self.as_number().unwrap_or(Real::ZERO)
+    }
+
+    /// The number a function can work on.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::ImproperMatrixOperation`] (Error 1) for a descriptor.
+    pub fn number(self) -> Result<Real, Error> {
+        self.as_number().ok_or(Error::ImproperMatrixOperation)
+    }
+}
+
+impl From<Real> for Value {
+    fn from(x: Real) -> Value {
+        Value::Number(x)
+    }
+}
+
+impl From<MatrixName> for Value {
+    fn from(name: MatrixName) -> Value {
+        Value::Matrix(name)
+    }
+}
+
+/// One matrix: its rows, columns, elements and whether it holds an LU decomposition.
+///
+/// Elements are stored row by row. A matrix is either 0 × 0 (the initial size) or has at
+/// least one row and one column, and never more than [`MAX_ELEMENTS`] elements. The LU
+/// flag is shown as two dashes after the name in the display of its descriptor. MATRIX 9
+/// (determinant) and ÷ with a matrix in X set it (Owner's Handbook p. 148); DIM and
+/// storing a number in every element clear it. Only a square matrix can have it.
+///
+/// With the `serde` feature, deserializing fails if the number of elements is not rows
+/// times columns, if only one of rows and columns is 0, if there are more than
+/// [`MAX_ELEMENTS`] elements, or if the LU flag is set on a matrix that is not square.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "MatrixRepr"))]
+pub struct Matrix {
+    rows: usize,
+    cols: usize,
+    elements: Vec<Real>,
+    lu: bool,
+}
+
+/// The shape of [`Matrix`] before it is checked.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+struct MatrixRepr {
+    rows: usize,
+    cols: usize,
+    elements: Vec<Real>,
+    lu: bool,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<MatrixRepr> for Matrix {
+    type Error = String;
+
+    fn try_from(v: MatrixRepr) -> Result<Self, String> {
+        if v.rows > MAX_ELEMENTS || v.cols > MAX_ELEMENTS {
+            return Err(format!("a {} × {} matrix is too large", v.rows, v.cols));
+        }
+        if (v.rows == 0) != (v.cols == 0) {
+            return Err(format!(
+                "a matrix with {} rows and {} columns must be 0 × 0",
+                v.rows, v.cols
+            ));
+        }
+        if v.elements.len() != v.rows * v.cols {
+            return Err(format!(
+                "{} elements stored in a {} × {} matrix",
+                v.elements.len(),
+                v.rows,
+                v.cols
+            ));
+        }
+        if v.elements.len() > MAX_ELEMENTS {
+            return Err(format!("{} elements in one matrix", v.elements.len()));
+        }
+        if v.lu && (v.rows != v.cols || v.rows == 0) {
+            return Err("only a square matrix can be in LU form".to_string());
+        }
+        Ok(Matrix {
+            rows: v.rows,
+            cols: v.cols,
+            elements: v.elements,
+            lu: v.lu,
+        })
+    }
+}
+
+impl Matrix {
+    /// The number of rows.
+    pub fn rows(&self) -> usize {
+        self.rows
+    }
+
+    /// The number of columns.
+    pub fn cols(&self) -> usize {
+        self.cols
+    }
+
+    /// The number of elements, which is rows times columns.
+    pub fn len(&self) -> usize {
+        self.elements.len()
+    }
+
+    /// Whether the matrix is 0 × 0.
+    pub fn is_empty(&self) -> bool {
+        self.elements.is_empty()
+    }
+
+    /// Whether the matrix holds an LU decomposition.
+    pub fn is_lu(&self) -> bool {
+        self.lu
+    }
+
+    /// The elements row by row.
+    pub fn elements(&self) -> &[Real] {
+        &self.elements
+    }
+
+    /// The element in `row` and `column`, both counted from 1, or `None` outside the
+    /// matrix.
+    pub fn get(&self, row: usize, column: usize) -> Option<Real> {
+        if row == 0 || column == 0 || row > self.rows || column > self.cols {
+            return None;
+        }
+        self.elements
+            .get((row - 1) * self.cols + column - 1)
+            .copied()
+    }
+
+    /// Gives the matrix `rows` × `cols`, keeping the elements in row order: extras are
+    /// dropped from the end and zeros are added at the end (Owner's Handbook pp. 142
+    /// and 143). Either count being 0 gives 0 × 0. The LU flag is cleared.
+    fn dimension(&mut self, rows: usize, cols: usize) {
+        let (rows, cols) = if rows == 0 || cols == 0 {
+            (0, 0)
+        } else {
+            (rows, cols)
+        };
+        self.rows = rows;
+        self.cols = cols;
+        self.elements.resize(rows * cols, Real::ZERO);
+        self.lu = false;
+    }
+}
+
+/// The five matrices A to E and the designated result matrix.
+///
+/// All matrices start 0 × 0 and the result matrix is A. [`Matrices`] does not know the
+/// size of the shared pool: the caller checks that the new element count fits (with
+/// [`Matrices::count_with`]) before it changes a dimension.
+///
+/// With the `serde` feature, deserializing fails if a matrix is invalid (see
+/// [`Matrix`]) or the matrices hold more than [`MAX_ELEMENTS`] elements together.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "MatricesRepr"))]
+pub struct Matrices {
+    matrices: [Matrix; 5],
+    result: MatrixName,
+}
+
+/// The shape of [`Matrices`] before its total is checked.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+struct MatricesRepr {
+    matrices: [Matrix; 5],
+    result: MatrixName,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<MatricesRepr> for Matrices {
+    type Error = String;
+
+    fn try_from(v: MatricesRepr) -> Result<Self, String> {
+        let total: usize = v.matrices.iter().map(Matrix::len).sum();
+        if total > MAX_ELEMENTS {
+            return Err(format!("{total} matrix elements, at most {MAX_ELEMENTS}"));
+        }
+        Ok(Matrices {
+            matrices: v.matrices,
+            result: v.result,
+        })
+    }
+}
+
+impl Default for Matrices {
+    fn default() -> Self {
+        Matrices {
+            matrices: Default::default(),
+            result: MatrixName::A,
+        }
+    }
+}
+
+impl Matrices {
+    /// The matrix called `name`.
+    pub fn get(&self, name: MatrixName) -> &Matrix {
+        &self.matrices[name.index()]
+    }
+
+    /// The designated result matrix.
+    pub fn result(&self) -> MatrixName {
+        self.result
+    }
+
+    /// The elements of all five matrices together, which is the number of pool
+    /// registers they take.
+    pub fn count(&self) -> usize {
+        self.matrices.iter().map(Matrix::len).sum()
+    }
+
+    /// The elements of all five matrices together if `name` had `len` elements.
+    pub fn count_with(&self, name: MatrixName, len: usize) -> usize {
+        (self.count() - self.get(name).len()).saturating_add(len)
+    }
+
+    /// Designates the result matrix.
+    pub(crate) fn set_result(&mut self, name: MatrixName) {
+        self.result = name;
+    }
+
+    /// Dimensions matrix `name` to `rows` × `cols` as [`Matrix::dimension`] says.
+    pub(crate) fn dimension(&mut self, name: MatrixName, rows: usize, cols: usize) {
+        self.matrices[name.index()].dimension(rows, cols);
+    }
+
+    /// Dimensions all five matrices 0 × 0.
+    pub(crate) fn clear_all(&mut self) {
+        for m in &mut self.matrices {
+            m.dimension(0, 0);
+        }
+    }
+
+    /// Stores `value` in every element of `name`. The LU flag is cleared.
+    pub(crate) fn fill(&mut self, name: MatrixName, value: Real) {
+        let m = &mut self.matrices[name.index()];
+        m.elements.fill(value);
+        m.lu = false;
+    }
+
+    /// Makes `to` a copy of `from`: same size, elements and LU flag.
+    pub(crate) fn copy(&mut self, from: MatrixName, to: MatrixName) {
+        if from != to {
+            self.matrices[to.index()] = self.matrices[from.index()].clone();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn n(v: u64) -> Real {
+        Real::from_scaled(false, v, 0)
+    }
+
+    #[test]
+    fn names_and_values() {
+        for (i, name) in MatrixName::ALL.into_iter().enumerate() {
+            assert_eq!(name.index(), i);
+            assert_eq!(MatrixName::from_index(i), Some(name));
+        }
+        assert_eq!(MatrixName::from_index(5), None);
+        assert_eq!(MatrixName::B.letter(), 'B');
+        assert_eq!(MatrixName::B.display_letter(), 'b');
+        assert_eq!(MatrixName::C.to_string(), "C");
+        let v = Value::from(MatrixName::D);
+        assert_eq!(v.as_matrix(), Some(MatrixName::D));
+        assert_eq!(v.as_number(), None);
+        assert_eq!(v.number_or_zero(), Real::ZERO);
+        assert_eq!(v.number(), Err(Error::ImproperMatrixOperation));
+        assert_eq!(Value::from(n(3)).number(), Ok(n(3)));
+    }
+
+    #[test]
+    fn dimension_keeps_row_order() {
+        // The 2×3 matrix of the Handbook (p. 142) becomes 2×2, then 2×4.
+        let mut m = Matrices::default();
+        m.dimension(MatrixName::A, 2, 3);
+        for (i, e) in m.matrices[0].elements.iter_mut().enumerate() {
+            *e = n(u64::try_from(i).unwrap() + 1);
+        }
+        let start = m.clone();
+        m.dimension(MatrixName::A, 2, 2);
+        let a = m.get(MatrixName::A);
+        assert_eq!((a.rows(), a.cols()), (2, 2));
+        assert_eq!(a.elements(), [n(1), n(2), n(3), n(4)]);
+        // From the 2×3 again: 2×4 keeps the six values and adds two zeros.
+        let mut m = start;
+        m.dimension(MatrixName::A, 2, 4);
+        let a = m.get(MatrixName::A);
+        assert_eq!(
+            a.elements(),
+            [n(1), n(2), n(3), n(4), n(5), n(6), n(0), n(0)]
+        );
+        assert_eq!(a.get(1, 4), Some(n(4)));
+        assert_eq!(a.get(2, 1), Some(n(5)));
+        assert_eq!(a.get(2, 4), Some(n(0)));
+        assert_eq!(a.get(3, 1), None);
+        assert_eq!(a.get(0, 1), None);
+        m.dimension(MatrixName::A, 0, 5);
+        assert!(m.get(MatrixName::A).is_empty());
+        assert_eq!(m.get(MatrixName::A).cols(), 0);
+    }
+
+    #[test]
+    fn count_fill_copy_and_clear() {
+        let mut m = Matrices::default();
+        assert_eq!((m.count(), m.result()), (0, MatrixName::A));
+        m.dimension(MatrixName::B, 2, 3);
+        m.dimension(MatrixName::C, 1, 4);
+        assert_eq!(m.count(), 10);
+        assert_eq!(m.count_with(MatrixName::B, 20), 24);
+        assert_eq!(m.count_with(MatrixName::A, 5), 15);
+        m.fill(MatrixName::B, n(7));
+        assert_eq!(m.get(MatrixName::B).elements(), [n(7); 6]);
+        m.copy(MatrixName::B, MatrixName::C);
+        assert_eq!(m.get(MatrixName::C), m.get(MatrixName::B));
+        m.copy(MatrixName::C, MatrixName::C);
+        assert_eq!(m.count(), 12);
+        m.set_result(MatrixName::E);
+        m.clear_all();
+        assert_eq!((m.count(), m.result()), (0, MatrixName::E));
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn value_serialization_keeps_numbers_plain() {
+        let number = serde_json::to_value(Value::from(n(5))).unwrap();
+        assert_eq!(number, serde_json::to_value(n(5)).unwrap());
+        let matrix = serde_json::to_value(Value::from(MatrixName::C)).unwrap();
+        assert_eq!(matrix, serde_json::json!("C"));
+        for v in [Value::from(n(5)), Value::from(MatrixName::E)] {
+            let back: Value = serde_json::from_value(serde_json::to_value(v).unwrap()).unwrap();
+            assert_eq!(back, v);
+        }
+        assert!(serde_json::from_value::<Value>(serde_json::json!("F")).is_err());
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn deserialize_checks_matrix_shape() {
+        let mut m = Matrices::default();
+        m.dimension(MatrixName::A, 2, 2);
+        let json = serde_json::to_value(&m).unwrap();
+        assert_eq!(serde_json::from_value::<Matrices>(json.clone()).unwrap(), m);
+        let edit = |f: &dyn Fn(&mut serde_json::Value)| {
+            let mut value = json.clone();
+            f(&mut value["matrices"][0]);
+            serde_json::from_value::<Matrices>(value)
+        };
+        assert!(edit(&|a| a["rows"] = 3.into()).is_err());
+        assert!(edit(&|a| a["elements"] = serde_json::json!([])).is_err());
+        assert!(edit(&|a| a["lu"] = true.into()).is_ok());
+        assert!(edit(&|a| a["cols"] = 1.into()).is_err());
+        assert!(edit(&|a| a["rows"] = 0.into()).is_err());
+        // 65 elements in one matrix.
+        let zero = serde_json::to_value(Real::ZERO).unwrap();
+        let too_many = edit(&|a| {
+            a["rows"] = 13.into();
+            a["cols"] = 5.into();
+            a["elements"] = serde_json::Value::Array(vec![zero.clone(); 65]);
+        });
+        assert!(too_many.is_err());
+        // 40 elements in two matrices.
+        let mut value = json.clone();
+        for i in 0..2 {
+            value["matrices"][i]["rows"] = 8.into();
+            value["matrices"][i]["cols"] = 5.into();
+            value["matrices"][i]["elements"] = serde_json::Value::Array(vec![zero.clone(); 40]);
+        }
+        assert!(serde_json::from_value::<Matrices>(value).is_err());
+    }
+}

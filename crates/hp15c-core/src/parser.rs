@@ -1,10 +1,11 @@
 //! The key parser: turns key presses into complete [`Op`]s.
 
 use crate::keys::Key;
+use crate::matrix::MatrixName;
 use crate::memory::Reg;
 use crate::op::{
-    AngleMode, ArithOp, DyadicFn, FlagArg, FormatKind, Label, MonadicFn, Op, RegArg, StatFn,
-    Target, Test,
+    AngleMode, ArithOp, DyadicFn, FlagArg, FormatKind, Label, MatrixFn, MonadicFn, Op, RegArg,
+    StatFn, Target, Test,
 };
 
 /// The shift state shown by the `f` and `g` annunciators.
@@ -86,10 +87,16 @@ enum Pending {
         arith: Option<ArithOp>,
         dot: bool,
     },
-    /// RCL DIM waiting for `(i)`.
+    /// RCL DIM waiting for `(i)` or a matrix letter A to E.
     RclDim,
-    /// DIM waiting for `(i)`.
+    /// DIM waiting for `(i)` or a matrix letter A to E.
     Dim,
+    /// STO MATRIX (`recall` false) or RCL MATRIX waiting for a matrix letter A to E.
+    MatrixOf { recall: bool },
+    /// MATRIX waiting for its digit, 0 to 9.
+    MatrixFn,
+    /// RESULT waiting for a matrix letter A to E.
+    Result,
     /// HYP (`inverse` false) or HYP⁻¹ waiting for SIN, COS or TAN.
     Hyp { inverse: bool },
     /// GTO (`gsb` false) or GSB waiting for a label, after an optional `.`.
@@ -110,7 +117,7 @@ impl Pending {
     /// Whether an `f` key may come before the argument without changing it.
     fn accepts_gold(self) -> bool {
         match self {
-            Pending::Hyp { .. } | Pending::Line(_) => false,
+            Pending::Hyp { .. } | Pending::Line(_) | Pending::MatrixFn => false,
             Pending::Memory { dot, .. }
             | Pending::Target { dot, .. }
             | Pending::Label { dot }
@@ -121,7 +128,9 @@ impl Pending {
 }
 
 /// Whether `key` is an argument key whose meaning is a gold function: I, (i), DIM,
-/// the labels A to E, and RAN#. Only these may follow the `f` of an abbreviated sequence.
+/// the labels A to E, and RAN#. Only these may follow the `f` of an abbreviated
+/// sequence; MATRIX and RESULT (CHS and EEX) may too, but only after a plain STO or RCL
+/// (see [`follows_gold`]).
 fn is_gold_function(key: Key) -> bool {
     matches!(
         key,
@@ -137,6 +146,20 @@ fn is_gold_function(key: Key) -> bool {
     )
 }
 
+/// Whether `key` may follow the `f` that came after `pending`'s keys.
+fn follows_gold(pending: Pending, key: Key) -> bool {
+    is_gold_function(key)
+        || (matches!(key, Key::Chs | Key::Eex)
+            && matches!(
+                pending,
+                Pending::Memory {
+                    arith: None,
+                    dot: false,
+                    ..
+                }
+            ))
+}
+
 /// State machine that decodes key presses into [`Op`]s.
 ///
 /// It tracks the `f`/`g` prefix and instructions with a pending argument, for example
@@ -145,7 +168,9 @@ fn is_gold_function(key: Key) -> bool {
 /// itself ignored. Keys that have no function here are ignored and clear any prefix.
 ///
 /// An instruction waiting for an argument accepts an `f` before a key that is a gold
-/// function (`STO f TAN` for `STO I`); the `f` has no other effect.
+/// function (`STO f TAN` for `STO I`); the `f` has no other effect. CHS (MATRIX) and EEX
+/// (RESULT) are accepted after that `f` only for a plain STO or RCL (`RCL f CHS` for
+/// `RCL MATRIX`).
 ///
 /// The five keys √x, eˣ, 10ˣ, yˣ and 1/x are also the labels A to E. Outside USER mode
 /// `f` followed by one of them is `GSB A` to `GSB E` and the plain key is the function;
@@ -213,7 +238,7 @@ impl Parser {
                 self.gold = true;
                 return None;
             }
-            if gold && !is_gold_function(key) {
+            if gold && !follows_gold(pending, key) {
                 return None;
             }
             return self.feed_pending(pending, key);
@@ -271,6 +296,13 @@ impl Parser {
                     self.pending = Some(Pending::RclDim);
                     return None;
                 }
+                if key == Key::Chs && plain {
+                    self.pending = Some(Pending::MatrixOf { recall });
+                    return None;
+                }
+                if key == Key::Eex && plain {
+                    return Some(if recall { Op::RclResult } else { Op::StoResult });
+                }
                 let reg = match key {
                     Key::Tan if !dot => Some(RegArg::Direct(Reg::I)),
                     Key::Cos if !dot => Some(RegArg::Indirect),
@@ -298,8 +330,19 @@ impl Parser {
                 }
                 None
             }
-            Pending::RclDim => (key == Key::Cos).then_some(Op::RclDim),
-            Pending::Dim => (key == Key::Cos).then_some(Op::DimRegisters),
+            Pending::RclDim if key == Key::Cos => Some(Op::RclDim),
+            Pending::RclDim => matrix_of(key).map(Op::RclDimMatrix),
+            Pending::Dim if key == Key::Cos => Some(Op::DimRegisters),
+            Pending::Dim => matrix_of(key).map(Op::DimMatrix),
+            Pending::MatrixOf { recall } => matrix_of(key).map(|name| {
+                if recall {
+                    Op::RclMatrix(name)
+                } else {
+                    Op::StoMatrix(name)
+                }
+            }),
+            Pending::MatrixFn => MatrixFn::from_digit(key.digit()?).map(Op::Matrix),
+            Pending::Result => matrix_of(key).map(Op::SetResult),
             Pending::Target { gsb, dot } => {
                 let make = |target| {
                     if gsb {
@@ -436,6 +479,8 @@ impl Parser {
             Key::Gto => Pending::Hyp { inverse: false },
             Key::Sst => Pending::Label { dot: false },
             Key::Sin => Pending::Dim,
+            Key::Chs => Pending::MatrixFn,
+            Key::Eex => Pending::Result,
             Key::Tan => return Some(Op::MakeComplex),
             Key::Cos => return Some(Op::ShowImaginary),
             Key::Subtract => return Some(Op::SwapReIm),
@@ -579,6 +624,18 @@ fn label_of(key: Key, dot: bool) -> Option<Label> {
     }
 }
 
+/// The matrix named by one of the keys A to E (√x, eˣ, 10ˣ, yˣ and 1/x).
+fn matrix_of(key: Key) -> Option<MatrixName> {
+    match key {
+        Key::Sqrt => Some(MatrixName::A),
+        Key::Ex => Some(MatrixName::B),
+        Key::TenX => Some(MatrixName::C),
+        Key::Yx => Some(MatrixName::D),
+        Key::Reciprocal => Some(MatrixName::E),
+        _ => None,
+    }
+}
+
 /// The test selected by `TEST n`.
 fn test_of(n: u8) -> Option<Test> {
     Some(match n {
@@ -660,7 +717,7 @@ mod tests {
         assert_eq!(run(&[Key::F, Key::G, Key::Enter]), vec![Op::LastX]);
         assert_eq!(run(&[Key::G, Key::F, Key::D7, Key::D2]), vec![Op::Fix(2)]);
         // An unknown shifted key is ignored and clears the prefix.
-        assert_eq!(run(&[Key::F, Key::Chs, Key::Enter]), vec![Op::Enter]);
+        assert_eq!(run(&[Key::F, Key::Divide, Key::Enter]), vec![Op::Enter]);
         // An invalid argument cancels the pending STO and is not executed.
         assert_eq!(
             run(&[Key::Sto, Key::F, Key::D1, Key::D2]),
@@ -960,7 +1017,7 @@ mod tests {
             run(&[Key::F, Key::Sin, Key::D1, Key::D2]),
             vec![Op::Digit(2)]
         );
-        assert_eq!(run(&[Key::F, Key::Sin, Key::Sqrt]), vec![]);
+        assert_eq!(run(&[Key::F, Key::Sin, Key::Eex]), vec![]);
         assert_eq!(run(&[Key::Rcl, Key::Sin, Key::Cos]), vec![Op::RclDim]);
         assert_eq!(
             run(&[Key::Rcl, Key::F, Key::Sin, Key::Cos]),
@@ -987,6 +1044,126 @@ mod tests {
             run(&[Key::Sto, Key::Sin, Key::Cos]),
             vec![Op::Monadic(MonadicFn::Cos)]
         );
+    }
+
+    #[test]
+    fn matrix_keys() {
+        // CHS and EEX after an `f` are MATRIX and RESULT only after a plain STO or RCL:
+        // everywhere else the `f` cancels the instruction and the key is ignored.
+        assert_eq!(
+            run(&[Key::Gto, Key::F, Key::Chs, Key::D0, Key::D0, Key::D2]),
+            vec![Op::Digit(0), Op::Digit(0), Op::Digit(2)]
+        );
+        for head in [
+            vec![Key::Gto],
+            vec![Key::Gsb],
+            vec![Key::Sto, Key::Add],
+            vec![Key::F, Key::Sin],
+            vec![Key::Rcl, Key::Sin],
+            vec![Key::F, Key::D7],
+            vec![Key::F, Key::D4],
+            vec![Key::G, Key::D4],
+            vec![Key::G, Key::Subtract],
+            vec![Key::F, Key::Sst],
+            vec![Key::Sto, Key::Chs],
+            vec![Key::F, Key::Eex],
+        ] {
+            for key in [Key::Chs, Key::Eex] {
+                let mut keys = head.clone();
+                keys.extend([Key::F, key, Key::D1]);
+                assert_eq!(run(&keys), vec![Op::Digit(1)], "{keys:?}");
+            }
+        }
+        use MatrixName::{A, B, C, D, E};
+        let letters = [
+            (Key::Sqrt, A),
+            (Key::Ex, B),
+            (Key::TenX, C),
+            (Key::Yx, D),
+            (Key::Reciprocal, E),
+        ];
+        for (key, name) in letters {
+            // f DIM, RCL DIM, RCL MATRIX, STO MATRIX and f RESULT, with and without f.
+            assert_eq!(run(&[Key::F, Key::Sin, key]), vec![Op::DimMatrix(name)]);
+            assert_eq!(
+                run(&[Key::F, Key::Sin, Key::F, key]),
+                vec![Op::DimMatrix(name)]
+            );
+            assert_eq!(
+                run(&[Key::Rcl, Key::Sin, key]),
+                vec![Op::RclDimMatrix(name)]
+            );
+            assert_eq!(
+                run(&[Key::Rcl, Key::F, Key::Sin, key]),
+                vec![Op::RclDimMatrix(name)]
+            );
+            assert_eq!(run(&[Key::Rcl, Key::Chs, key]), vec![Op::RclMatrix(name)]);
+            assert_eq!(
+                run(&[Key::Rcl, Key::F, Key::Chs, Key::F, key]),
+                vec![Op::RclMatrix(name)]
+            );
+            assert_eq!(run(&[Key::Sto, Key::Chs, key]), vec![Op::StoMatrix(name)]);
+            assert_eq!(
+                run(&[Key::Sto, Key::F, Key::Chs, key]),
+                vec![Op::StoMatrix(name)]
+            );
+            assert_eq!(run(&[Key::F, Key::Eex, key]), vec![Op::SetResult(name)]);
+            assert_eq!(
+                run(&[Key::F, Key::Eex, Key::F, key]),
+                vec![Op::SetResult(name)]
+            );
+        }
+        // STO RESULT and RCL RESULT, with and without f.
+        assert_eq!(run(&[Key::Sto, Key::Eex]), vec![Op::StoResult]);
+        assert_eq!(run(&[Key::Sto, Key::F, Key::Eex]), vec![Op::StoResult]);
+        assert_eq!(run(&[Key::Rcl, Key::Eex]), vec![Op::RclResult]);
+        assert_eq!(run(&[Key::Rcl, Key::F, Key::Eex]), vec![Op::RclResult]);
+        // MATRIX 0 to 9, and nothing else after it. An `f` cancels it, as it does HYP.
+        for n in 0..=9 {
+            let key = Key::ALL.into_iter().find(|k| k.digit() == Some(n)).unwrap();
+            let f = MatrixFn::from_digit(n).unwrap();
+            assert_eq!(run(&[Key::F, Key::Chs, key]), vec![Op::Matrix(f)]);
+        }
+        assert_eq!(
+            run(&[Key::F, Key::Chs, Key::Sqrt, Key::D2]),
+            vec![Op::Digit(2)]
+        );
+        assert_eq!(
+            run(&[Key::F, Key::Chs, Key::F, Key::D1, Key::D2]),
+            vec![Op::Digit(1), Op::Digit(2)]
+        );
+        // Invalid keys cancel the instruction and are ignored.
+        assert_eq!(
+            run(&[Key::Sto, Key::Chs, Key::D1, Key::D2]),
+            vec![Op::Digit(2)]
+        );
+        assert_eq!(
+            run(&[Key::Sto, Key::Chs, Key::Tan, Key::D2]),
+            vec![Op::Digit(2)]
+        );
+        assert_eq!(
+            run(&[Key::Rcl, Key::Sin, Key::Chs, Key::D2]),
+            vec![Op::Digit(2)]
+        );
+        // No operator or dot between STO or RCL and MATRIX or RESULT.
+        assert_eq!(
+            run(&[Key::Sto, Key::Add, Key::Chs, Key::Sqrt]),
+            vec![Op::Monadic(MonadicFn::Sqrt)]
+        );
+        assert_eq!(run(&[Key::Rcl, Key::Dot, Key::Eex]), vec![]);
+        // STO A to E is element access, which is not implemented yet.
+        assert_eq!(run(&[Key::Sto, Key::Sqrt]), vec![]);
+        // The f annunciator shows after STO MATRIX f, but not after MATRIX f.
+        let mut p = Parser::default();
+        for key in [Key::Sto, Key::Chs, Key::F] {
+            p.feed(key);
+        }
+        assert!(p.awaiting_gold_argument());
+        let mut p = Parser::default();
+        for key in [Key::F, Key::Chs, Key::F] {
+            p.feed(key);
+        }
+        assert!(!p.awaiting_gold_argument());
     }
 
     #[test]
