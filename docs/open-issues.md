@@ -20,6 +20,8 @@ Check these against a real HP-15C or the Owner's Handbook (see [reference.md](re
 - Where R/S in a program leaves the current line, and whether GSB I with a negative I goes to a line.
 - Whether `f A` in P/R mode records GSB A, and whether the return stack survives GTO CHS nnn and program edits.
 - Whether GTO from the keyboard clears pending returns. Here it keeps them, so R/S after a keyboard GTO can still return to an earlier caller.
+- Matrices: Error 1 when a descriptor is stored into an element; Error 11 for `STO g (i)` and `RCL g (i)` with a number in I; the USER form of STO/RCL (i) with a number in I (no increment, no skip); whether storing one element keeps the LU flag; the spacing of the descriptor display and the `d` for matrix D.
+- Matrix keycodes not shown in any Handbook listing: RCL RESULT (`45 26`), `STO g (i)` (`44,43,24`), `RCL g (i)` (`45,43,24`), DIM I (`42,23,25`) and RCL DIM I (`45,23,25`).
 
 Known limits:
 - RAD trig for |x| ≥ 10⁸ uses plain `f64`, so the last digits can be wrong there. Documented in `math/sci.rs` (`sin_cos`).

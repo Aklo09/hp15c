@@ -10,6 +10,14 @@
 //! 003-   43 32  # RTN
 //! ```
 //!
+//! A line that holds the "User" form of STO or RCL of a matrix element (keyed in while
+//! USER mode was on, see [`Op::StoUser`]) has `u` in place of the dash, as the
+//! calculator displays it:
+//!
+//! ```text
+//! 004u   44 11  # USER STO A
+//! ```
+//!
 //! [`Calculator::save_program`](crate::Calculator::save_program) writes this and
 //! [`Calculator::load_program`](crate::Calculator::load_program) reads it. The core does
 //! no file I/O; front ends read and write the files.
@@ -19,14 +27,18 @@
 //! `#` starts a comment anywhere on a line, and blank lines are ignored. Each remaining
 //! line holds an optional line number and the keycodes of one instruction:
 //!
-//! - The line number is digits followed by `-`, or three or more digits followed by
-//!   whitespace or the end of the line. If it is present it must be the number of the
+//! - The line number is digits followed by `-` or `u`, or three or more digits followed
+//!   by whitespace or the end of the line. If it is present it must be the number of the
 //!   next line, so a missing or repeated line is caught. A `000-` line without keycodes,
 //!   before the first instruction, is skipped.
+//! - A `u` before the keycodes, with or without a line number (`004u 44 11`, `u 44 11`),
+//!   marks the "User" form. It is allowed only on STO and RCL of a letter A to E or
+//!   `(i)`, and without it such a line is the plain form.
 //! - Keycodes are separated by commas or whitespace. Each is one or two digits, or `.n`
 //!   for the `.` key followed by the digit `n`.
 //!
-//! The keycodes are turned into keys and fed to a fresh [`Parser`], so an abbreviated
+//! The keycodes are turned into keys and fed to a fresh [`Parser`] (with USER mode on
+//! for a `u` line), so an abbreviated
 //! sequence such as `44 25` (`STO f TAN`, which is `STO I`) reads as it does when typed.
 //! The line must produce exactly one programmable instruction, and that instruction's own
 //! listing must equal the keycodes, which rejects a line such as `42 11` that would
@@ -68,6 +80,10 @@ pub enum ProgramTextErrorKind {
     /// The instruction cannot be stored in a program, such as `←` or `SST`.
     #[error("the instruction cannot be stored in a program")]
     NotProgrammable,
+    /// The line is marked `u`, but the instruction is not STO or RCL of a matrix letter A
+    /// to E or `(i)`, which are the only ones that have a "User" form.
+    #[error("only STO and RCL of A to E or (i) can be marked u")]
+    NotUserForm,
     /// The keycodes read as an instruction whose own listing is different, so the line
     /// is not written the way the calculator lists it.
     #[error("the keycodes read as an instruction listed as {listed}")]
@@ -101,7 +117,12 @@ pub(crate) fn save(lines: &[Op]) -> String {
     let mut text = format!("# HP-15C program: {} lines, {bytes} bytes\n", lines.len());
     for (i, &op) in lines.iter().enumerate() {
         let listing = op.listing().map(|l| l.to_string()).unwrap_or_default();
-        text.push_str(&format!("{:03}-{listing:>8}  # {}\n", i + 1, mnemonic(op)));
+        let mark = if op.is_user_form() { 'u' } else { '-' };
+        text.push_str(&format!(
+            "{:03}{mark}{listing:>8}  # {}\n",
+            i + 1,
+            mnemonic(op)
+        ));
     }
     text
 }
@@ -127,6 +148,10 @@ pub(crate) fn load(
             continue;
         }
         let (number, rest) = split_line_number(code);
+        let (user, rest) = match rest.trim_start().strip_prefix('u') {
+            Some(after) => (true, after),
+            None => (false, rest),
+        };
         let has_keycodes = rest.split(is_separator).any(|t| !t.is_empty());
         if let Some(found) = number {
             if found == 0 && !has_keycodes && ops.is_empty() {
@@ -140,7 +165,7 @@ pub(crate) fn load(
                 }));
             }
         }
-        let op = decode(rest).map_err(fail)?;
+        let op = decode(rest, user).map_err(fail)?;
         bytes += usize::from(op.bytes());
         let program_registers = bytes.div_ceil(BYTES_PER_REGISTER);
         if memory::uncommitted_registers(dd, program_registers, complex, matrix_elements).is_none()
@@ -156,14 +181,18 @@ fn is_separator(c: char) -> bool {
     c == ',' || c.is_whitespace()
 }
 
-/// Splits a leading line number off a line of code (comment removed, trimmed).
+/// Splits a leading line number off a line of code (comment removed, trimmed). A `u`
+/// after the number stays in the rest.
 fn split_line_number(code: &str) -> (Option<u64>, &str) {
     let digits = code.chars().take_while(char::is_ascii_digit).count();
     // The digits are ASCII, so `digits` is also a byte offset.
     let (number, after) = code.split_at(digits);
+    // A dash and a `u` together (`001-u`) is no line number: the line is malformed.
     let rest = if digits > 0 && after.starts_with('-') {
-        after.get(1..)
-    } else if digits >= 3 && after.chars().next().is_none_or(char::is_whitespace) {
+        after.get(1..).filter(|r| !r.trim_start().starts_with('u'))
+    } else if (digits > 0 && after.starts_with('u'))
+        || (digits >= 3 && after.chars().next().is_none_or(char::is_whitespace))
+    {
         Some(after)
     } else {
         None
@@ -174,8 +203,9 @@ fn split_line_number(code: &str) -> (Option<u64>, &str) {
     }
 }
 
-/// Decodes the keycode fields of one line into the one instruction they spell.
-fn decode(fields_text: &str) -> Result<Op, ProgramTextErrorKind> {
+/// Decodes the keycode fields of one line into the one instruction they spell, with
+/// USER mode on for a line marked `u`.
+fn decode(fields_text: &str, user: bool) -> Result<Op, ProgramTextErrorKind> {
     use ProgramTextErrorKind as Kind;
     let mut fields: Vec<Field> = Vec::new();
     let mut keys: Vec<Key> = Vec::new();
@@ -210,6 +240,9 @@ fn decode(fields_text: &str) -> Result<Op, ProgramTextErrorKind> {
     }
 
     let mut parser = Parser::default();
+    if user {
+        parser.toggle_user();
+    }
     let mut ops = keys.into_iter().filter_map(|key| parser.feed(key));
     let (op, extra) = (ops.next(), ops.next());
     let op = match (op, extra) {
@@ -217,6 +250,9 @@ fn decode(fields_text: &str) -> Result<Op, ProgramTextErrorKind> {
         _ => return Err(Kind::NotOneInstruction),
     };
     let listing = op.listing().ok_or(Kind::NotProgrammable)?;
+    if user && !op.is_user_form() {
+        return Err(Kind::NotUserForm);
+    }
     if listing != Listing::new(&fields) {
         return Err(Kind::ListingMismatch {
             listed: listing.to_string(),
@@ -247,6 +283,10 @@ pub fn mnemonic(op: Op) -> String {
         Op::Sto(r) => format!("STO {}", reg(r)),
         Op::StoArith(a, r) => format!("STO {} {}", arith(a), reg(r)),
         Op::Rcl(r) => format!("RCL {}", reg(r)),
+        Op::StoUser(e) => format!("USER STO {}", reg(e.into())),
+        Op::RclUser(e) => format!("USER RCL {}", reg(e.into())),
+        Op::StoRowCol(e) => format!("STO g {}", reg(e.into())),
+        Op::RclRowCol(e) => format!("RCL g {}", reg(e.into())),
         Op::RclArith(a, r) => format!("RCL {} {}", arith(a), reg(r)),
         Op::Monadic(f) => monadic(f).into(),
         Op::Dyadic(DyadicFn::Power) => "yˣ".into(),
@@ -290,6 +330,8 @@ pub fn mnemonic(op: Op) -> String {
         Op::Isg(r) => format!("ISG {}", reg(r)),
         Op::DimRegisters => "DIM (i)".into(),
         Op::RclDim => "RCL DIM (i)".into(),
+        Op::DimIndex => "DIM I".into(),
+        Op::RclDimIndex => "RCL DIM I".into(),
         Op::DimMatrix(m) => format!("DIM {m}"),
         Op::RclDimMatrix(m) => format!("RCL DIM {m}"),
         Op::RclMatrix(m) => format!("RCL MATRIX {m}"),
@@ -407,6 +449,7 @@ fn reg(r: RegArg) -> String {
             RegKind::Index => "I".into(),
         },
         RegArg::Indirect => "(i)".into(),
+        RegArg::Matrix(name) => name.to_string(),
     }
 }
 

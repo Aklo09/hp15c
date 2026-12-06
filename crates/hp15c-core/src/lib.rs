@@ -9,23 +9,30 @@
 //! 3. [`Calculator`] executes the `Op` on its stack, registers and flags, or in program
 //!    (P/R) mode records it as a program line.
 //!
-//! It supports number entry, the stack, the four arithmetic operations,
-//! storage registers (R0 to R65, direct and indirect through I, with `DIM (i)`), flags,
-//! ISG and DSE, program memory with P/R mode, line editing and MEM, running programs
-//! (labels, GTO, GSB, RTN with 7 return levels, R/S, PSE, the conditional tests, SST in
-//! Run mode and USER mode) through [`Calculator::step`], FIX/SCI/ENG display,
-//! the DEG/RAD/GRAD mode setting, and the scientific, conversion, probability and
-//! statistics functions. Complex mode (flag 8) adds the imaginary stack, `I`, `Re⇄Im` and
-//! `(i)`, which enter, move and show complex numbers, and makes the arithmetic, the
-//! powers, the logarithms, the trigonometric and hyperbolic functions and →P and →R work
-//! on complex numbers ([`math::complex`]). A program can also be saved as text and loaded
-//! back with [`Calculator::save_program`] and [`Calculator::load_program`], which the real
-//! calculator cannot do. A register of the stack or of storage can also hold a matrix
-//! descriptor, and the five matrices A to E, with their dimensions and elements, share
-//! the register pool with data registers, program memory and the complex stack
-//! ([`matrix`]): DIM, RCL DIM, RCL MATRIX, STO MATRIX, RESULT and MATRIX 0 and 1 work, and
-//! any other operation that meets a descriptor gives Error 1. The functions themselves live
-//! in [`math`] and do not depend on [`Calculator`].
+//! What it covers:
+//!
+//! - **Numbers and functions:** number entry, the stack and LASTx, the arithmetic, the
+//!   scientific, conversion, probability and statistics functions ([`math`], which does
+//!   not depend on [`Calculator`]), FIX/SCI/ENG display and DEG/RAD/GRAD.
+//! - **Registers and flags:** R0 to R65 with `DIM (i)`, the index register I and `(i)`,
+//!   flags 0 to 9, ISG and DSE.
+//! - **Programs:** P/R mode, line editing and MEM; running programs through
+//!   [`Calculator::step`] (labels, GTO, GSB and RTN with 7 return levels, R/S, PSE, the
+//!   conditional tests, SST in Run mode and USER mode). A program can also be saved as
+//!   text and loaded back with [`Calculator::save_program`] and
+//!   [`Calculator::load_program`], which the real calculator cannot do.
+//! - **Complex numbers:** complex mode (flag 8) adds the imaginary stack, `I`, `Re⇄Im` and
+//!   `(i)`, and makes the arithmetic, the powers, the logarithms, the trigonometric and
+//!   hyperbolic functions and →P and →R work on complex numbers ([`math::complex`]).
+//! - **Matrices** ([`matrix`]): a stack or storage register can hold a matrix
+//!   descriptor, and matrices A to E share the register pool with data registers,
+//!   program memory and the complex stack. DIM, RCL DIM, RCL MATRIX, STO MATRIX, RESULT
+//!   and MATRIX 0 and 1 work, and so does access to single elements: STO and RCL of A to
+//!   E or `(i)` through R0 and R1 (with USER-mode auto-increment and the `u` program
+//!   lines), the g forms through Y and X, STO and RCL arithmetic, `x⇄`, ISG and DSE. A
+//!   descriptor in I makes `(i)` an element of that matrix, GTO I and GSB I use its
+//!   letter, and DIM I and RCL DIM I use its matrix (Error 11 for a number in I). Any
+//!   other operation that meets a descriptor gives Error 1.
 
 pub mod display;
 pub mod entry;
@@ -53,8 +60,8 @@ pub use matrix::{Matrices, Matrix, MatrixName, Value};
 pub use memory::{MemoryStatus, Reg};
 pub use number::Real;
 pub use op::{
-    AngleMode, ArithOp, DyadicFn, FlagArg, FormatKind, Label, LiftEffect, MatrixFn, MonadicFn, Op,
-    RegArg, StatFn, Target, Test,
+    AngleMode, ArithOp, DyadicFn, ElementArg, FlagArg, FormatKind, Label, LiftEffect, MatrixFn,
+    MonadicFn, Op, RegArg, StatFn, Target, Test,
 };
 pub use program::Program;
 pub use program_text::{ProgramTextError, ProgramTextErrorKind};
@@ -661,8 +668,9 @@ impl Calculator {
 
     /// Runs one op and then sets the stack-lift flag as [`Op::lift_effect`] says.
     ///
-    /// Returns whether a program should skip its next line: a test that is false, or
-    /// ISG or DSE meeting their condition. The branching ops, `R/S` and `PSE` do nothing
+    /// Returns whether a program should skip its next line: a test that is false,
+    /// ISG or DSE meeting their condition, or a "User" STO or RCL of a matrix element that
+    /// wraps R0 and R1 back to 1. The branching ops, `R/S` and `PSE` do nothing
     /// here; [`Calculator::press_op`] and the executor act on them.
     ///
     /// While a number is still being keyed in after the op, the flag is left as it is.
@@ -809,30 +817,52 @@ impl Calculator {
             Op::ClearX => self.stack.clear_x(),
             Op::LastX => self.stack.recall_last_x(),
             Op::Sto(reg) => {
-                let slot = self.resolve(reg)?;
-                self.memory.write(slot, self.stack.x_value())?;
+                let place = self.resolve(reg)?;
+                self.write_place(place, self.stack.x_value())?;
+            }
+            Op::StoUser(arg) => {
+                let place = self.resolve(arg.into())?;
+                self.write_place(place, self.stack.x_value())?;
+                skip = self.advance_indices(place)?;
             }
             Op::StoArith(a, reg) => {
-                let slot = self.resolve(reg)?;
-                let stored = self.memory.read_number(slot)?;
+                let place = self.resolve(reg)?;
+                let stored = self.read_place(place)?.number()?;
                 let result = self.arith(a, stored, self.stack.number_x()?)?;
-                self.memory.write(slot, result.into())?;
+                self.write_place(place, result.into())?;
             }
             Op::Rcl(reg) => {
-                let slot = self.resolve(reg)?;
-                let value = self.memory.read(slot)?;
+                let place = self.resolve(reg)?;
+                let value = self.read_place(place)?;
                 self.stack.push_value(value);
             }
+            Op::RclUser(arg) => {
+                let place = self.resolve(arg.into())?;
+                let value = self.read_place(place)?;
+                self.stack.push_value(value);
+                skip = self.advance_indices(place)?;
+            }
+            Op::StoRowCol(arg) => {
+                let place = self.element_by_stack(arg)?;
+                let value = self.stack.z_value().number()?;
+                self.write_place(place, value.into())?;
+                self.stack.drop_two();
+            }
+            Op::RclRowCol(arg) => {
+                let place = self.element_by_stack(arg)?;
+                let value = self.read_place(place)?;
+                self.stack.replace_pair(value);
+            }
             Op::RclArith(a, reg) => {
-                let slot = self.resolve(reg)?;
-                let recalled = self.memory.read_number(slot)?;
+                let place = self.resolve(reg)?;
+                let recalled = self.read_place(place)?.number()?;
                 let result = self.arith(a, self.stack.number_x()?, recalled)?;
                 self.stack.unary_result(result);
             }
             Op::Exchange(reg) => {
-                let slot = self.resolve(reg)?;
-                let value = self.memory.read(slot)?;
-                self.memory.write(slot, self.stack.x_value())?;
+                let place = self.resolve(reg)?;
+                let value = self.read_place(place)?;
+                self.write_place(place, self.stack.x_value())?;
                 self.stack.set_x_value(value);
             }
             Op::Isg(reg) => skip = self.loop_step(reg, true)?,
@@ -866,22 +896,15 @@ impl Calculator {
                 let dd = Real::from_scaled(false, u64::from(self.memory.highest()), 0);
                 self.stack.push(dd);
             }
-            Op::DimMatrix(name) => {
-                let (y, x) = (self.stack.number_y()?, self.stack.number_x()?);
-                let (rows, cols) = (dimension_count(y), dimension_count(x));
-                let len = if rows == 0 || cols == 0 {
-                    0
-                } else {
-                    rows.saturating_mul(cols)
-                };
-                self.check_matrix_room(self.matrices.count_with(name, len))?;
-                self.matrices.dimension(name, rows, cols);
+            Op::DimMatrix(name) => self.dimension_matrix(name)?,
+            Op::DimIndex => {
+                let name = self.index_matrix()?;
+                self.dimension_matrix(name)?;
             }
-            Op::RclDimMatrix(name) => {
-                let m = self.matrices.get(name);
-                let (rows, cols) = (count_to_real(m.rows()), count_to_real(m.cols()));
-                self.stack.push(rows);
-                self.stack.push(cols);
+            Op::RclDimMatrix(name) => self.recall_dimensions(name),
+            Op::RclDimIndex => {
+                let name = self.index_matrix()?;
+                self.recall_dimensions(name);
             }
             Op::RclMatrix(name) => self.stack.push_value(Value::Matrix(name)),
             Op::StoMatrix(name) => match self.stack.x_value() {
@@ -1102,25 +1125,201 @@ impl Calculator {
             .unwrap_or(u64::MAX))
     }
 
-    /// The data register or I that `arg` names. For `(i)` this is the register whose
-    /// number is |integer part of I|.
+    /// The matrix whose descriptor I holds.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`Error::ImproperMatrixArgument`] (Error 11) if I holds a number.
+    fn index_matrix(&self) -> Result<MatrixName, Error> {
+        self.memory
+            .index_value()
+            .as_matrix()
+            .ok_or(Error::ImproperMatrixArgument)
+    }
+
+    /// Dimensions matrix `name` to |int Y| rows and |int X| columns.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`Error::ImproperMatrixOperation`] if X or Y holds a descriptor and
+    /// with [`Error::InsufficientMemory`] if the elements do not fit in the pool.
+    fn dimension_matrix(&mut self, name: MatrixName) -> Result<(), Error> {
+        let (y, x) = (self.stack.number_y()?, self.stack.number_x()?);
+        let (rows, cols) = (dimension_count(y), dimension_count(x));
+        let len = if rows == 0 || cols == 0 {
+            0
+        } else {
+            rows.saturating_mul(cols)
+        };
+        self.check_matrix_room(self.matrices.count_with(name, len))?;
+        self.matrices.dimension(name, rows, cols);
+        Ok(())
+    }
+
+    /// Pushes the rows of matrix `name`, then its columns: Y and X.
+    fn recall_dimensions(&mut self, name: MatrixName) {
+        let m = self.matrices.get(name);
+        let (rows, cols) = (count_to_real(m.rows()), count_to_real(m.cols()));
+        self.stack.push(rows);
+        self.stack.push(cols);
+    }
+
+    /// The row or column number an element index register holds: the integer part of
+    /// the number, which is 0 when it is negative or too large to be a position.
+    fn element_number(value: Value) -> Result<usize, Error> {
+        let x = value.number()?.trunc();
+        if x.is_negative() {
+            return Ok(0);
+        }
+        Ok(x.to_integer()
+            .map_or(0, |n| usize::try_from(n).unwrap_or(0)))
+    }
+
+    /// The element of `matrix` at `row` and `column`, counted from 1.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`Error::ImproperRegister`] (Error 3) if the matrix has no such element.
+    fn element(&self, matrix: MatrixName, row: usize, column: usize) -> Result<Place, Error> {
+        match self.matrices.get(matrix).get(row, column) {
+            Some(_) => Ok(Place::Element {
+                matrix,
+                row,
+                column,
+            }),
+            None => Err(Error::ImproperRegister),
+        }
+    }
+
+    /// The element of `matrix` at the row in R0 and the column in R1.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`Error::ImproperMatrixOperation`] if R0 or R1 holds a descriptor and
+    /// with [`Error::ImproperRegister`] if the matrix has no such element.
+    fn element_by_registers(&self, matrix: MatrixName) -> Result<Place, Error> {
+        let row = Self::element_number(self.memory.read(Slot::Number(0))?)?;
+        let column = Self::element_number(self.memory.read(Slot::Number(1))?)?;
+        self.element(matrix, row, column)
+    }
+
+    /// The element `arg` names at the row in Y and the column in X.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`Error::ImproperMatrixOperation`] if X or Y holds a descriptor, with
+    /// [`Error::ImproperRegister`] if the matrix has no such element, and with
+    /// [`Error::ImproperMatrixArgument`] if `arg` is `(i)` and I holds a number.
+    fn element_by_stack(&self, arg: ElementArg) -> Result<Place, Error> {
+        let matrix = match arg {
+            ElementArg::Matrix(name) => name,
+            ElementArg::Indirect => self.index_matrix()?,
+        };
+        let row = Self::element_number(self.stack.y_value())?;
+        let column = Self::element_number(self.stack.x_value())?;
+        self.element(matrix, row, column)
+    }
+
+    /// The register or matrix element that `arg` names. For `(i)` with a number in I this
+    /// is the register whose number is |integer part of I|; with a descriptor in I it is
+    /// the element of that matrix at row R0 and column R1.
     ///
     /// Whether the register is allocated is checked when it is read or written.
     ///
     /// # Errors
     ///
-    /// Fails with [`Error::ImproperRegister`] if |I| is above 65, and with
-    /// [`Error::ImproperMatrixOperation`] if `(i)` is used while I holds a matrix
-    /// descriptor.
-    fn resolve(&self, arg: RegArg) -> Result<Slot, Error> {
+    /// Fails with [`Error::ImproperRegister`] if |I| is above 65 or the matrix has no
+    /// element at R0 and R1, and with [`Error::ImproperMatrixOperation`] if R0 or R1
+    /// holds a descriptor.
+    fn resolve(&self, arg: RegArg) -> Result<Place, Error> {
         match arg {
-            RegArg::Direct(reg) => Ok(reg.into()),
-            RegArg::Indirect => u8::try_from(self.index_magnitude()?)
-                .ok()
-                .filter(|&n| n <= memory::MAX_HIGHEST)
-                .map(Slot::Number)
+            RegArg::Direct(reg) => Ok(Place::Slot(reg.into())),
+            RegArg::Matrix(name) => self.element_by_registers(name),
+            RegArg::Indirect => match self.memory.index_value() {
+                Value::Matrix(name) => self.element_by_registers(name),
+                Value::Number(_) => u8::try_from(self.index_magnitude()?)
+                    .ok()
+                    .filter(|&n| n <= memory::MAX_HIGHEST)
+                    .map(|n| Place::Slot(Slot::Number(n)))
+                    .ok_or(Error::ImproperRegister),
+            },
+        }
+    }
+
+    /// The value at `place`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`Error::ImproperRegister`] for a register above the highest allocated
+    /// one.
+    fn read_place(&self, place: Place) -> Result<Value, Error> {
+        match place {
+            Place::Slot(slot) => self.memory.read(slot),
+            Place::Element {
+                matrix,
+                row,
+                column,
+            } => self
+                .matrices
+                .get(matrix)
+                .get(row, column)
+                .map(Value::Number)
                 .ok_or(Error::ImproperRegister),
         }
+    }
+
+    /// Stores `value` at `place`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`Error::ImproperRegister`] for a register above the highest allocated
+    /// one, and with [`Error::ImproperMatrixOperation`] for a descriptor stored in a matrix
+    /// element, which holds numbers only. *Unverified.*
+    fn write_place(&mut self, place: Place, value: Value) -> Result<(), Error> {
+        match place {
+            Place::Slot(slot) => self.memory.write(slot, value),
+            Place::Element {
+                matrix,
+                row,
+                column,
+            } => {
+                if self
+                    .matrices
+                    .set_element(matrix, row, column, value.number()?)
+                {
+                    Ok(())
+                } else {
+                    Err(Error::ImproperRegister)
+                }
+            }
+        }
+    }
+
+    /// Moves R0 and R1 to the element after the one at `place`, in row order, as the
+    /// "User" forms of STO and RCL do, and returns whether they wrapped back to 1 and 1
+    /// after the last element. Does nothing for a place that is not a matrix element.
+    fn advance_indices(&mut self, place: Place) -> Result<bool, Error> {
+        let Place::Element {
+            matrix,
+            row,
+            column,
+        } = place
+        else {
+            return Ok(false);
+        };
+        let m = self.matrices.get(matrix);
+        let (next_row, next_column, wrapped) = if column < m.cols() {
+            (row, column + 1, false)
+        } else if row < m.rows() {
+            (row + 1, 1, false)
+        } else {
+            (1, 1, true)
+        };
+        self.memory
+            .write(Slot::Number(0), count_to_real(next_row).into())?;
+        self.memory
+            .write(Slot::Number(1), count_to_real(next_column).into())?;
+        Ok(wrapped)
     }
 
     /// The flag number `arg` names: 0 to 9, or |integer part of I| for `I`.
@@ -1161,11 +1360,12 @@ impl Calculator {
     /// # Errors
     ///
     /// Fails with [`Error::ImproperRegister`] if the register is above the highest
-    /// allocated one, or `(i)` points above 65, and with
-    /// [`Error::ImproperMatrixOperation`] if the register holds a matrix descriptor.
+    /// allocated one, `(i)` points above 65, or the matrix element at R0 and R1 does not
+    /// exist, and with [`Error::ImproperMatrixOperation`] if the register holds a matrix
+    /// descriptor or R0 or R1 does.
     fn loop_step(&mut self, reg: RegArg, increment: bool) -> Result<bool, Error> {
-        let slot = self.resolve(reg)?;
-        let control = self.memory.read_number(slot)?;
+        let place = self.resolve(reg)?;
+        let control = self.read_place(place)?.number()?;
         let counter = control.trunc();
         let fraction = control.abs().fract();
         // The first five digits after the point as an integer, from 0 to 99999. Later
@@ -1189,7 +1389,7 @@ impl Calculator {
         } else {
             counter.plus(fraction).value
         };
-        self.memory.write(slot, new.into())?;
+        self.write_place(place, new.into())?;
         Ok(if increment {
             counter > limit
         } else {
@@ -1350,6 +1550,18 @@ impl Calculator {
         }
         Ok(result.value)
     }
+}
+
+/// Where `STO`, `RCL`, `x⇄`, `ISG` and `DSE` read and write: a register or a matrix
+/// element whose row and column are known to be inside the matrix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    Slot(Slot),
+    Element {
+        matrix: MatrixName,
+        row: usize,
+        column: usize,
+    },
 }
 
 /// The row or column count a DIM takes from a number: the integer part of its absolute
