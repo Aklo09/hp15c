@@ -16,9 +16,10 @@
 //! Run mode and USER mode) through [`Calculator::step`], FIX/SCI/ENG display,
 //! the DEG/RAD/GRAD mode setting, and the scientific, conversion, probability and
 //! statistics functions. Complex mode (flag 8) adds the imaginary stack, `I`, `Re⇄Im` and
-//! `(i)`, which enter, move and show complex numbers; the arithmetic and functions work
-//! on the real parts only. A program can also be saved as text and loaded back with
-//! [`Calculator::save_program`] and [`Calculator::load_program`], which the real
+//! `(i)`, which enter, move and show complex numbers, and makes the arithmetic, the
+//! powers, the logarithms, the trigonometric and hyperbolic functions and →P and →R work
+//! on complex numbers ([`math::complex`]). A program can also be saved as text and loaded
+//! back with [`Calculator::save_program`] and [`Calculator::load_program`], which the real
 //! calculator cannot do. The functions themselves live in [`math`] and do not depend on
 //! [`Calculator`].
 
@@ -665,8 +666,14 @@ impl Calculator {
             Op::ClearPrefix => {}
             Op::Enter => self.stack.enter(),
             Op::Arith(a) => {
-                let result = self.arith(a, self.stack.y(), self.stack.x())?;
-                self.stack.binary_result(result);
+                if let Some((y, x)) = self.complex_pair() {
+                    let result = math::complex::arith(a, y, x)?;
+                    let z = self.checked_complex(result);
+                    self.stack.complex_binary_result(z.re, z.im);
+                } else {
+                    let result = self.arith(a, self.stack.y(), self.stack.x())?;
+                    self.stack.binary_result(result);
+                }
             }
             Op::SwapXY => self.stack.swap_xy(),
             Op::RollDown => self.stack.roll_down(),
@@ -709,7 +716,7 @@ impl Calculator {
                 self.put_flag(n, false)?;
             }
             Op::TestFlag(flag) => skip = !self.flag_is_set(flag)?,
-            Op::Test(test) => skip = !test.holds(self.stack.x(), self.stack.y()),
+            Op::Test(test) => skip = !self.test_holds(test),
             Op::DimRegisters => {
                 let x = self.stack.x().trunc();
                 let dd = if x.is_negative() || x.is_zero() {
@@ -786,14 +793,28 @@ impl Calculator {
             Op::Eng(n) => self.notation = Notation::Eng(n),
             Op::SetAngle(mode) => self.angle = mode,
             Op::Monadic(f) => {
-                let result = math::monadic(f, self.stack.x(), self.angle, self.notation)?;
-                let value = self.checked(result);
-                self.stack.unary_result(value);
+                if let Some((_, x)) = self.complex_pair()
+                    && let Some(result) = math::complex::monadic(f, x)
+                {
+                    let z = self.checked_complex(result?);
+                    self.stack.complex_unary_result(z.re, z.im);
+                } else {
+                    let result = math::monadic(f, self.stack.x(), self.angle, self.notation)?;
+                    let value = self.checked(result);
+                    self.stack.unary_result(value);
+                }
             }
             Op::Dyadic(f) => {
-                let result = math::dyadic(f, self.stack.y(), self.stack.x())?;
-                let value = self.checked(result);
-                self.stack.binary_result(value);
+                if let Some((y, x)) = self.complex_pair()
+                    && let Some(result) = math::complex::dyadic(f, y, x)
+                {
+                    let z = self.checked_complex(result?);
+                    self.stack.complex_binary_result(z.re, z.im);
+                } else {
+                    let result = math::dyadic(f, self.stack.y(), self.stack.x())?;
+                    let value = self.checked(result);
+                    self.stack.binary_result(value);
+                }
             }
             Op::Percent => {
                 let result = math::sci::percent(self.stack.y(), self.stack.x());
@@ -804,6 +825,18 @@ impl Calculator {
                 let result = math::sci::percent_change(self.stack.y(), self.stack.x())?;
                 let value = self.checked(result);
                 self.stack.unary_result(value);
+            }
+            Op::ToPolar if self.flags.complex() => {
+                let z = math::complex::Complex::new(self.stack.x(), self.imaginary_x());
+                let result = math::complex::to_polar(z, self.angle)?;
+                let z = self.checked_complex(result);
+                self.stack.complex_unary_result(z.re, z.im);
+            }
+            Op::ToRect if self.flags.complex() => {
+                let z = math::complex::Complex::new(self.stack.x(), self.imaginary_x());
+                let result = math::complex::to_rect(z, self.angle)?;
+                let z = self.checked_complex(result);
+                self.stack.complex_unary_result(z.re, z.im);
             }
             Op::ToPolar => {
                 let (x, y) = (self.stack.x(), self.stack.y());
@@ -1006,6 +1039,46 @@ impl Calculator {
             }
         }
         Ok(())
+    }
+
+    /// Imaginary X, or zero outside complex mode.
+    fn imaginary_x(&self) -> Real {
+        self.stack.imaginary().map_or(Real::ZERO, |i| i.x())
+    }
+
+    /// `(Y, X)` as complex numbers, or `None` outside complex mode.
+    fn complex_pair(&self) -> Option<(math::complex::Complex, math::complex::Complex)> {
+        let i = self.stack.imaginary()?;
+        Some((
+            math::complex::Complex::new(self.stack.y(), i.y()),
+            math::complex::Complex::new(self.stack.x(), i.x()),
+        ))
+    }
+
+    /// Whether a conditional test holds. In complex mode `x=0`, `x≠0`, `x=y` and `x≠y`
+    /// compare the complex numbers (Owner's Handbook p. 132); every other test compares
+    /// the real parts.
+    fn test_holds(&self, test: Test) -> bool {
+        let (x, y) = (self.stack.x(), self.stack.y());
+        let Some(i) = self.stack.imaginary() else {
+            return test.holds(x, y);
+        };
+        let (ix, iy) = (i.x(), i.y());
+        match test {
+            Test::XEqZero => x.is_zero() && ix.is_zero(),
+            Test::XNeZero => !(x.is_zero() && ix.is_zero()),
+            Test::XEqY => x == y && ix == iy,
+            Test::XNeY => !(x == y && ix == iy),
+            _ => test.holds(x, y),
+        }
+    }
+
+    /// Returns the value of `result`, setting flag 9 if it overflowed.
+    fn checked_complex(&mut self, result: Arith<math::complex::Complex>) -> math::complex::Complex {
+        if result.overflow {
+            self.flags.set_overflow(true);
+        }
+        result.value
     }
 
     /// Returns the value of `result`, setting flag 9 if it overflowed.

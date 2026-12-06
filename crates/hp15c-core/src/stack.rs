@@ -229,11 +229,12 @@ impl Stack {
         }
     }
 
-    /// Finishes a two-number operation: LASTx takes the old X, X takes `result`, Y takes
-    /// Z, Z takes T (T keeps its value).
+    /// Finishes a two-number real function: LASTx takes the old X, X takes `result`, Y
+    /// takes Z, Z takes T (T keeps its value).
     ///
     /// In complex mode imaginary LASTx takes the old imaginary X and the imaginary stack
-    /// drops too, so imaginary X becomes the old imaginary Y.
+    /// drops too, so imaginary X becomes the old imaginary Y (a complex function uses
+    /// [`Stack::complex_binary_result`]).
     pub fn binary_result(&mut self, result: Real) {
         self.last_x = self.x;
         self.x = result;
@@ -245,9 +246,9 @@ impl Stack {
         }
     }
 
-    /// Finishes an operation that only changes X: LASTx takes the old X, X takes
+    /// Finishes a real function that only changes X: LASTx takes the old X, X takes
     /// `result`. In complex mode imaginary LASTx takes the old imaginary X, which stays
-    /// in imaginary X.
+    /// in imaginary X (a complex function uses [`Stack::complex_unary_result`]).
     pub fn unary_result(&mut self, result: Real) {
         self.last_x = self.x;
         self.x = result;
@@ -256,9 +257,30 @@ impl Stack {
         }
     }
 
+    /// Finishes a two-number complex function: LASTx and imaginary LASTx take the old X,
+    /// X and imaginary X take `re` and `im`, and both stacks drop (Y←Z, Z←T, T kept).
+    /// Outside complex mode `im` is ignored and this is [`Stack::binary_result`].
+    pub fn complex_binary_result(&mut self, re: Real, im: Real) {
+        self.binary_result(re);
+        if let Some(i) = &mut self.imag {
+            i.x = im;
+        }
+    }
+
+    /// Finishes a one-number complex function: LASTx and imaginary LASTx take the old X,
+    /// X and imaginary X take `re` and `im`. Outside complex mode `im` is ignored and this
+    /// is [`Stack::unary_result`]. Used by →P and →R in complex mode too.
+    pub fn complex_unary_result(&mut self, re: Real, im: Real) {
+        self.unary_result(re);
+        if let Some(i) = &mut self.imag {
+            i.x = im;
+        }
+    }
+
     /// Finishes an operation with two results: LASTx takes the old X, X takes `x` and Y
-    /// takes `y`. Z and T are unchanged. Used by →P and →R. In complex mode imaginary
-    /// LASTx takes the old imaginary X and the imaginary registers are left as they are.
+    /// takes `y`. Z and T are unchanged. Used by →P and →R outside complex mode, where they
+    /// use X and Y; in complex mode they use [`Stack::complex_unary_result`]. The imaginary
+    /// registers are left as they are, apart from imaginary LASTx taking the old imaginary X.
     pub fn pair_result(&mut self, x: Real, y: Real) {
         self.last_x = self.x;
         self.x = x;
