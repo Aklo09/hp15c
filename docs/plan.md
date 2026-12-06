@@ -1,6 +1,6 @@
 # HP-15C emulator: plan and status
 
-## Where things stand (2026-12-05)
+## Where things stand (2026-12-06)
 
 | Milestone | Status |
 |---|---|
@@ -8,13 +8,13 @@
 | 2. Scientific functions | Merged into `main` (PR #1) |
 | 3. Programming | Merged into `main` (PR #2) |
 | 4. Complex numbers | Merged into `main` (PR #3) |
-| 5. Matrices | In progress on branch `matrices`: steps 1a and 1b done; next is step 2 |
+| 5. Matrices | In progress on branch `matrices`: steps 1a, 1b and 2 done; next is step 3 |
 | 6. SOLVE and ∫ | Not started |
 
 Milestone 5 steps (Owner's Handbook Section 12, pp. 138–179, and Appendix C; Advanced Functions Handbook Section 4, pp. 82–99):
 1. **1a, descriptors and matrix memory:** a stack or storage register holds a number or a matrix descriptor (A–E); matrices A–E with their dimensions and elements in the shared pool (one register per element, Error 10); DIM A–E, MATRIX 0 and 1, RCL DIM, RCL MATRIX, STO MATRIX (copy or fill), RESULT; the descriptor display; the tests on descriptors; Error 1 for any number operation given a descriptor. Done.
 2. **1b, matrix elements:** STO and RCL A–E through R0 and R1, STO g and RCL g through Y and X, USER-mode auto-increment (and the `u` program lines that skip after the last element), register arithmetic, x⇄, ISG and DSE on elements, and descriptors in I: (i), DIM I, RCL DIM I, GTO I and GSB I. Done.
-3. **2, matrix operations:** + − × ÷ with matrices and scalars, CHS, 1/x (inverse), MATRIX 4–9 (transpose, YᵀX, residual, row norm, Frobenius norm, determinant), LU form and AX = B, Error 11, and the stack and LASTx rules for matrix results.
+3. **2, matrix operations:** + − × ÷ with matrices and scalars, CHS, 1/x (inverse), MATRIX 4–9 (transpose, YᵀX, residual, row norm, Frobenius norm, determinant), LU form and AX = B, Error 11, and the stack and LASTx rules for matrix results. Done: the operations are in `matrix_ops.rs`, the arithmetic in `math/linalg.rs`.
 4. **3, complex matrices:** Py,x and Cy,x on descriptors (Zᶜ and Zᴾ) and MATRIX 2 and 3.
 5. **4, end to end:** the Section 12 examples and the Advanced Functions Handbook Section 4 applications that need no SOLVE or ∫, as integration tests.
 

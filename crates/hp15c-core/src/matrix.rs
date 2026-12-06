@@ -160,12 +160,23 @@ impl From<MatrixName> for Value {
 /// Elements are stored row by row. A matrix is either 0 × 0 (the initial size) or has at
 /// least one row and one column, and never more than [`MAX_ELEMENTS`] elements. The LU
 /// flag is shown as two dashes after the name in the display of its descriptor. MATRIX 9
-/// (determinant) and ÷ with a matrix in X set it (Owner's Handbook p. 148); DIM and
-/// storing a number in every element clear it. Only a square matrix can have it.
+/// (determinant), ÷ with a matrix in X and the matrix operations that store their result
+/// in an LU form set it (Owner's Handbook p. 148); DIM, storing a number in every element
+/// and every other operation that writes elements clear it. Only a square matrix can
+/// have it. Storing one element keeps it.
+///
+/// A matrix in LU form also carries the pivot record of its decomposition: entry `j` is
+/// the row that was exchanged with row `j` when column `j` was reduced (`j` itself if
+/// none). The real calculator hides this in a coded form; here it is a separate list,
+/// empty while the flag is clear. It is set and cleared together with the flag and
+/// copied with the matrix.
 ///
 /// With the `serde` feature, deserializing fails if the number of elements is not rows
 /// times columns, if only one of rows and columns is 0, if there are more than
-/// [`MAX_ELEMENTS`] elements, or if the LU flag is set on a matrix that is not square.
+/// [`MAX_ELEMENTS`] elements, if the LU flag is set on a matrix that is not square, or if
+/// the pivot record is not empty without the flag and a valid record (one entry per row,
+/// entry `j` from `j` to the last row) with it. A missing pivot record loads as an empty
+/// one.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "MatrixRepr"))]
@@ -174,6 +185,7 @@ pub struct Matrix {
     cols: usize,
     elements: Vec<Real>,
     lu: bool,
+    pivots: Vec<usize>,
 }
 
 /// The shape of [`Matrix`] before it is checked.
@@ -184,6 +196,8 @@ struct MatrixRepr {
     cols: usize,
     elements: Vec<Real>,
     lu: bool,
+    #[serde(default)]
+    pivots: Vec<usize>,
 }
 
 #[cfg(feature = "serde")]
@@ -214,11 +228,27 @@ impl TryFrom<MatrixRepr> for Matrix {
         if v.lu && (v.rows != v.cols || v.rows == 0) {
             return Err("only a square matrix can be in LU form".to_string());
         }
+        if v.lu {
+            let valid = v.pivots.len() == v.rows
+                && v.pivots
+                    .iter()
+                    .enumerate()
+                    .all(|(j, &p)| (j..v.rows).contains(&p));
+            if !valid {
+                return Err(format!(
+                    "{:?} is not a pivot record for a {} × {} matrix in LU form",
+                    v.pivots, v.rows, v.cols
+                ));
+            }
+        } else if !v.pivots.is_empty() {
+            return Err("a pivot record on a matrix that is not in LU form".to_string());
+        }
         Ok(Matrix {
             rows: v.rows,
             cols: v.cols,
             elements: v.elements,
             lu: v.lu,
+            pivots: v.pivots,
         })
     }
 }
@@ -254,6 +284,12 @@ impl Matrix {
         &self.elements
     }
 
+    /// The pivot record of the LU decomposition: entry `j` is the row exchanged with row
+    /// `j` while column `j` was reduced. Empty unless [`Matrix::is_lu`].
+    pub fn pivots(&self) -> &[usize] {
+        &self.pivots
+    }
+
     /// The element in `row` and `column`, both counted from 1, or `None` outside the
     /// matrix.
     pub fn get(&self, row: usize, column: usize) -> Option<Real> {
@@ -282,7 +318,8 @@ impl Matrix {
 
     /// Gives the matrix `rows` × `cols`, keeping the elements in row order: extras are
     /// dropped from the end and zeros are added at the end (Owner's Handbook pp. 142
-    /// and 143). Either count being 0 gives 0 × 0. The LU flag is cleared.
+    /// and 143). Either count being 0 gives 0 × 0. The LU flag and the pivot record are
+    /// cleared.
     fn dimension(&mut self, rows: usize, cols: usize) {
         let (rows, cols) = if rows == 0 || cols == 0 {
             (0, 0)
@@ -293,6 +330,7 @@ impl Matrix {
         self.cols = cols;
         self.elements.resize(rows * cols, Real::ZERO);
         self.lu = false;
+        self.pivots.clear();
     }
 }
 
@@ -397,14 +435,39 @@ impl Matrices {
         }
     }
 
-    /// Stores `value` in every element of `name`. The LU flag is cleared.
+    /// Stores `value` in every element of `name`. The LU flag and pivot record are
+    /// cleared.
     pub(crate) fn fill(&mut self, name: MatrixName, value: Real) {
         let m = &mut self.matrices[name.index()];
         m.elements.fill(value);
         m.lu = false;
+        m.pivots.clear();
     }
 
-    /// Makes `to` a copy of `from`: same size, elements and LU flag.
+    /// Gives `name` the size `rows` × `cols` and the `elements` (row by row), as the
+    /// result of a matrix operation. A non-empty `pivots` makes it an LU form with that
+    /// pivot record; an empty one clears the LU flag.
+    ///
+    /// The caller has checked that `elements` has `rows * cols` entries, that the pool
+    /// has room, and that `pivots` is empty or a valid record for a square matrix.
+    pub(crate) fn replace(
+        &mut self,
+        name: MatrixName,
+        rows: usize,
+        cols: usize,
+        elements: Vec<Real>,
+        pivots: Vec<usize>,
+    ) {
+        self.matrices[name.index()] = Matrix {
+            rows,
+            cols,
+            elements,
+            lu: !pivots.is_empty(),
+            pivots,
+        };
+    }
+
+    /// Makes `to` a copy of `from`: same size, elements, LU flag and pivot record.
     pub(crate) fn copy(&mut self, from: MatrixName, to: MatrixName) {
         if from != to {
             self.matrices[to.index()] = self.matrices[from.index()].clone();
@@ -517,6 +580,79 @@ mod tests {
         assert!(serde_json::from_value::<Value>(serde_json::json!("F")).is_err());
     }
 
+    /// A 2×2 matrix in LU form with the pivot record `pivots`.
+    fn lu_matrices(pivots: Vec<usize>) -> Matrices {
+        let mut m = Matrices::default();
+        m.replace(MatrixName::A, 2, 2, vec![n(1), n(2), n(3), n(4)], pivots);
+        m
+    }
+
+    #[test]
+    fn lu_flag_and_pivot_record_go_together() {
+        let mut m = lu_matrices(vec![1, 1]);
+        let a = m.get(MatrixName::A);
+        assert!(a.is_lu());
+        assert_eq!(a.pivots(), [1, 1]);
+        // One element can be stored without losing either.
+        assert!(m.set_element(MatrixName::A, 1, 2, n(9)));
+        assert!(m.get(MatrixName::A).is_lu());
+        assert_eq!(m.get(MatrixName::A).pivots(), [1, 1]);
+        // A copy carries both.
+        m.copy(MatrixName::A, MatrixName::B);
+        assert_eq!(m.get(MatrixName::B), m.get(MatrixName::A));
+        assert_eq!(m.get(MatrixName::B).pivots(), [1, 1]);
+        // DIM, a fill and a result without a record clear both.
+        let mut dimmed = m.clone();
+        dimmed.dimension(MatrixName::A, 2, 3);
+        assert!(!dimmed.get(MatrixName::A).is_lu());
+        assert!(dimmed.get(MatrixName::A).pivots().is_empty());
+        let mut filled = m.clone();
+        filled.fill(MatrixName::A, n(5));
+        assert!(!filled.get(MatrixName::A).is_lu());
+        assert!(filled.get(MatrixName::A).pivots().is_empty());
+        let mut replaced = m;
+        replaced.replace(MatrixName::A, 2, 2, vec![n(0); 4], Vec::new());
+        assert!(!replaced.get(MatrixName::A).is_lu());
+        assert!(replaced.get(MatrixName::A).pivots().is_empty());
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn deserialize_checks_the_pivot_record() {
+        let json = serde_json::to_value(lu_matrices(vec![1, 1])).unwrap();
+        let back: Matrices = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(back, lu_matrices(vec![1, 1]));
+        let with_pivots = |pivots: serde_json::Value, lu: bool| {
+            let mut value = json.clone();
+            value["matrices"][0]["pivots"] = pivots;
+            value["matrices"][0]["lu"] = lu.into();
+            serde_json::from_value::<Matrices>(value)
+        };
+        // Valid records for 2 × 2: entry j from j to 1.
+        assert!(with_pivots(serde_json::json!([0, 1]), true).is_ok());
+        assert!(with_pivots(serde_json::json!([1, 1]), true).is_ok());
+        // Wrong length, entry out of range, entry below its own row.
+        assert!(with_pivots(serde_json::json!([]), true).is_err());
+        assert!(with_pivots(serde_json::json!([0]), true).is_err());
+        assert!(with_pivots(serde_json::json!([0, 1, 1]), true).is_err());
+        assert!(with_pivots(serde_json::json!([2, 1]), true).is_err());
+        assert!(with_pivots(serde_json::json!([0, 0]), true).is_err());
+        // A saved matrix without the field loads when it is not in LU form.
+        let without_field = |lu: bool| {
+            let mut value = json.clone();
+            value["matrices"][0]["lu"] = lu.into();
+            if let Some(a) = value["matrices"][0].as_object_mut() {
+                a.remove("pivots");
+            }
+            serde_json::from_value::<Matrices>(value)
+        };
+        assert!(without_field(false).is_ok());
+        assert!(without_field(true).is_err());
+        // A record without the flag.
+        assert!(with_pivots(serde_json::json!([0, 1]), false).is_err());
+        assert!(with_pivots(serde_json::json!([]), false).is_ok());
+    }
+
     #[cfg(feature = "serde")]
     #[test]
     fn deserialize_checks_matrix_shape() {
@@ -531,7 +667,8 @@ mod tests {
         };
         assert!(edit(&|a| a["rows"] = 3.into()).is_err());
         assert!(edit(&|a| a["elements"] = serde_json::json!([])).is_err());
-        assert!(edit(&|a| a["lu"] = true.into()).is_ok());
+        // The LU flag needs a pivot record.
+        assert!(edit(&|a| a["lu"] = true.into()).is_err());
         assert!(edit(&|a| a["cols"] = 1.into()).is_err());
         assert!(edit(&|a| a["rows"] = 0.into()).is_err());
         // 65 elements in one matrix.

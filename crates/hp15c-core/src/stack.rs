@@ -304,8 +304,15 @@ impl Stack {
     /// drops too, so imaginary X becomes the old imaginary Y (a complex function uses
     /// [`Stack::complex_binary_result`]).
     pub fn binary_result(&mut self, result: Real) {
+        self.binary_result_value(Value::Number(result));
+    }
+
+    /// Like [`Stack::binary_result`], for a number or a matrix descriptor. A matrix
+    /// operation that stores its result in the result matrix puts the descriptor here
+    /// (Owner's Handbook p. 174).
+    pub fn binary_result_value(&mut self, result: Value) {
         self.last_x = self.x;
-        self.x = Value::Number(result);
+        self.x = result;
         self.y = self.z;
         self.z = self.t;
         if let Some(i) = &mut self.imag {
@@ -318,8 +325,15 @@ impl Stack {
     /// `result`. In complex mode imaginary LASTx takes the old imaginary X, which stays
     /// in imaginary X (a complex function uses [`Stack::complex_unary_result`]).
     pub fn unary_result(&mut self, result: Real) {
+        self.unary_result_value(Value::Number(result));
+    }
+
+    /// Like [`Stack::unary_result`], for a number or a matrix descriptor. LASTx takes the
+    /// old X even when that is a descriptor, as after the determinant or the inverse of a
+    /// matrix (Owner's Handbook p. 175).
+    pub fn unary_result_value(&mut self, result: Value) {
         self.last_x = self.x;
-        self.x = Value::Number(result);
+        self.x = result;
         if let Some(i) = &mut self.imag {
             i.last_x = i.x;
         }

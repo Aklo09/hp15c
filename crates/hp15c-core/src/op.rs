@@ -131,9 +131,10 @@ pub enum StatFn {
 
 /// The ten matrix functions of `f MATRIX n` (`n` from 0 to 9).
 ///
-/// MATRIX 0 and 1 set up the matrices and the row and column numbers. MATRIX 2 to 9 are
-/// matrix operations (complex transforms, transpose, norms and determinant): they are
-/// recorded and listed like any instruction, but executing one fails with Error 1.
+/// MATRIX 0 and 1 set up the matrices and the row and column numbers. MATRIX 4 to 9 are
+/// the transpose, `YᵀX`, the residual, the norms and the determinant. MATRIX 2 and 3 (the
+/// complex transforms) are recorded and listed like any instruction, but executing one
+/// fails with Error 1 for now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum MatrixFn {
@@ -207,7 +208,8 @@ pub enum Op {
     DecimalPoint,
     /// EEX: start the exponent of the number being entered.
     Eex,
-    /// CHS: negate the number being entered, its exponent after EEX, or X.
+    /// CHS: negate the number being entered, its exponent after EEX, or X (every element of
+    /// the matrix when X holds a descriptor).
     Chs,
     /// `←`: delete the last character entered, or clear X when nothing is being entered.
     Backspace,
