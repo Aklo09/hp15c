@@ -1,5 +1,6 @@
 //! What the calculator's display shows: text, blinking and annunciators.
 
+use crate::matrix::MatrixName;
 use crate::number::Real;
 use crate::op::Op;
 
@@ -136,6 +137,26 @@ fn fix(x: Real, n: u8) -> Option<String> {
         group_thousands(int_part),
         frac_part
     ))
+}
+
+/// The text of a matrix descriptor in X: the matrix name at the left and the numbers of
+/// rows and columns at the right, 11 characters wide like the display (Owner's Handbook
+/// pp. 140 and 142).
+///
+/// The name is `A`, `b`, `C`, `d` or `E`, as the seven-segment display draws it. A matrix
+/// in LU form has two dashes after the name (p. 148).
+///
+/// ```
+/// use hp15c_core::display::descriptor_text;
+/// use hp15c_core::MatrixName;
+///
+/// assert_eq!(descriptor_text(MatrixName::A, 2, 3, false), "A     2   3");
+/// assert_eq!(descriptor_text(MatrixName::B, 0, 0, false), "b     0   0");
+/// assert_eq!(descriptor_text(MatrixName::C, 8, 8, true), "C--   8   8");
+/// ```
+pub fn descriptor_text(name: MatrixName, rows: usize, cols: usize, lu: bool) -> String {
+    let dashes = if lu { "--" } else { "" };
+    format!("{}{dashes:<2}{rows:>4}{cols:>4}", name.display_letter())
 }
 
 /// Rounds `x` to the value the display shows for `notation`, as RND does.

@@ -1,6 +1,7 @@
 //! Fully decoded calculator instructions.
 
 use crate::listing::{Field, Listing};
+use crate::matrix::MatrixName;
 use crate::memory::{Reg, RegKind};
 use crate::number::Real;
 use std::cmp::Ordering;
@@ -128,6 +129,71 @@ pub enum StatFn {
     Estimate,
 }
 
+/// The ten matrix functions of `f MATRIX n` (`n` from 0 to 9).
+///
+/// MATRIX 0 and 1 set up the matrices and the row and column numbers. MATRIX 2 to 9 are
+/// matrix operations (complex transforms, transpose, norms and determinant): they are
+/// recorded and listed like any instruction, but executing one fails with Error 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum MatrixFn {
+    /// `MATRIX 0`: dimension all five matrices 0 × 0.
+    ClearAll,
+    /// `MATRIX 1`: store 1 in R0 and R1, the row and column numbers.
+    ResetIndices,
+    /// `MATRIX 2`: transform ZP into ZC.
+    ToComplex,
+    /// `MATRIX 3`: transform ZC into ZP.
+    ToPartitioned,
+    /// `MATRIX 4`: transpose.
+    Transpose,
+    /// `MATRIX 5`: transpose of Y times X.
+    TransposeMultiply,
+    /// `MATRIX 6`: residual.
+    Residual,
+    /// `MATRIX 7`: row norm.
+    RowNorm,
+    /// `MATRIX 8`: Frobenius norm.
+    FrobeniusNorm,
+    /// `MATRIX 9`: determinant, with LU decomposition.
+    Determinant,
+}
+
+impl MatrixFn {
+    /// The function selected by the digit of `MATRIX n`, or `None` above 9.
+    pub fn from_digit(n: u8) -> Option<MatrixFn> {
+        Some(match n {
+            0 => MatrixFn::ClearAll,
+            1 => MatrixFn::ResetIndices,
+            2 => MatrixFn::ToComplex,
+            3 => MatrixFn::ToPartitioned,
+            4 => MatrixFn::Transpose,
+            5 => MatrixFn::TransposeMultiply,
+            6 => MatrixFn::Residual,
+            7 => MatrixFn::RowNorm,
+            8 => MatrixFn::FrobeniusNorm,
+            9 => MatrixFn::Determinant,
+            _ => return None,
+        })
+    }
+
+    /// The digit `n` of `MATRIX n`.
+    pub fn digit(self) -> u8 {
+        match self {
+            MatrixFn::ClearAll => 0,
+            MatrixFn::ResetIndices => 1,
+            MatrixFn::ToComplex => 2,
+            MatrixFn::ToPartitioned => 3,
+            MatrixFn::Transpose => 4,
+            MatrixFn::TransposeMultiply => 5,
+            MatrixFn::Residual => 6,
+            MatrixFn::RowNorm => 7,
+            MatrixFn::FrobeniusNorm => 8,
+            MatrixFn::Determinant => 9,
+        }
+    }
+}
+
 /// One complete instruction, as produced by the key parser.
 ///
 /// An `Op` is a plain value: it carries all its arguments (such as the register of a
@@ -233,6 +299,27 @@ pub enum Op {
     DimRegisters,
     /// `RCL DIM (i)` (RCL SIN COS): recall the highest data register number, `dd`, into X.
     RclDim,
+    /// `DIM A` to `DIM E` (f SIN, then the letter): dimension the matrix to |int Y| rows
+    /// and |int X| columns. Either count 0 gives 0 × 0. Error 10 if the pool has no room
+    /// for the elements. The stack is unchanged.
+    DimMatrix(MatrixName),
+    /// `RCL DIM A` to `RCL DIM E`: recall the rows of the matrix into Y and its columns
+    /// into X.
+    RclDimMatrix(MatrixName),
+    /// `RCL MATRIX A` to `RCL MATRIX E`: recall the matrix descriptor into X.
+    RclMatrix(MatrixName),
+    /// `STO MATRIX A` to `STO MATRIX E`: copy the matrix whose descriptor is in X into the
+    /// matrix, redimensioning it, or store the number in X in every element.
+    StoMatrix(MatrixName),
+    /// `RESULT A` to `RESULT E` (f EEX, then the letter): designate the result matrix.
+    SetResult(MatrixName),
+    /// `STO RESULT`: designate the matrix whose descriptor is in X as the result matrix.
+    /// A number in X is Error 11 (Owner's Handbook p. 208).
+    StoResult,
+    /// `RCL RESULT`: recall the descriptor of the result matrix into X.
+    RclResult,
+    /// `MATRIX n` (f CHS, then a digit).
+    Matrix(MatrixFn),
     /// `FIX I`, `SCI I` or `ENG I`: set the notation with the digit count taken from I.
     IndirectFormat(FormatKind),
     /// `GTO CHS nnn`: move the program pointer to line `nnn` (000 to 999) and clear the
@@ -285,7 +372,9 @@ impl Op {
     ///
     /// ENTER, CLx, Σ+, Σ− and `←` disable lift. The display-format and angle settings,
     /// BST, SST, MEM, `(i)`, USER, CLEAR PREFIX, CLEAR REG, CLEAR Σ, PSE, R/S, P/R and
-    /// GTO CHS nnn leave it as it was. Every other instruction enables it.
+    /// GTO CHS nnn leave it as it was. Every other instruction enables it, including DIM,
+    /// MATRIX 0 and 1, RESULT and the STO and RCL forms of MATRIX, DIM and RESULT: a
+    /// recalled descriptor lifts the stack like a recalled number (p. 175).
     ///
     /// While a number is being keyed in, the digit-entry keys leave the flag unchanged
     /// whatever this returns (Appendix B, footnote); [`Calculator`](crate::Calculator)
@@ -350,6 +439,14 @@ impl Op {
             | Op::Isg(_)
             | Op::DimRegisters
             | Op::RclDim
+            | Op::DimMatrix(_)
+            | Op::RclDimMatrix(_)
+            | Op::RclMatrix(_)
+            | Op::StoMatrix(_)
+            | Op::SetResult(_)
+            | Op::StoResult
+            | Op::RclResult
+            | Op::Matrix(_)
             | Op::MakeComplex
             | Op::SwapReIm
             | Op::ClearProgram => LiftEffect::Enable,
@@ -638,6 +735,12 @@ fn reg_field(arg: RegArg) -> Field {
     }
 }
 
+/// The keycode of the letter key that names a matrix: 11 for A to 15 for E.
+fn matrix_field(name: MatrixName) -> Field {
+    let n = u8::try_from(name.index()).unwrap_or(0);
+    Field::Code(11 + n)
+}
+
 fn target_field(target: Target) -> Field {
     match target {
         Target::Label(label) => label.field(),
@@ -722,6 +825,14 @@ impl Op {
             Op::Isg(r) => list(&[C(42), C(6), reg_field(r)]),
             Op::DimRegisters => codes(&[42, 23, 24]),
             Op::RclDim => codes(&[45, 23, 24]),
+            Op::DimMatrix(m) => list(&[C(42), C(23), matrix_field(m)]),
+            Op::RclDimMatrix(m) => list(&[C(45), C(23), matrix_field(m)]),
+            Op::RclMatrix(m) => list(&[C(45), C(16), matrix_field(m)]),
+            Op::StoMatrix(m) => list(&[C(44), C(16), matrix_field(m)]),
+            Op::SetResult(m) => list(&[C(42), C(26), matrix_field(m)]),
+            Op::StoResult => codes(&[44, 26]),
+            Op::RclResult => codes(&[45, 26]),
+            Op::Matrix(f) => codes(&[42, 16, f.digit()]),
             Op::IndirectFormat(FormatKind::Fix) => codes(&[42, 7, 25]),
             Op::IndirectFormat(FormatKind::Sci) => codes(&[42, 8, 25]),
             Op::IndirectFormat(FormatKind::Eng) => codes(&[42, 9, 25]),
@@ -751,9 +862,10 @@ impl Op {
     /// programmable.
     ///
     /// Two bytes: `LBL .n`, `GTO .n`, `SF`, `CF`, `F?`, `FIX`, `SCI` and `ENG` (all
-    /// forms), `x⇄`, `DSE` and `ISG` on any register except R0, R1, I and (i), and
-    /// `STO` and `RCL` with an arithmetic operator. Everything else, including
-    /// `GSB .n`, takes one byte.
+    /// forms), `x⇄`, `DSE` and `ISG` on any register except R0, R1, I and (i), `STO` and
+    /// `RCL` with an arithmetic operator, `MATRIX n` and `STO MATRIX A` to `E`. Everything
+    /// else, including `GSB .n`, `DIM A` to `E`, `RCL MATRIX` and the RESULT forms, takes
+    /// one byte (Owner's Handbook p. 218 lists the two-byte instructions).
     pub fn bytes(self) -> u8 {
         match self {
             Op::Label(l) | Op::Gto(Target::Label(l)) => {
@@ -771,7 +883,9 @@ impl Op {
             | Op::Eng(_)
             | Op::IndirectFormat(_)
             | Op::StoArith(..)
-            | Op::RclArith(..) => 2,
+            | Op::RclArith(..)
+            | Op::StoMatrix(_)
+            | Op::Matrix(_) => 2,
             Op::Exchange(r) | Op::Dse(r) | Op::Isg(r) => match r {
                 RegArg::Direct(reg) if (2..20).contains(&reg.index()) => 2,
                 _ => 1,
@@ -915,6 +1029,17 @@ mod tests {
             (Op::IndirectFormat(FormatKind::Eng), "42, 9,25"),
             (Op::MakeComplex, "42 25"),
             (Op::SwapReIm, "42 30"),
+            (Op::DimMatrix(MatrixName::A), "42,23,11"),
+            (Op::DimMatrix(MatrixName::E), "42,23,15"),
+            (Op::RclDimMatrix(MatrixName::B), "45,23,12"),
+            (Op::RclMatrix(MatrixName::C), "45,16,13"),
+            (Op::StoMatrix(MatrixName::D), "44,16,14"),
+            (Op::SetResult(MatrixName::C), "42,26,13"),
+            (Op::StoResult, "44 26"),
+            (Op::RclResult, "45 26"),
+            (Op::Matrix(MatrixFn::ClearAll), "42,16, 0"),
+            (Op::Matrix(MatrixFn::ResetIndices), "42,16, 1"),
+            (Op::Matrix(MatrixFn::Determinant), "42,16, 9"),
         ];
         for (op, text) in cases {
             assert_eq!(shown(op), text, "{op:?}");
@@ -962,6 +1087,10 @@ mod tests {
             Op::StoArith(ArithOp::Add, RegArg::Indirect),
             Op::RclArith(ArithOp::Div, RegArg::Direct(Reg::I)),
             Op::RclArith(ArithOp::Sub, dotted(4)),
+            Op::StoMatrix(MatrixName::A),
+            Op::StoMatrix(MatrixName::E),
+            Op::Matrix(MatrixFn::ClearAll),
+            Op::Matrix(MatrixFn::Determinant),
         ];
         for op in two {
             assert_eq!(op.bytes(), 2, "{op:?}");
@@ -998,10 +1127,24 @@ mod tests {
             Op::SwapReIm,
             Op::Monadic(MonadicFn::Asinh),
             Op::Stat(StatFn::Estimate),
+            Op::DimMatrix(MatrixName::B),
+            Op::RclDimMatrix(MatrixName::B),
+            Op::RclMatrix(MatrixName::B),
+            Op::SetResult(MatrixName::B),
+            Op::StoResult,
+            Op::RclResult,
         ];
         for op in one {
             assert_eq!(op.bytes(), 1, "{op:?}");
         }
+    }
+
+    #[test]
+    fn matrix_function_digits() {
+        for n in 0..=9 {
+            assert_eq!(MatrixFn::from_digit(n).map(MatrixFn::digit), Some(n));
+        }
+        assert_eq!(MatrixFn::from_digit(10), None);
     }
 
     #[test]
@@ -1139,6 +1282,16 @@ mod tests {
             Op::MakeComplex,
             Op::SwapReIm,
             Op::ClearProgram,
+            Op::DimMatrix(MatrixName::A),
+            Op::RclDimMatrix(MatrixName::A),
+            Op::RclMatrix(MatrixName::A),
+            Op::StoMatrix(MatrixName::A),
+            Op::SetResult(MatrixName::A),
+            Op::StoResult,
+            Op::RclResult,
+            Op::Matrix(MatrixFn::ClearAll),
+            Op::Matrix(MatrixFn::ResetIndices),
+            Op::Matrix(MatrixFn::Transpose),
         ];
         for (ops, effect) in [
             (&disable[..], Disable),

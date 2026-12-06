@@ -20,8 +20,12 @@
 //! powers, the logarithms, the trigonometric and hyperbolic functions and →P and →R work
 //! on complex numbers ([`math::complex`]). A program can also be saved as text and loaded
 //! back with [`Calculator::save_program`] and [`Calculator::load_program`], which the real
-//! calculator cannot do. The functions themselves live in [`math`] and do not depend on
-//! [`Calculator`].
+//! calculator cannot do. A register of the stack or of storage can also hold a matrix
+//! descriptor, and the five matrices A to E, with their dimensions and elements, share
+//! the register pool with data registers, program memory and the complex stack
+//! ([`matrix`]): DIM, RCL DIM, RCL MATRIX, STO MATRIX, RESULT and MATRIX 0 and 1 work, and
+//! any other operation that meets a descriptor gives Error 1. The functions themselves live
+//! in [`math`] and do not depend on [`Calculator`].
 
 pub mod display;
 pub mod entry;
@@ -31,6 +35,7 @@ pub mod flags;
 pub mod keys;
 pub mod listing;
 pub mod math;
+pub mod matrix;
 pub mod memory;
 pub mod number;
 pub mod op;
@@ -44,11 +49,12 @@ pub use error::Error;
 pub use exec::RunState;
 pub use keys::{Key, ParseKeyError};
 pub use listing::Listing;
+pub use matrix::{Matrices, Matrix, MatrixName, Value};
 pub use memory::{MemoryStatus, Reg};
 pub use number::Real;
 pub use op::{
-    AngleMode, ArithOp, DyadicFn, FlagArg, FormatKind, Label, LiftEffect, MonadicFn, Op, RegArg,
-    StatFn, Target, Test,
+    AngleMode, ArithOp, DyadicFn, FlagArg, FormatKind, Label, LiftEffect, MatrixFn, MonadicFn, Op,
+    RegArg, StatFn, Target, Test,
 };
 pub use program::Program;
 pub use program_text::{ProgramTextError, ProgramTextErrorKind};
@@ -97,6 +103,7 @@ use stack::Stack;
 pub struct Calculator {
     stack: Stack,
     memory: Memory,
+    matrices: Matrices,
     flags: Flags,
     parser: Parser,
     entry: Option<Entry>,
@@ -119,6 +126,7 @@ pub struct Calculator {
 struct CalculatorRepr {
     stack: Stack,
     memory: Memory,
+    matrices: Matrices,
     flags: Flags,
     parser: Parser,
     entry: Option<Entry>,
@@ -155,10 +163,11 @@ impl TryFrom<CalculatorRepr> for Calculator {
             );
         }
         let (dd, pp) = (v.memory.highest(), v.program.registers());
-        if memory::uncommitted_registers(dd, pp, complex).is_none() {
+        let elements = v.matrices.count();
+        if memory::uncommitted_registers(dd, pp, complex, elements).is_none() {
             return Err(format!(
-                "data registers up to R{dd}, {pp} program registers and the complex stack \
-                 do not fit in the pool"
+                "data registers up to R{dd}, {pp} program registers, {elements} matrix \
+                 elements and the complex stack (when on) do not fit in the pool"
             ));
         }
         let last_return = v.program.len() + 1;
@@ -185,6 +194,7 @@ impl TryFrom<CalculatorRepr> for Calculator {
         Ok(Calculator {
             stack: v.stack,
             memory: v.memory,
+            matrices: v.matrices,
             flags: v.flags,
             parser: v.parser,
             entry: v.entry,
@@ -290,7 +300,13 @@ impl Calculator {
         } else if let Some(entry) = &self.entry {
             entry.text()
         } else {
-            display::format_real(self.stack.x(), self.notation)
+            match self.stack.x_value() {
+                Value::Number(x) => display::format_real(x, self.notation),
+                Value::Matrix(name) => {
+                    let m = self.matrices.get(name);
+                    display::descriptor_text(name, m.rows(), m.cols(), m.is_lu())
+                }
+            }
         };
         let prefix = self.parser.prefix();
         Display {
@@ -310,34 +326,87 @@ impl Calculator {
     }
 
     /// All 10 digits of X, for example `6666666667`. Holding f CLEAR PREFIX shows this
-    /// on the real calculator.
+    /// on the real calculator. If X holds a matrix descriptor this is `"0000000000"`,
+    /// like [`Calculator::x`].
     pub fn mantissa_digits(&self) -> String {
         self.stack.x().digits()
     }
 
-    /// Register X.
+    /// Register X as a number. If X holds a matrix descriptor this is zero; use
+    /// [`Calculator::x_value`] to tell the two apart.
     pub fn x(&self) -> Real {
         self.stack.x()
     }
 
-    /// Register Y.
+    /// Register Y as a number, or zero if it holds a matrix descriptor.
     pub fn y(&self) -> Real {
         self.stack.y()
     }
 
-    /// Register Z.
+    /// Register Z as a number, or zero if it holds a matrix descriptor.
     pub fn z(&self) -> Real {
         self.stack.z()
     }
 
-    /// Register T.
+    /// Register T as a number, or zero if it holds a matrix descriptor.
     pub fn t(&self) -> Real {
         self.stack.t()
     }
 
-    /// The LASTx register.
+    /// The LASTx register as a number, or zero if it holds a matrix descriptor.
     pub fn last_x(&self) -> Real {
         self.stack.last_x()
+    }
+
+    /// Register X, a number or a matrix descriptor.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Calculator, MatrixName, Value};
+    ///
+    /// let mut calc = Calculator::new();
+    /// // 2 ENTER 3 f DIM A makes A a 2 × 3 matrix; RCL MATRIX A puts its descriptor in X.
+    /// calc.press_keys("2 ENTER 3 f SIN sqrt RCL CHS sqrt").unwrap();
+    /// assert_eq!(calc.x_value(), Value::Matrix(MatrixName::A));
+    /// assert_eq!(calc.y().to_f64(), 3.0);
+    /// assert_eq!(calc.display().text, "A     2   3");
+    /// // The plain accessor gives zero for a descriptor.
+    /// assert_eq!(calc.x().to_f64(), 0.0);
+    /// ```
+    pub fn x_value(&self) -> Value {
+        self.stack.x_value()
+    }
+
+    /// Register Y, a number or a matrix descriptor.
+    pub fn y_value(&self) -> Value {
+        self.stack.y_value()
+    }
+
+    /// Register Z, a number or a matrix descriptor.
+    pub fn z_value(&self) -> Value {
+        self.stack.z_value()
+    }
+
+    /// Register T, a number or a matrix descriptor.
+    pub fn t_value(&self) -> Value {
+        self.stack.t_value()
+    }
+
+    /// The LASTx register, a number or a matrix descriptor.
+    pub fn last_x_value(&self) -> Value {
+        self.stack.last_x_value()
+    }
+
+    /// The matrix `name`: its dimensions, elements and LU flag.
+    pub fn matrix(&self, name: MatrixName) -> &Matrix {
+        self.matrices.get(name)
+    }
+
+    /// The designated result matrix, which is A until RESULT or STO RESULT designates
+    /// another.
+    pub fn result_matrix(&self) -> MatrixName {
+        self.matrices.result()
     }
 
     /// Whether complex mode is on, which is the same as flag 8 being set.
@@ -390,14 +459,26 @@ impl Calculator {
         self.stack.imaginary()
     }
 
-    /// The contents of a storage register.
+    /// The contents of a storage register as a number.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::ImproperRegister`] if the register is above the highest
+    /// allocated one ([`Calculator::highest_register`]), and
+    /// [`Error::ImproperMatrixOperation`] if it holds a matrix descriptor (use
+    /// [`Calculator::register_value`] for those).
+    pub fn register(&self, reg: Reg) -> Result<Real, Error> {
+        self.memory.get(reg)
+    }
+
+    /// The contents of a storage register, a number or a matrix descriptor.
     ///
     /// # Errors
     ///
     /// Returns [`Error::ImproperRegister`] if the register is above the highest
     /// allocated one ([`Calculator::highest_register`]).
-    pub fn register(&self, reg: Reg) -> Result<Real, Error> {
-        self.memory.get(reg)
+    pub fn register_value(&self, reg: Reg) -> Result<Value, Error> {
+        self.memory.get_value(reg)
     }
 
     /// The contents of data register `n` in indirect numbering: 0 to 9 are R0 to R9, 10
@@ -406,7 +487,8 @@ impl Calculator {
     /// # Errors
     ///
     /// Returns [`Error::ImproperRegister`] if `n` is above 65 or above the highest
-    /// allocated register.
+    /// allocated register, and [`Error::ImproperMatrixOperation`] if it holds a matrix
+    /// descriptor (use [`Calculator::register_value_by_number`] for those).
     ///
     /// # Examples
     ///
@@ -425,6 +507,17 @@ impl Calculator {
     /// assert_eq!(calc.register_by_number(20).unwrap().to_f64(), 7.0);
     /// ```
     pub fn register_by_number(&self, n: u8) -> Result<Real, Error> {
+        self.memory.read_number(Slot::Number(n))
+    }
+
+    /// Like [`Calculator::register_by_number`], for a register that may hold a matrix
+    /// descriptor.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::ImproperRegister`] if `n` is above 65 or above the highest
+    /// allocated register.
+    pub fn register_value_by_number(&self, n: u8) -> Result<Value, Error> {
         self.memory.read(Slot::Number(n))
     }
 
@@ -434,9 +527,14 @@ impl Calculator {
         self.memory.highest()
     }
 
-    /// The index register I.
+    /// The index register I as a number, or zero if it holds a matrix descriptor.
     pub fn index_register(&self) -> Real {
         self.memory.index_register()
+    }
+
+    /// The index register I, a number or a matrix descriptor.
+    pub fn index_value(&self) -> Value {
+        self.memory.index_value()
     }
 
     /// Whether the calculator is in program (P/R) mode, where keys record program lines.
@@ -498,10 +596,15 @@ impl Calculator {
     ///
     /// Returns a [`ProgramTextError`] naming the first bad line of `text`, if a line
     /// cannot be read or the program does not fit in the register pool next to the
-    /// current data registers and, in complex mode, the complex stack. Nothing changes in
-    /// that case.
+    /// current data registers, the matrix elements and, in complex mode, the complex
+    /// stack. Nothing changes in that case.
     pub fn load_program(&mut self, text: &str) -> Result<(), ProgramTextError> {
-        let lines = program_text::load(text, self.memory.highest(), self.flags.complex())?;
+        let lines = program_text::load(
+            text,
+            self.memory.highest(),
+            self.flags.complex(),
+            self.matrices.count(),
+        )?;
         self.program.replace_lines(lines);
         self.returns.clear();
         if self.run != RunState::Stopped {
@@ -512,7 +615,8 @@ impl Calculator {
 
     /// The memory allocation that MEM (`g RCL`) shows: the data registers, the free
     /// registers of the shared pool, and the registers and bytes program memory uses.
-    /// Complex mode takes 5 registers out of the free ones.
+    /// Complex mode takes 5 registers out of the free ones, and every matrix element
+    /// takes one.
     ///
     /// # Examples
     ///
@@ -533,7 +637,9 @@ impl Calculator {
     /// ```
     pub fn memory_status(&self) -> MemoryStatus {
         let (dd, pp) = (self.memory.highest(), self.program.registers());
-        let free = memory::uncommitted_registers(dd, pp, self.flags.complex()).unwrap_or(0);
+        let free = self
+            .free_registers(dd, pp, self.flags.complex())
+            .unwrap_or(0);
         MemoryStatus {
             highest_data_register: dd,
             uncommitted_registers: u8::try_from(free).unwrap_or(u8::MAX),
@@ -602,12 +708,32 @@ impl Calculator {
             return Ok(());
         }
         let (dd, pp) = (self.memory.highest(), self.program.registers());
-        if memory::uncommitted_registers(dd, pp, true).is_none() {
+        if self.free_registers(dd, pp, true).is_none() {
             return Err(Error::InsufficientMemory);
         }
         self.flags.put(flags::COMPLEX, true)?;
         self.stack.create_imaginary();
         Ok(())
+    }
+
+    /// The pool registers left over when the data registers go up to R`dd`, program memory
+    /// takes `pp` registers, the complex stack is `complex` and the matrices keep their
+    /// elements, or `None` if those need more than the pool holds.
+    fn free_registers(&self, dd: u8, pp: usize, complex: bool) -> Option<usize> {
+        memory::uncommitted_registers(dd, pp, complex, self.matrices.count())
+    }
+
+    /// Fails unless the data registers, program memory, the complex stack and `elements`
+    /// matrix elements fit in the pool together.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`Error::InsufficientMemory`] if they do not.
+    fn check_matrix_room(&self, elements: usize) -> Result<(), Error> {
+        let (dd, pp) = (self.memory.highest(), self.program.registers());
+        memory::uncommitted_registers(dd, pp, self.flags.complex(), elements)
+            .map(drop)
+            .ok_or(Error::InsufficientMemory)
     }
 
     /// Sets or clears flag `n`. Flag 8 also turns complex mode on or off; see
@@ -649,7 +775,8 @@ impl Calculator {
                     self.entry = Some(entry);
                 }
                 None => {
-                    self.stack.set_x(self.stack.x().negated());
+                    let x = self.stack.number_x()?;
+                    self.stack.set_x(x.negated());
                 }
             },
             Op::Backspace => match self.entry.take() {
@@ -666,12 +793,13 @@ impl Calculator {
             Op::ClearPrefix => {}
             Op::Enter => self.stack.enter(),
             Op::Arith(a) => {
+                let (y, x) = (self.stack.number_y()?, self.stack.number_x()?);
                 if let Some((y, x)) = self.complex_pair() {
                     let result = math::complex::arith(a, y, x)?;
                     let z = self.checked_complex(result);
                     self.stack.complex_binary_result(z.re, z.im);
                 } else {
-                    let result = self.arith(a, self.stack.y(), self.stack.x())?;
+                    let result = self.arith(a, y, x)?;
                     self.stack.binary_result(result);
                 }
             }
@@ -682,28 +810,30 @@ impl Calculator {
             Op::LastX => self.stack.recall_last_x(),
             Op::Sto(reg) => {
                 let slot = self.resolve(reg)?;
-                self.memory.write(slot, self.stack.x())?;
+                self.memory.write(slot, self.stack.x_value())?;
             }
             Op::StoArith(a, reg) => {
                 let slot = self.resolve(reg)?;
-                let result = self.arith(a, self.memory.read(slot)?, self.stack.x())?;
-                self.memory.write(slot, result)?;
+                let stored = self.memory.read_number(slot)?;
+                let result = self.arith(a, stored, self.stack.number_x()?)?;
+                self.memory.write(slot, result.into())?;
             }
             Op::Rcl(reg) => {
                 let slot = self.resolve(reg)?;
                 let value = self.memory.read(slot)?;
-                self.stack.push(value);
+                self.stack.push_value(value);
             }
             Op::RclArith(a, reg) => {
                 let slot = self.resolve(reg)?;
-                let result = self.arith(a, self.stack.x(), self.memory.read(slot)?)?;
+                let recalled = self.memory.read_number(slot)?;
+                let result = self.arith(a, self.stack.number_x()?, recalled)?;
                 self.stack.unary_result(result);
             }
             Op::Exchange(reg) => {
                 let slot = self.resolve(reg)?;
                 let value = self.memory.read(slot)?;
-                self.memory.write(slot, self.stack.x())?;
-                self.stack.set_x(value);
+                self.memory.write(slot, self.stack.x_value())?;
+                self.stack.set_x_value(value);
             }
             Op::Isg(reg) => skip = self.loop_step(reg, true)?,
             Op::Dse(reg) => skip = self.loop_step(reg, false)?,
@@ -716,9 +846,9 @@ impl Calculator {
                 self.put_flag(n, false)?;
             }
             Op::TestFlag(flag) => skip = !self.flag_is_set(flag)?,
-            Op::Test(test) => skip = !self.test_holds(test),
+            Op::Test(test) => skip = !self.test_holds(test)?,
             Op::DimRegisters => {
-                let x = self.stack.x().trunc();
+                let x = self.stack.number_x()?.trunc();
                 let dd = if x.is_negative() || x.is_zero() {
                     1
                 } else {
@@ -727,7 +857,7 @@ impl Calculator {
                         .ok_or(Error::InsufficientMemory)?
                 };
                 let pp = self.program.registers();
-                if memory::uncommitted_registers(dd, pp, self.flags.complex()).is_none() {
+                if self.free_registers(dd, pp, self.flags.complex()).is_none() {
                     return Err(Error::InsufficientMemory);
                 }
                 self.memory.resize(dd)?;
@@ -736,8 +866,52 @@ impl Calculator {
                 let dd = Real::from_scaled(false, u64::from(self.memory.highest()), 0);
                 self.stack.push(dd);
             }
+            Op::DimMatrix(name) => {
+                let (y, x) = (self.stack.number_y()?, self.stack.number_x()?);
+                let (rows, cols) = (dimension_count(y), dimension_count(x));
+                let len = if rows == 0 || cols == 0 {
+                    0
+                } else {
+                    rows.saturating_mul(cols)
+                };
+                self.check_matrix_room(self.matrices.count_with(name, len))?;
+                self.matrices.dimension(name, rows, cols);
+            }
+            Op::RclDimMatrix(name) => {
+                let m = self.matrices.get(name);
+                let (rows, cols) = (count_to_real(m.rows()), count_to_real(m.cols()));
+                self.stack.push(rows);
+                self.stack.push(cols);
+            }
+            Op::RclMatrix(name) => self.stack.push_value(Value::Matrix(name)),
+            Op::StoMatrix(name) => match self.stack.x_value() {
+                Value::Matrix(source) => {
+                    let len = self.matrices.get(source).len();
+                    self.check_matrix_room(self.matrices.count_with(name, len))?;
+                    self.matrices.copy(source, name);
+                }
+                Value::Number(x) => self.matrices.fill(name, x),
+            },
+            Op::SetResult(name) => self.matrices.set_result(name),
+            Op::StoResult => {
+                let name = self
+                    .stack
+                    .x_value()
+                    .as_matrix()
+                    .ok_or(Error::ImproperMatrixArgument)?;
+                self.matrices.set_result(name);
+            }
+            Op::RclResult => self.stack.push_value(Value::Matrix(self.matrices.result())),
+            Op::Matrix(MatrixFn::ClearAll) => self.matrices.clear_all(),
+            Op::Matrix(MatrixFn::ResetIndices) => {
+                self.memory.write(Slot::Number(0), Real::ONE.into())?;
+                self.memory.write(Slot::Number(1), Real::ONE.into())?;
+            }
+            // The matrix operations of MATRIX 2 to 9 are not implemented yet: they are
+            // matrix operations, so Error 1 is the only fitting answer for now.
+            Op::Matrix(_) => return Err(Error::ImproperMatrixOperation),
             Op::IndirectFormat(kind) => {
-                let i = self.memory.index_register().trunc();
+                let i = self.memory.index_value().number()?.trunc();
                 let digits = if i.is_negative() {
                     0
                 } else {
@@ -764,10 +938,13 @@ impl Calculator {
             }
             Op::UserMode => self.parser.toggle_user(),
             Op::MakeComplex => {
+                self.stack.number_y()?;
+                self.stack.number_x()?;
                 self.enter_complex()?;
                 self.stack.combine_xy();
             }
             Op::SwapReIm => {
+                self.stack.number_x()?;
                 self.enter_complex()?;
                 self.stack.swap_real_imaginary();
             }
@@ -793,59 +970,63 @@ impl Calculator {
             Op::Eng(n) => self.notation = Notation::Eng(n),
             Op::SetAngle(mode) => self.angle = mode,
             Op::Monadic(f) => {
+                let real_x = self.stack.number_x()?;
                 if let Some((_, x)) = self.complex_pair()
                     && let Some(result) = math::complex::monadic(f, x)
                 {
                     let z = self.checked_complex(result?);
                     self.stack.complex_unary_result(z.re, z.im);
                 } else {
-                    let result = math::monadic(f, self.stack.x(), self.angle, self.notation)?;
+                    let result = math::monadic(f, real_x, self.angle, self.notation)?;
                     let value = self.checked(result);
                     self.stack.unary_result(value);
                 }
             }
             Op::Dyadic(f) => {
+                let (real_y, real_x) = (self.stack.number_y()?, self.stack.number_x()?);
                 if let Some((y, x)) = self.complex_pair()
                     && let Some(result) = math::complex::dyadic(f, y, x)
                 {
                     let z = self.checked_complex(result?);
                     self.stack.complex_binary_result(z.re, z.im);
                 } else {
-                    let result = math::dyadic(f, self.stack.y(), self.stack.x())?;
+                    let result = math::dyadic(f, real_y, real_x)?;
                     let value = self.checked(result);
                     self.stack.binary_result(value);
                 }
             }
             Op::Percent => {
-                let result = math::sci::percent(self.stack.y(), self.stack.x());
+                let (y, x) = (self.stack.number_y()?, self.stack.number_x()?);
+                let result = math::sci::percent(y, x);
                 let value = self.checked(result);
                 self.stack.unary_result(value);
             }
             Op::DeltaPercent => {
-                let result = math::sci::percent_change(self.stack.y(), self.stack.x())?;
+                let (y, x) = (self.stack.number_y()?, self.stack.number_x()?);
+                let result = math::sci::percent_change(y, x)?;
                 let value = self.checked(result);
                 self.stack.unary_result(value);
             }
             Op::ToPolar if self.flags.complex() => {
-                let z = math::complex::Complex::new(self.stack.x(), self.imaginary_x());
+                let z = math::complex::Complex::new(self.stack.number_x()?, self.imaginary_x());
                 let result = math::complex::to_polar(z, self.angle)?;
                 let z = self.checked_complex(result);
                 self.stack.complex_unary_result(z.re, z.im);
             }
             Op::ToRect if self.flags.complex() => {
-                let z = math::complex::Complex::new(self.stack.x(), self.imaginary_x());
+                let z = math::complex::Complex::new(self.stack.number_x()?, self.imaginary_x());
                 let result = math::complex::to_rect(z, self.angle)?;
                 let z = self.checked_complex(result);
                 self.stack.complex_unary_result(z.re, z.im);
             }
             Op::ToPolar => {
-                let (x, y) = (self.stack.x(), self.stack.y());
+                let (x, y) = (self.stack.number_x()?, self.stack.number_y()?);
                 let (r, theta) = math::conv::to_polar(x, y, self.angle)?;
                 let (r, theta) = (self.checked(r), self.checked(theta));
                 self.stack.pair_result(r, theta);
             }
             Op::ToRect => {
-                let (r, theta) = (self.stack.x(), self.stack.y());
+                let (r, theta) = (self.stack.number_x()?, self.stack.number_y()?);
                 let (x, y) = math::conv::to_rect(r, theta, self.angle)?;
                 let (x, y) = (self.checked(x), self.checked(y));
                 self.stack.pair_result(x, y);
@@ -855,7 +1036,7 @@ impl Calculator {
                 let value = self.rng.next_value();
                 self.stack.push(value);
             }
-            Op::StoRandom => self.rng.reseed(self.stack.x()),
+            Op::StoRandom => self.rng.reseed(self.stack.number_x()?),
             Op::RclRandom => self.stack.push(self.rng.current()),
             Op::Stat(s) => self.statistics(s)?,
         }
@@ -891,7 +1072,8 @@ impl Calculator {
             Op::UserMode => self.parser.toggle_user(),
             op if op.is_programmable() => {
                 let pp = self.program.registers_with(usize::from(op.bytes()));
-                if memory::uncommitted_registers(self.memory.highest(), pp, self.flags.complex())
+                if self
+                    .free_registers(self.memory.highest(), pp, self.flags.complex())
                     .is_none()
                 {
                     return Err(Error::ImproperLine);
@@ -905,23 +1087,35 @@ impl Calculator {
     }
 
     /// The integer part of |I|, saturating at `u64::MAX` for values of 11 or more digits.
-    fn index_magnitude(&self) -> u64 {
-        self.memory
-            .index_register()
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`Error::ImproperMatrixOperation`] if I holds a matrix descriptor.
+    fn index_magnitude(&self) -> Result<u64, Error> {
+        Ok(self
+            .memory
+            .index_value()
+            .number()?
             .abs()
             .trunc()
             .to_integer()
-            .unwrap_or(u64::MAX)
+            .unwrap_or(u64::MAX))
     }
 
     /// The data register or I that `arg` names. For `(i)` this is the register whose
     /// number is |integer part of I|.
     ///
     /// Whether the register is allocated is checked when it is read or written.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`Error::ImproperRegister`] if |I| is above 65, and with
+    /// [`Error::ImproperMatrixOperation`] if `(i)` is used while I holds a matrix
+    /// descriptor.
     fn resolve(&self, arg: RegArg) -> Result<Slot, Error> {
         match arg {
             RegArg::Direct(reg) => Ok(reg.into()),
-            RegArg::Indirect => u8::try_from(self.index_magnitude())
+            RegArg::Indirect => u8::try_from(self.index_magnitude()?)
                 .ok()
                 .filter(|&n| n <= memory::MAX_HIGHEST)
                 .map(Slot::Number)
@@ -930,10 +1124,15 @@ impl Calculator {
     }
 
     /// The flag number `arg` names: 0 to 9, or |integer part of I| for `I`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`Error::ImproperFlag`] if |I| is above 9, and with
+    /// [`Error::ImproperMatrixOperation`] if I holds a matrix descriptor.
     fn flag_number(&self, arg: FlagArg) -> Result<u8, Error> {
         match arg {
             FlagArg::Number(n) => Ok(n),
-            FlagArg::Indirect => u8::try_from(self.index_magnitude())
+            FlagArg::Indirect => u8::try_from(self.index_magnitude()?)
                 .ok()
                 .filter(|&n| n <= 9)
                 .ok_or(Error::ImproperFlag),
@@ -945,7 +1144,8 @@ impl Calculator {
     ///
     /// # Errors
     ///
-    /// Fails with [`Error::ImproperFlag`] if `I` holds a flag number above 9.
+    /// Fails with [`Error::ImproperFlag`] if `I` holds a flag number above 9, and with
+    /// [`Error::ImproperMatrixOperation`] if it holds a matrix descriptor.
     fn flag_is_set(&self, arg: FlagArg) -> Result<bool, Error> {
         self.flags.get(self.flag_number(arg)?)
     }
@@ -961,10 +1161,11 @@ impl Calculator {
     /// # Errors
     ///
     /// Fails with [`Error::ImproperRegister`] if the register is above the highest
-    /// allocated one, or `(i)` points above 65.
+    /// allocated one, or `(i)` points above 65, and with
+    /// [`Error::ImproperMatrixOperation`] if the register holds a matrix descriptor.
     fn loop_step(&mut self, reg: RegArg, increment: bool) -> Result<bool, Error> {
         let slot = self.resolve(reg)?;
-        let control = self.memory.read(slot)?;
+        let control = self.memory.read_number(slot)?;
         let counter = control.trunc();
         let fraction = control.abs().fract();
         // The first five digits after the point as an integer, from 0 to 99999. Later
@@ -988,7 +1189,7 @@ impl Calculator {
         } else {
             counter.plus(fraction).value
         };
-        self.memory.write(slot, new)?;
+        self.memory.write(slot, new.into())?;
         Ok(if increment {
             counter > limit
         } else {
@@ -997,11 +1198,23 @@ impl Calculator {
     }
 
     /// Runs a statistics operation on R2 to R7. On error nothing has changed.
+    ///
+    /// # Errors
+    ///
+    /// Besides the errors of the operation, fails with [`Error::ImproperMatrixOperation`]
+    /// if a register or stack register it uses as a number holds a matrix descriptor.
+    /// CLEAR Σ uses none, so it works whatever R2 to R7 hold.
     fn statistics(&mut self, op: StatFn) -> Result<(), Error> {
+        if op == StatFn::Clear {
+            self.memory
+                .set_statistics([Real::ZERO; memory::STAT_COUNT])?;
+            self.stack.clear_stack();
+            return Ok(());
+        }
         let sums = Sums::from_array(self.memory.statistics()?);
-        let (x, y) = (self.stack.x(), self.stack.y());
         match op {
             StatFn::Add | StatFn::Remove => {
+                let (x, y) = (self.stack.number_x()?, self.stack.number_y()?);
                 let out = if op == StatFn::Add {
                     sums.add(x, y)
                 } else {
@@ -1012,11 +1225,7 @@ impl Calculator {
                 self.memory.set_statistics(out.value.to_array())?;
                 self.stack.sigma_result(out.value.n);
             }
-            StatFn::Clear => {
-                self.memory
-                    .set_statistics([Real::ZERO; memory::STAT_COUNT])?;
-                self.stack.clear_stack();
-            }
+            StatFn::Clear => {}
             StatFn::Mean | StatFn::StdDev | StatFn::LinearRegression => {
                 let out = match op {
                     StatFn::Mean => sums.mean()?,
@@ -1031,7 +1240,7 @@ impl Calculator {
                 self.stack.push(first);
             }
             StatFn::Estimate => {
-                let out = sums.estimate(x)?;
+                let out = sums.estimate(self.stack.number_x()?)?;
                 self.flags
                     .set_overflow(self.flags.overflow() || out.overflow);
                 let (yhat, r) = out.value;
@@ -1058,19 +1267,43 @@ impl Calculator {
     /// Whether a conditional test holds. In complex mode `x=0`, `x≠0`, `x=y` and `x≠y`
     /// compare the complex numbers (Owner's Handbook p. 132); every other test compares
     /// the real parts.
-    fn test_holds(&self, test: Test) -> bool {
-        let (x, y) = (self.stack.x(), self.stack.y());
+    ///
+    /// Matrix descriptors follow p. 174: a descriptor in X is never zero, and in `x=y` and
+    /// `x≠y` two descriptors are equal when they name the same matrix, while a descriptor
+    /// and a number are never equal. Any other test fails if it meets a descriptor in the
+    /// registers it compares: X for the tests against 0, X and Y for the others.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`Error::ImproperMatrixOperation`] as described above.
+    fn test_holds(&self, test: Test) -> Result<bool, Error> {
+        let (xv, yv) = (self.stack.x_value(), self.stack.y_value());
+        let descriptor = xv.as_matrix().is_some();
+        match test {
+            Test::XEqZero if descriptor => return Ok(false),
+            Test::XNeZero if descriptor => return Ok(true),
+            Test::XEqY | Test::XNeY if descriptor || yv.as_matrix().is_some() => {
+                return Ok((xv == yv) == (test == Test::XEqY));
+            }
+            _ => {}
+        }
+        let x = xv.number()?;
+        let compares_y = matches!(
+            test,
+            Test::XLeY | Test::XEqY | Test::XNeY | Test::XGtY | Test::XLtY | Test::XGeY
+        );
+        let y = if compares_y { yv.number()? } else { Real::ZERO };
         let Some(i) = self.stack.imaginary() else {
-            return test.holds(x, y);
+            return Ok(test.holds(x, y));
         };
         let (ix, iy) = (i.x(), i.y());
-        match test {
+        Ok(match test {
             Test::XEqZero => x.is_zero() && ix.is_zero(),
             Test::XNeZero => !(x.is_zero() && ix.is_zero()),
             Test::XEqY => x == y && ix == iy,
             Test::XNeY => !(x == y && ix == iy),
             _ => test.holds(x, y),
-        }
+        })
     }
 
     /// Returns the value of `result`, setting flag 9 if it overflowed.
@@ -1117,6 +1350,19 @@ impl Calculator {
         }
         Ok(result.value)
     }
+}
+
+/// The row or column count a DIM takes from a number: the integer part of its absolute
+/// value, saturating at `usize::MAX` for 11 or more digits.
+fn dimension_count(x: Real) -> usize {
+    x.trunc()
+        .to_integer()
+        .map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX))
+}
+
+/// A row or column count as a number.
+fn count_to_real(n: usize) -> Real {
+    Real::from_scaled(false, u64::try_from(n).unwrap_or(u64::MAX), 0)
 }
 
 #[cfg(test)]
@@ -1279,6 +1525,102 @@ mod tests {
                 "{field}"
             );
         }
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn matrices_and_descriptors_round_trip() {
+        let mut c = Calculator::new();
+        // A is 2 × 3 and filled with 5, B is 1 × 2; R4, I and X hold descriptors; the
+        // result matrix is C.
+        c.press_keys("2 ENTER 3 f SIN sqrt 5 STO CHS sqrt 1 ENTER 2 f SIN ex")
+            .unwrap();
+        c.press_keys("RCL CHS ex STO 4 STO TAN f EEX 10x RCL CHS sqrt")
+            .unwrap();
+        let json = serde_json::to_string(&c).unwrap();
+        let back: Calculator = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.x_value(), Value::Matrix(MatrixName::A));
+        assert_eq!(back.index_value(), Value::Matrix(MatrixName::B));
+        assert_eq!(
+            back.register_value(Reg::numbered(4).unwrap()),
+            Ok(Value::Matrix(MatrixName::B))
+        );
+        assert_eq!(back.result_matrix(), MatrixName::C);
+        for name in MatrixName::ALL {
+            assert_eq!(back.matrix(name), c.matrix(name), "{name}");
+        }
+        assert_eq!(back.matrix(MatrixName::A).elements(), [real(5); 6]);
+        assert_eq!(back.display().text, "A     2   3");
+        assert_eq!(back.memory_status(), c.memory_status());
+        // A number is still written as a number, and a descriptor as its letter.
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["memory"]["index"], "B");
+        assert!(value["memory"]["registers"][3]["mantissa"].is_number());
+        assert_eq!(value["matrices"]["result"], "C");
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn deserialize_checks_the_matrices() {
+        let mut c = Calculator::new();
+        c.press_keys("2 ENTER 3 f SIN sqrt").unwrap();
+        let state = serde_json::to_value(&c).unwrap();
+        let load = |edit: &dyn Fn(&mut serde_json::Value)| {
+            let mut value = state.clone();
+            edit(&mut value);
+            serde_json::from_value::<Calculator>(value)
+        };
+        assert!(load(&|_| {}).is_ok());
+        // The number of elements must be rows times columns.
+        assert!(load(&|v| v["matrices"]["matrices"][0]["rows"] = 3.into()).is_err());
+        assert!(
+            load(&|v| v["matrices"]["matrices"][0]["elements"] = serde_json::json!([])).is_err()
+        );
+        // A register or the stack can hold only the letters A to E.
+        assert!(load(&|v| v["stack"]["x"] = "E".into()).is_ok());
+        assert!(load(&|v| v["stack"]["x"] = "F".into()).is_err());
+        assert!(load(&|v| v["memory"]["registers"][5] = "B".into()).is_ok());
+        // Matrix elements count in the pool: dd = 19 leaves 46 registers, so 6 + 40 fit
+        // and 6 + 41 do not.
+        let zero = serde_json::to_value(Real::ZERO).unwrap();
+        let with_b = |len: usize| {
+            let zero = zero.clone();
+            move |v: &mut serde_json::Value| {
+                v["matrices"]["matrices"][1]["rows"] = len.into();
+                v["matrices"]["matrices"][1]["cols"] = 1.into();
+                v["matrices"]["matrices"][1]["elements"] =
+                    serde_json::Value::Array(vec![zero.clone(); len]);
+            }
+        };
+        assert!(load(&with_b(40)).is_ok());
+        assert!(load(&with_b(41)).is_err());
+        // Program memory counts too: a 1-byte program takes 1 more register.
+        let one_line = |v: &mut serde_json::Value| {
+            v["program"]["lines"] = serde_json::json!([{"Digit": 1}]);
+            with_b(40)(v);
+        };
+        assert!(load(&one_line).is_err());
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn lu_form_shows_two_dashes() {
+        let mut c = Calculator::new();
+        c.press_keys("2 ENTER 2 f SIN 10x RCL CHS 10x").unwrap();
+        let mut state = serde_json::to_value(&c).unwrap();
+        state["matrices"]["matrices"][2]["lu"] = true.into();
+        let c: Calculator = serde_json::from_value(state.clone()).unwrap();
+        assert!(c.matrix(MatrixName::C).is_lu());
+        assert_eq!(c.display().text, "C--   2   2");
+        // Only a square matrix can be in LU form.
+        state["matrices"]["matrices"][2]["rows"] = 1.into();
+        state["matrices"]["matrices"][2]["elements"] =
+            serde_json::to_value(vec![Real::ZERO, Real::ZERO]).unwrap();
+        assert!(serde_json::from_value::<Calculator>(state).is_err());
+        // Redimensioning and filling clear the flag.
+        let mut c = c;
+        c.press_keys("5 STO CHS 10x").unwrap();
+        assert!(!c.matrix(MatrixName::C).is_lu());
     }
 
     #[cfg(feature = "serde")]
