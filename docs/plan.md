@@ -8,12 +8,12 @@
 | 2. Scientific functions | Merged into `main` (PR #1) |
 | 3. Programming | Merged into `main` (PR #2) |
 | 4. Complex numbers | Merged into `main` (PR #3) |
-| 5. Matrices | In progress on branch `matrices`: step 1a next |
+| 5. Matrices | In progress on branch `matrices`: steps 1a and 1b done; next is step 2 |
 | 6. SOLVE and ∫ | Not started |
 
 Milestone 5 steps (Owner's Handbook Section 12, pp. 138–179, and Appendix C; Advanced Functions Handbook Section 4, pp. 82–99):
-1. **1a, descriptors and matrix memory:** a stack or storage register holds a number or a matrix descriptor (A–E); matrices A–E with their dimensions and elements in the shared pool (one register per element, Error 10); DIM A–E, MATRIX 0 and 1, RCL DIM, RCL MATRIX, STO MATRIX (copy or fill), RESULT; the descriptor display; the tests on descriptors; Error 1 for any number operation given a descriptor.
-2. **1b, matrix elements:** STO and RCL A–E through R0 and R1, STO g and RCL g through Y and X, USER-mode auto-increment (and the `u` program lines that skip after the last element), register arithmetic, x⇄, ISG and DSE on elements, and descriptors in I: (i), DIM I, RCL DIM I, GTO I and GSB I.
+1. **1a, descriptors and matrix memory:** a stack or storage register holds a number or a matrix descriptor (A–E); matrices A–E with their dimensions and elements in the shared pool (one register per element, Error 10); DIM A–E, MATRIX 0 and 1, RCL DIM, RCL MATRIX, STO MATRIX (copy or fill), RESULT; the descriptor display; the tests on descriptors; Error 1 for any number operation given a descriptor. Done.
+2. **1b, matrix elements:** STO and RCL A–E through R0 and R1, STO g and RCL g through Y and X, USER-mode auto-increment (and the `u` program lines that skip after the last element), register arithmetic, x⇄, ISG and DSE on elements, and descriptors in I: (i), DIM I, RCL DIM I, GTO I and GSB I. Done.
 3. **2, matrix operations:** + − × ÷ with matrices and scalars, CHS, 1/x (inverse), MATRIX 4–9 (transpose, YᵀX, residual, row norm, Frobenius norm, determinant), LU form and AX = B, Error 11, and the stack and LASTx rules for matrix results.
 4. **3, complex matrices:** Py,x and Cy,x on descriptors (Zᶜ and Zᴾ) and MATRIX 2 and 3.
 5. **4, end to end:** the Section 12 examples and the Advanced Functions Handbook Section 4 applications that need no SOLVE or ∫, as integration tests.
@@ -32,7 +32,7 @@ Milestone 3 steps (done):
 6. **4, end to end:** Owner's Handbook programs as integration tests. Done: every program and answered problem in Sections 6–10 (pp. 66–117), in `tests/handbook_programs.rs` and `tests/handbook_m3.rs`.
 7. **5, program files:** save a program as text and load it back. The real HP-15C cannot do this. Done, in `program_text.rs`; the format is under "Program files" in [decisions.md](decisions.md).
    - **Format:** one line per instruction, as the Owner's Handbook lists programs: line number, keycodes (`001-42,21,11`) and an optional `# LBL A` comment with the mnemonic, which loading ignores.
-   - **Loading** feeds each line's keycodes, as keys, to a fresh parser with USER mode off, so the parser stays the only decoder. The `f` that abbreviated sequences leave out, and dotted labels and registers (`.3` is `.` then `3`), decode as when typed. Details are under "Program files" in [decisions.md](decisions.md).
+   - **Loading** feeds each line's keycodes, as keys, to a fresh parser (USER mode on only for a `u` line, from Milestone 5), so the parser stays the only decoder. The `f` that abbreviated sequences leave out, and dotted labels and registers (`.3` is `.` then `3`), decode as when typed. Details are under "Program files" in [decisions.md](decisions.md).
    - **Errors:** a line that cannot be read, or a program that does not fit, fails with the file's line number and leaves the current program unchanged.
    - **Where it lives:** the core converts between a program and text. Reading and writing files belongs to the front ends.
    - **Later, maybe:** reading the text formats of other HP-15C simulators. Check their real format before relying on it.

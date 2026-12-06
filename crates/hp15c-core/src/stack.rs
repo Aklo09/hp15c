@@ -403,6 +403,33 @@ impl Stack {
         }
     }
 
+    /// Finishes `STO g A` to `E`, which used Z, Y and X as value, row and column: the
+    /// stack drops twice, so X takes Z and Y and Z take T. LASTx is unchanged. In complex
+    /// mode the imaginary stack drops with it.
+    pub(crate) fn drop_two(&mut self) {
+        self.x = self.z;
+        self.y = self.t;
+        self.z = self.t;
+        if let Some(i) = &mut self.imag {
+            i.drop_down();
+            i.drop_down();
+        }
+    }
+
+    /// Finishes `RCL g A` to `E`, which used Y and X as row and column: X takes `value`,
+    /// Y takes Z, Z takes T and T keeps its value, the way a two-number function drops
+    /// the stack, but LASTx is unchanged. In complex mode the imaginary stack drops too
+    /// and imaginary X becomes zero. Stack lift is not consulted.
+    pub(crate) fn replace_pair(&mut self, value: Value) {
+        self.x = value;
+        self.y = self.z;
+        self.z = self.t;
+        if let Some(i) = &mut self.imag {
+            i.drop_down();
+            i.x = Real::ZERO;
+        }
+    }
+
     /// `x⇄y`. In complex mode both stacks exchange.
     pub fn swap_xy(&mut self) {
         std::mem::swap(&mut self.x, &mut self.y);

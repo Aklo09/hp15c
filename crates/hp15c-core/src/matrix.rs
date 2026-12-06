@@ -5,7 +5,8 @@
 //! calculator keeps the five of them in [`Matrices`], together with the result matrix.
 //! Every element takes one register of the pool shared with data registers, program
 //! memory and the complex stack, at most [`MAX_ELEMENTS`] in all (Owner's Handbook
-//! pp. 140 and 218).
+//! pp. 140 and 218). Single elements are read and written through R0 and R1, or through
+//! the stack, by the STO and RCL forms in [`Op`](crate::Op).
 
 use crate::error::Error;
 use crate::memory::POOL_REGISTERS;
@@ -264,6 +265,21 @@ impl Matrix {
             .copied()
     }
 
+    /// Stores `value` in the element in `row` and `column`, both counted from 1, and
+    /// returns whether the element exists. The LU flag is kept.
+    fn set(&mut self, row: usize, column: usize, value: Real) -> bool {
+        if row == 0 || column == 0 || row > self.rows || column > self.cols {
+            return false;
+        }
+        match self.elements.get_mut((row - 1) * self.cols + column - 1) {
+            Some(element) => {
+                *element = value;
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Gives the matrix `rows` × `cols`, keeping the elements in row order: extras are
     /// dropped from the end and zeros are added at the end (Owner's Handbook pp. 142
     /// and 143). Either count being 0 gives 0 × 0. The LU flag is cleared.
@@ -361,6 +377,19 @@ impl Matrices {
         self.matrices[name.index()].dimension(rows, cols);
     }
 
+    /// Stores `value` in the element of `name` in `row` and `column`, both counted from 1,
+    /// and returns whether the element exists. The LU flag is kept: the Handbook does not
+    /// say that storing one element clears it.
+    pub(crate) fn set_element(
+        &mut self,
+        name: MatrixName,
+        row: usize,
+        column: usize,
+        value: Real,
+    ) -> bool {
+        self.matrices[name.index()].set(row, column, value)
+    }
+
     /// Dimensions all five matrices 0 × 0.
     pub(crate) fn clear_all(&mut self) {
         for m in &mut self.matrices {
@@ -438,6 +467,20 @@ mod tests {
         m.dimension(MatrixName::A, 0, 5);
         assert!(m.get(MatrixName::A).is_empty());
         assert_eq!(m.get(MatrixName::A).cols(), 0);
+    }
+
+    #[test]
+    fn set_element_checks_the_bounds() {
+        let mut m = Matrices::default();
+        m.dimension(MatrixName::A, 2, 3);
+        assert!(m.set_element(MatrixName::A, 2, 3, n(9)));
+        assert_eq!(m.get(MatrixName::A).get(2, 3), Some(n(9)));
+        assert_eq!(m.get(MatrixName::A).elements()[5], n(9));
+        for (row, column) in [(0, 1), (1, 0), (3, 1), (1, 4)] {
+            assert!(!m.set_element(MatrixName::A, row, column, n(1)));
+        }
+        assert!(!m.set_element(MatrixName::B, 1, 1, n(1)));
+        assert_eq!(m.get(MatrixName::A).elements()[..5], [n(0); 5]);
     }
 
     #[test]

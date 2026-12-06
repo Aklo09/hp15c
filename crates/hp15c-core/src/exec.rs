@@ -8,6 +8,7 @@
 
 use crate::Calculator;
 use crate::error::Error;
+use crate::matrix::Value;
 use crate::op::{Label, Op, Target};
 
 /// Whether a program is running.
@@ -276,29 +277,37 @@ impl Calculator {
         })
     }
 
-    /// The line a `GTO` or `GSB` at line `from` goes to.
+    /// The line a `GTO` or `GSB` at line `from` goes to. `I` holding a matrix descriptor
+    /// goes to the label of the matrix's letter, A to E.
     ///
     /// # Errors
     ///
     /// Fails with [`Error::ImproperLine`] if the label is not in the program, if I holds a
-    /// label index above 24, or if I is negative and names a line past the last one, and
-    /// with [`Error::ImproperMatrixOperation`] if I holds a matrix descriptor.
+    /// label index above 24, or if I is negative and names a line past the last one.
     fn resolve_target(&self, target: Target, from: usize) -> Result<usize, Error> {
         let label = match target {
             Target::Label(label) => label,
-            Target::Indirect => {
-                let index = self.index_magnitude()?;
-                if self.memory.index_register().is_negative() {
-                    return usize::try_from(index)
-                        .ok()
-                        .filter(|&line| line <= self.program.len())
-                        .ok_or(Error::ImproperLine);
-                }
-                u8::try_from(index)
+            // The letter of a descriptor in I names the label; nothing else of the matrix
+            // counts (Owner's Handbook p. 174).
+            Target::Indirect => match self.memory.index_value() {
+                Value::Matrix(name) => u8::try_from(name.index())
                     .ok()
-                    .and_then(Label::from_index)
-                    .ok_or(Error::ImproperLine)?
-            }
+                    .and_then(Label::letter)
+                    .ok_or(Error::ImproperLine)?,
+                Value::Number(_) => {
+                    let index = self.index_magnitude()?;
+                    if self.memory.index_register().is_negative() {
+                        return usize::try_from(index)
+                            .ok()
+                            .filter(|&line| line <= self.program.len())
+                            .ok_or(Error::ImproperLine);
+                    }
+                    u8::try_from(index)
+                        .ok()
+                        .and_then(Label::from_index)
+                        .ok_or(Error::ImproperLine)?
+                }
+            },
         };
         self.program
             .find_label(label, from)

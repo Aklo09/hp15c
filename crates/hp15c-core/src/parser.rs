@@ -4,8 +4,8 @@ use crate::keys::Key;
 use crate::matrix::MatrixName;
 use crate::memory::Reg;
 use crate::op::{
-    AngleMode, ArithOp, DyadicFn, FlagArg, FormatKind, Label, MatrixFn, MonadicFn, Op, RegArg,
-    StatFn, Target, Test,
+    AngleMode, ArithOp, DyadicFn, ElementArg, FlagArg, FormatKind, Label, MatrixFn, MonadicFn, Op,
+    RegArg, StatFn, Target, Test,
 };
 
 /// The shift state shown by the `f` and `g` annunciators.
@@ -87,9 +87,11 @@ enum Pending {
         arith: Option<ArithOp>,
         dot: bool,
     },
-    /// RCL DIM waiting for `(i)` or a matrix letter A to E.
+    /// STO g (`recall` false) or RCL g waiting for `(i)` or a matrix letter A to E.
+    RowCol { recall: bool },
+    /// RCL DIM waiting for `(i)`, I or a matrix letter A to E.
     RclDim,
-    /// DIM waiting for `(i)` or a matrix letter A to E.
+    /// DIM waiting for `(i)`, I or a matrix letter A to E.
     Dim,
     /// STO MATRIX (`recall` false) or RCL MATRIX waiting for a matrix letter A to E.
     MatrixOf { recall: bool },
@@ -117,7 +119,9 @@ impl Pending {
     /// Whether an `f` key may come before the argument without changing it.
     fn accepts_gold(self) -> bool {
         match self {
-            Pending::Hyp { .. } | Pending::Line(_) | Pending::MatrixFn => false,
+            Pending::Hyp { .. } | Pending::Line(_) | Pending::MatrixFn | Pending::RowCol { .. } => {
+                false
+            }
             Pending::Memory { dot, .. }
             | Pending::Target { dot, .. }
             | Pending::Label { dot }
@@ -168,9 +172,14 @@ fn follows_gold(pending: Pending, key: Key) -> bool {
 /// itself ignored. Keys that have no function here are ignored and clear any prefix.
 ///
 /// An instruction waiting for an argument accepts an `f` before a key that is a gold
-/// function (`STO f TAN` for `STO I`); the `f` has no other effect. CHS (MATRIX) and EEX
-/// (RESULT) are accepted after that `f` only for a plain STO or RCL (`RCL f CHS` for
-/// `RCL MATRIX`).
+/// function (`STO f TAN` for `STO I`, `STO f √x` for `STO A`); the `f` has no other
+/// effect. CHS (MATRIX) and EEX (RESULT) are accepted after that `f` only for a plain STO
+/// or RCL (`RCL f CHS` for `RCL MATRIX`).
+///
+/// STO, RCL, `x⇄`, DSE and ISG take a matrix letter A to E as a register: the element at
+/// row R0 and column R1. A plain STO or RCL followed by `g` and then a letter or `(i)` is
+/// the row-and-column form from the stack (`STO g A`). While USER mode is on, a plain STO
+/// or RCL of a letter or `(i)` is the "User" form ([`Op::StoUser`], [`Op::RclUser`]).
 ///
 /// The five keys √x, eˣ, 10ˣ, yˣ and 1/x are also the labels A to E. Outside USER mode
 /// `f` followed by one of them is `GSB A` to `GSB E` and the plain key is the function;
@@ -300,16 +309,21 @@ impl Parser {
                     self.pending = Some(Pending::MatrixOf { recall });
                     return None;
                 }
+                if key == Key::G && plain {
+                    self.pending = Some(Pending::RowCol { recall });
+                    return None;
+                }
                 if key == Key::Eex && plain {
                     return Some(if recall { Op::RclResult } else { Op::StoResult });
                 }
                 let reg = match key {
                     Key::Tan if !dot => Some(RegArg::Direct(Reg::I)),
                     Key::Cos if !dot => Some(RegArg::Indirect),
+                    _ if !dot && matrix_of(key).is_some() => matrix_of(key).map(RegArg::Matrix),
                     _ => key.digit().and_then(|n| digit_register(n, dot)),
                 };
                 if let Some(reg) = reg {
-                    return Some(memory_op(recall, arith, reg));
+                    return Some(memory_op(recall, arith, reg, self.user));
                 }
                 match key {
                     Key::Dot if !dot => {
@@ -330,9 +344,22 @@ impl Parser {
                 }
                 None
             }
+            Pending::RowCol { recall } => {
+                let arg = match key {
+                    Key::Cos => ElementArg::Indirect,
+                    _ => ElementArg::Matrix(matrix_of(key)?),
+                };
+                Some(if recall {
+                    Op::RclRowCol(arg)
+                } else {
+                    Op::StoRowCol(arg)
+                })
+            }
             Pending::RclDim if key == Key::Cos => Some(Op::RclDim),
+            Pending::RclDim if key == Key::Tan => Some(Op::RclDimIndex),
             Pending::RclDim => matrix_of(key).map(Op::RclDimMatrix),
             Pending::Dim if key == Key::Cos => Some(Op::DimRegisters),
+            Pending::Dim if key == Key::Tan => Some(Op::DimIndex),
             Pending::Dim => matrix_of(key).map(Op::DimMatrix),
             Pending::MatrixOf { recall } => matrix_of(key).map(|name| {
                 if recall {
@@ -415,6 +442,7 @@ impl Parser {
                         self.pending = Some(Pending::Register { kind, dot: true });
                         return None;
                     }
+                    _ if !dot && matrix_of(key).is_some() => RegArg::Matrix(matrix_of(key)?),
                     _ => digit_register(key.digit()?, dot)?,
                 };
                 Some(match kind {
@@ -653,12 +681,21 @@ fn test_of(n: u8) -> Option<Test> {
     })
 }
 
-fn memory_op(recall: bool, arith: Option<ArithOp>, reg: RegArg) -> Op {
-    match (recall, arith) {
-        (false, None) => Op::Sto(reg),
-        (false, Some(a)) => Op::StoArith(a, reg),
-        (true, None) => Op::Rcl(reg),
-        (true, Some(a)) => Op::RclArith(a, reg),
+/// The STO or RCL op for a register. With USER mode on, a plain STO or RCL of a matrix
+/// letter or `(i)` is the "User" form (Owner's Handbook p. 176).
+fn memory_op(recall: bool, arith: Option<ArithOp>, reg: RegArg, user: bool) -> Op {
+    let element = match reg {
+        RegArg::Matrix(name) if user => Some(ElementArg::Matrix(name)),
+        RegArg::Indirect if user => Some(ElementArg::Indirect),
+        _ => None,
+    };
+    match (recall, arith, element) {
+        (false, None, Some(e)) => Op::StoUser(e),
+        (true, None, Some(e)) => Op::RclUser(e),
+        (false, None, None) => Op::Sto(reg),
+        (false, Some(a), _) => Op::StoArith(a, reg),
+        (true, None, None) => Op::Rcl(reg),
+        (true, Some(a), _) => Op::RclArith(a, reg),
     }
 }
 
@@ -950,7 +987,7 @@ mod tests {
                 vec![make(RegArg::Indirect)]
             );
             // Cancelled by an invalid key.
-            assert_eq!(run(&[Key::F, key, Key::Sqrt, Key::D1]), vec![Op::Digit(1)]);
+            assert_eq!(run(&[Key::F, key, Key::Sin, Key::D1]), vec![Op::Digit(1)]);
             assert_eq!(
                 run(&[Key::F, key, Key::Dot, Key::Tan, Key::D1]),
                 vec![Op::Digit(1)]
@@ -1029,7 +1066,16 @@ mod tests {
         );
         assert_eq!(
             run(&[Key::Rcl, Key::Sin, Key::Tan, Key::D1]),
-            vec![Op::Digit(1)]
+            vec![Op::RclDimIndex, Op::Digit(1)]
+        );
+        assert_eq!(run(&[Key::F, Key::Sin, Key::Tan]), vec![Op::DimIndex]);
+        assert_eq!(
+            run(&[Key::F, Key::Sin, Key::F, Key::Tan]),
+            vec![Op::DimIndex]
+        );
+        assert_eq!(
+            run(&[Key::Rcl, Key::F, Key::Sin, Key::F, Key::Tan]),
+            vec![Op::RclDimIndex]
         );
         // Not with an operator, a dot or STO.
         assert_eq!(
@@ -1151,8 +1197,11 @@ mod tests {
             vec![Op::Monadic(MonadicFn::Sqrt)]
         );
         assert_eq!(run(&[Key::Rcl, Key::Dot, Key::Eex]), vec![]);
-        // STO A to E is element access, which is not implemented yet.
-        assert_eq!(run(&[Key::Sto, Key::Sqrt]), vec![]);
+        // STO A to E is element access (see `matrix_elements`).
+        assert_eq!(
+            run(&[Key::Sto, Key::Sqrt]),
+            vec![Op::Sto(RegArg::Matrix(MatrixName::A))]
+        );
         // The f annunciator shows after STO MATRIX f, but not after MATRIX f.
         let mut p = Parser::default();
         for key in [Key::Sto, Key::Chs, Key::F] {
@@ -1164,6 +1213,102 @@ mod tests {
             p.feed(key);
         }
         assert!(!p.awaiting_gold_argument());
+    }
+
+    #[test]
+    fn matrix_elements() {
+        use MatrixName::{A, B, C, D, E};
+        let letters = [
+            (Key::Sqrt, A),
+            (Key::Ex, B),
+            (Key::TenX, C),
+            (Key::Yx, D),
+            (Key::Reciprocal, E),
+        ];
+        for (key, name) in letters {
+            let m = RegArg::Matrix(name);
+            let e = ElementArg::Matrix(name);
+            assert_eq!(run(&[Key::Sto, key]), vec![Op::Sto(m)]);
+            assert_eq!(run(&[Key::Sto, Key::F, key]), vec![Op::Sto(m)]);
+            assert_eq!(run(&[Key::Rcl, key]), vec![Op::Rcl(m)]);
+            assert_eq!(
+                run(&[Key::Sto, Key::Add, key]),
+                vec![Op::StoArith(ArithOp::Add, m)]
+            );
+            assert_eq!(
+                run(&[Key::Rcl, Key::Divide, Key::F, key]),
+                vec![Op::RclArith(ArithOp::Div, m)]
+            );
+            assert_eq!(run(&[Key::Sto, Key::G, key]), vec![Op::StoRowCol(e)]);
+            assert_eq!(run(&[Key::Rcl, Key::G, key]), vec![Op::RclRowCol(e)]);
+            for (k, make) in [
+                (Key::D4, Op::Exchange as fn(RegArg) -> Op),
+                (Key::D5, Op::Dse),
+                (Key::D6, Op::Isg),
+            ] {
+                assert_eq!(run(&[Key::F, k, key]), vec![make(m)]);
+                assert_eq!(run(&[Key::F, k, Key::F, key]), vec![make(m)]);
+            }
+            // Not after a dot.
+            assert_eq!(run(&[Key::Sto, Key::Dot, key, Key::D1]), vec![Op::Digit(1)]);
+        }
+        assert_eq!(
+            run(&[Key::Sto, Key::G, Key::Cos]),
+            vec![Op::StoRowCol(ElementArg::Indirect)]
+        );
+        assert_eq!(
+            run(&[Key::Rcl, Key::G, Key::Cos]),
+            vec![Op::RclRowCol(ElementArg::Indirect)]
+        );
+        // After STO g only A to E and (i) are valid, and neither f nor an operator may
+        // come between.
+        for bad in [Key::Tan, Key::D1, Key::Sin, Key::F, Key::G, Key::RunStop] {
+            assert_eq!(run(&[Key::Sto, Key::G, bad, Key::D7]), vec![Op::Digit(7)]);
+        }
+        assert_eq!(
+            run(&[Key::Sto, Key::Add, Key::G, Key::Sqrt]),
+            vec![Op::Monadic(MonadicFn::Sqrt)]
+        );
+    }
+
+    #[test]
+    fn user_mode_makes_the_user_forms() {
+        let mut p = Parser::default();
+        p.toggle_user();
+        let mut run_user =
+            |keys: &[Key]| -> Vec<Op> { keys.iter().filter_map(|&k| p.feed(k)).collect() };
+        let a = ElementArg::Matrix(MatrixName::A);
+        assert_eq!(run_user(&[Key::Sto, Key::Sqrt]), vec![Op::StoUser(a)]);
+        assert_eq!(
+            run_user(&[Key::Rcl, Key::F, Key::Sqrt]),
+            vec![Op::RclUser(a)]
+        );
+        assert_eq!(
+            run_user(&[Key::Sto, Key::Cos]),
+            vec![Op::StoUser(ElementArg::Indirect)]
+        );
+        assert_eq!(
+            run_user(&[Key::Rcl, Key::Cos]),
+            vec![Op::RclUser(ElementArg::Indirect)]
+        );
+        // Everything else is as without USER mode.
+        assert_eq!(run_user(&[Key::Sto, Key::D1]), vec![Op::Sto(reg_n(1))]);
+        assert_eq!(
+            run_user(&[Key::Sto, Key::Tan]),
+            vec![Op::Sto(RegArg::Direct(Reg::I))]
+        );
+        assert_eq!(
+            run_user(&[Key::Sto, Key::Add, Key::Sqrt]),
+            vec![Op::StoArith(ArithOp::Add, RegArg::Matrix(MatrixName::A))]
+        );
+        assert_eq!(
+            run_user(&[Key::Sto, Key::G, Key::Sqrt]),
+            vec![Op::StoRowCol(a)]
+        );
+        assert_eq!(
+            run_user(&[Key::F, Key::D4, Key::Sqrt]),
+            vec![Op::Exchange(RegArg::Matrix(MatrixName::A))]
+        );
     }
 
     #[test]

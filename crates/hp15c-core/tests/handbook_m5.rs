@@ -2,16 +2,20 @@
 //! Handbook ("Calculating With Matrices") and Appendices A, B and C. Page numbers are the
 //! printed ones.
 //!
-//! This file covers dimensioning, descriptors, the result matrix and the memory pool.
-//! Matrix elements, arithmetic and the other matrix operations come in later steps.
+//! This file covers dimensioning, descriptors, the result matrix and the memory pool, then
+//! single matrix elements: STO and RCL through R0 and R1 or through the stack, USER mode
+//! and the `u` program lines, register operations on elements, and descriptors in I.
+//! Matrix arithmetic and the other matrix operations come in later steps.
 //!
 //! The letter keys A to E are `sqrt`, `ex`, `10x`, `yx` and `1/x`; `f CHS` is MATRIX,
 //! `f EEX` is RESULT and `f SIN` is DIM. The Handbook shows B as `b` in the display.
 
 mod common;
 
-use common::{assert_display, assert_stack, key_in_program, run_to_stop};
-use hp15c_core::{Calculator, Error, MatrixName, Real, Reg, RunState, Value};
+use common::{assert_display, assert_stack, key_in_program, reg, run_to_stop};
+use hp15c_core::{
+    Calculator, ElementArg, Error, MatrixName, Op, ProgramTextErrorKind, Real, Reg, RunState, Value,
+};
 
 const A: Value = Value::Matrix(MatrixName::A);
 const B: Value = Value::Matrix(MatrixName::B);
@@ -756,19 +760,20 @@ fn registers_holding_descriptors_are_error_1() {
         "g 4 TAN",   // SF I
         "g 5 TAN",   // CF I
         "g 6 TAN",   // F? I
-        "STO COS",   // STO (i)
-        "RCL COS",   // RCL (i)
-        "STO + COS", // STO + (i)
-        "f 4 COS",   // x<> (i)
         "f 5 TAN",   // DSE I
         "f 6 TAN",   // ISG I
-        "f 6 COS",   // ISG (i)
         "STO + TAN", // STO + I
         "RCL * TAN", // RCL × I
-        "GTO TAN",   // GTO I
-        "GSB TAN",   // GSB I
     ] {
         assert_fails(&mut calc, keys, 1);
+    }
+    // (i), GTO I and GSB I use the descriptor itself (step 1b), so they are not Error 1:
+    // R0 and R1 are 0, which is no element of A (Error 3), and there is no label A.
+    for keys in ["STO COS", "RCL COS", "STO + COS", "f 4 COS", "f 6 COS"] {
+        assert_fails(&mut calc, keys, 3);
+    }
+    for keys in ["GTO TAN", "GSB TAN"] {
+        assert_fails(&mut calc, keys, 4);
     }
     // I itself can be stored, recalled and exchanged.
     calc.press_keys("RCL TAN").unwrap();
@@ -1163,4 +1168,742 @@ fn serde_round_trip_and_checks() {
     };
     assert!(load(&big_c(38)).is_ok());
     assert!(load(&big_c(39)).is_err());
+}
+
+// ---------------------------------------------------------------------------------------
+// Matrix elements (Owner's Handbook pp. 144-147, 173-177)
+// ---------------------------------------------------------------------------------------
+
+/// The elements of a matrix as `f64`.
+fn elements(calc: &Calculator, name: MatrixName) -> Vec<f64> {
+    calc.matrix(name)
+        .elements()
+        .iter()
+        .map(|e| e.to_f64())
+        .collect()
+}
+
+/// The row and column numbers in R0 and R1.
+fn indices(calc: &Calculator) -> (f64, f64) {
+    (reg(calc, 0, false), reg(calc, 1, false))
+}
+
+/// A calculator with matrix A 2×3 holding 1 to 6, which is the matrix of the Handbook
+/// examples on pp. 144-147. USER mode is off and R0 and R1 are 1.
+fn with_a_one_to_six() -> Calculator {
+    let mut calc = with_a(2, 3);
+    calc.press_keys("f CHS 1 f RCL").unwrap();
+    for n in 1..=6 {
+        calc.press_keys(&format!("{n} STO sqrt")).unwrap();
+    }
+    calc.press_keys("f RCL").unwrap();
+    calc
+}
+
+/// Storing and recalling all elements of A in USER mode, pp. 144-145.
+#[test]
+fn store_and_recall_all_elements_in_user_mode() {
+    let mut calc = with_a(2, 3);
+    // f MATRIX 1 sets R0 and R1 to 1 and leaves the display alone.
+    assert_display(&mut calc, "f CHS 1", "3.0000");
+    assert_eq!(indices(&calc), (1.0, 1.0));
+    calc.press_keys("f RCL").unwrap();
+    assert!(calc.display().annunciators.user);
+    // After each store the column, then the row, moves on: (1,2) (1,3) (2,1) (2,2) (2,3).
+    let next = [
+        (1.0, 2.0),
+        (1.0, 3.0),
+        (2.0, 1.0),
+        (2.0, 2.0),
+        (2.0, 3.0),
+        (1.0, 1.0),
+    ];
+    for (n, at) in (1..=6).zip(next) {
+        assert_display(&mut calc, &format!("{n} STO sqrt"), &format!("{n}.0000"));
+        assert_eq!(indices(&calc), at, "after storing {n}");
+    }
+    assert_eq!(
+        elements(&calc, MatrixName::A),
+        [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    );
+    // RCL A walks through the matrix again, from a11, and R0 and R1 return to 1.
+    for (n, at) in (1..=6).zip(next) {
+        assert_display(&mut calc, "RCL sqrt", &format!("{n}.0000"));
+        assert_eq!(indices(&calc), at, "after recalling {n}");
+    }
+    // The six values are on the stack now (T lost the first two).
+    assert_stack(&calc, [6.0, 5.0, 4.0, 3.0]);
+    // f USER leaves USER mode and X alone.
+    assert_display(&mut calc, "f RCL", "6.0000");
+    assert!(!calc.display().annunciators.user);
+}
+
+/// Outside USER mode STO and RCL leave R0 and R1 alone, p. 146.
+#[test]
+fn changing_a23_through_r0_and_r1() {
+    let mut calc = with_a_one_to_six();
+    assert_display(&mut calc, "2 STO 0", "2.0000");
+    assert_display(&mut calc, "3 STO 1", "3.0000");
+    assert_display(&mut calc, "9", "9.");
+    assert_display(&mut calc, "STO sqrt", "9.0000");
+    assert_eq!(
+        elements(&calc, MatrixName::A),
+        [1.0, 2.0, 3.0, 4.0, 5.0, 9.0]
+    );
+    assert_eq!(indices(&calc), (2.0, 3.0));
+    // RCL lifts the stack like any recall.
+    assert_display(&mut calc, "1 ENTER RCL sqrt", "9.0000");
+    assert_eq!(
+        [calc.x().to_f64(), calc.y().to_f64(), calc.z().to_f64()],
+        [9.0, 1.0, 9.0]
+    );
+    assert_eq!(indices(&calc), (2.0, 3.0));
+    // The integer parts count.
+    calc.press_keys("1 . 9 STO 0 2 . 9 9 STO 1 RCL sqrt")
+        .unwrap();
+    assert_eq!(calc.x().to_f64(), 2.0);
+}
+
+/// Recalling a21 with the stack, p. 147: row 2 in Y, column 1 in X.
+#[test]
+fn recalling_a21_with_the_stack() {
+    let mut calc = with_a_one_to_six();
+    assert_display(&mut calc, "2 ENTER 1", "1.");
+    assert_display(&mut calc, "RCL g sqrt", "4.0000");
+    // R0 and R1 are untouched, and so is USER mode's effect: it is off here anyway.
+    assert_eq!(indices(&calc), (1.0, 1.0));
+}
+
+/// The stack diagrams of STO g and RCL g on p. 176, and LASTx.
+#[test]
+fn g_forms_move_the_stack_as_the_diagrams_say() {
+    let mut calc = with_a_one_to_six();
+    // RCL g A: T=5, Z=4, Y=row, X=col becomes T=5, Z=5, Y=4, X=value.
+    calc.press_keys("5 ENTER 4 ENTER 2 ENTER 3").unwrap();
+    assert_stack(&calc, [3.0, 2.0, 4.0, 5.0]);
+    calc.press_keys("2 ENTER 3 +").unwrap();
+    let last_x = calc.last_x_value();
+    calc.press_keys("5 ENTER 4 ENTER 2 ENTER 3").unwrap();
+    assert_display(&mut calc, "RCL g sqrt", "6.0000");
+    assert_stack(&calc, [6.0, 4.0, 5.0, 5.0]);
+    assert_eq!(calc.last_x_value(), last_x);
+    // The result lifts the next number.
+    calc.press_keys("7").unwrap();
+    assert_stack(&calc, [7.0, 6.0, 4.0, 5.0]);
+
+    // STO g A: T=4, Z=value, Y=row, X=col becomes T=4, Z=4, Y=4, X=value.
+    calc.press_keys("STO 9 4 ENTER 9 ENTER 1 ENTER 2").unwrap();
+    assert_stack(&calc, [2.0, 1.0, 9.0, 4.0]);
+    assert_display(&mut calc, "STO g sqrt", "9.0000");
+    assert_stack(&calc, [9.0, 4.0, 4.0, 4.0]);
+    assert_eq!(calc.last_x_value(), last_x);
+    assert_eq!(
+        elements(&calc, MatrixName::A),
+        [1.0, 9.0, 3.0, 4.0, 5.0, 6.0]
+    );
+    assert_eq!(indices(&calc), (1.0, 1.0));
+    // The result lifts the next number here too.
+    calc.press_keys("7").unwrap();
+    assert_stack(&calc, [7.0, 9.0, 4.0, 4.0]);
+
+    // The g forms never move R0 and R1, even in USER mode.
+    calc.press_keys("f RCL 2 ENTER 2 RCL g sqrt f RCL").unwrap();
+    assert_eq!(calc.x().to_f64(), 5.0);
+    assert_eq!(indices(&calc), (1.0, 1.0));
+}
+
+/// Out-of-range elements are Error 3 for every instruction, and nothing changes.
+#[test]
+fn elements_out_of_range_are_error_3() {
+    // Every instruction that takes a matrix letter, as keys.
+    let plain = [
+        "STO sqrt",
+        "RCL sqrt",
+        "STO + sqrt",
+        "STO / sqrt",
+        "RCL - sqrt",
+        "RCL * sqrt",
+        "f 4 sqrt",
+        "f 5 sqrt",
+        "f 6 sqrt",
+    ];
+    // (R0, R1) outside the 2×3 matrix A.
+    for (row, column) in [
+        ("3", "1"),
+        ("1", "4"),
+        ("0", "1"),
+        ("1", "0"),
+        ("2", "7"),
+        ("1 CHS", "1"),
+        ("1", "2 CHS"),
+        ("1 0 0 0 0 0 0 0 0 0 0", "1"),
+    ] {
+        let mut calc = with_a_one_to_six();
+        calc.press_keys(&format!("{row} STO 0 {column} STO 1 5"))
+            .unwrap();
+        for keys in plain {
+            assert_fails(&mut calc, keys, 3);
+        }
+        // The same in USER mode, where the failing instruction must not move R0 and R1.
+        calc.press_keys("f RCL").unwrap();
+        for keys in ["STO sqrt", "RCL sqrt"] {
+            assert_fails(&mut calc, keys, 3);
+        }
+        assert_eq!(
+            elements(&calc, MatrixName::A),
+            [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+        );
+    }
+    // Matrix B is 0×0: it has no element at all.
+    let mut calc = with_a_one_to_six();
+    for keys in ["STO ex", "RCL ex", "STO + ex", "f 6 ex"] {
+        assert_fails(&mut calc, keys, 3);
+    }
+    // The g forms: row in Y, column in X.
+    for (row, column) in [(3, 1), (1, 4), (0, 1), (1, 0)] {
+        let mut calc = with_a_one_to_six();
+        calc.press_keys(&format!("7 ENTER 7 ENTER {row} ENTER {column}"))
+            .unwrap();
+        assert_fails(&mut calc, "STO g sqrt", 3);
+        assert_fails(&mut calc, "RCL g sqrt", 3);
+        assert_fails(&mut calc, "RCL g ex", 3);
+    }
+}
+
+/// A descriptor where a number is needed is Error 1, and a matrix element holds a number.
+#[test]
+fn descriptors_with_elements_are_error_1() {
+    // A descriptor in R0 or R1.
+    for store in ["STO 0", "STO 1"] {
+        let mut calc = with_a_one_to_six();
+        calc.press_keys(&format!("RCL CHS ex {store} 5")).unwrap();
+        for keys in ["STO sqrt", "RCL sqrt", "STO + sqrt", "f 6 sqrt", "f 4 sqrt"] {
+            assert_fails(&mut calc, keys, 1);
+        }
+        calc.press_keys("f RCL").unwrap();
+        assert_fails(&mut calc, "RCL sqrt", 1);
+    }
+    // A descriptor to store in an element: STO, STO arithmetic and x<>.
+    let mut calc = with_a_one_to_six();
+    calc.press_keys("RCL CHS ex").unwrap();
+    for keys in ["STO sqrt", "STO + sqrt", "f 4 sqrt"] {
+        assert_fails(&mut calc, keys, 1);
+    }
+    // A descriptor as the value in Z, or as the row or column in Y or X.
+    let mut calc = with_a_one_to_six();
+    calc.press_keys("RCL CHS ex 1 ENTER 1").unwrap();
+    assert_fails(&mut calc, "STO g sqrt", 1);
+    let mut calc = with_a_one_to_six();
+    calc.press_keys("1 ENTER RCL CHS ex").unwrap();
+    assert_fails(&mut calc, "RCL g sqrt", 1);
+    let mut calc = with_a_one_to_six();
+    calc.press_keys("RCL CHS ex 1 ENTER RCL CHS ex ").unwrap();
+    assert_fails(&mut calc, "RCL g sqrt", 1);
+    let mut calc = with_a_one_to_six();
+    calc.press_keys("1 ENTER RCL CHS ex x<>y").unwrap();
+    assert_fails(&mut calc, "RCL g sqrt", 1);
+}
+
+/// Register operations treat the element at R0 and R1 as a storage register, p. 173,
+/// and do not move R0 and R1 even in USER mode.
+#[test]
+fn register_operations_on_an_element() {
+    for user in [false, true] {
+        let mut calc = with_a_one_to_six();
+        calc.press_keys("2 STO 0 1 STO 1").unwrap();
+        if user {
+            calc.press_keys("f RCL").unwrap();
+        }
+        // a21 = 4.
+        assert_display(&mut calc, "3 STO + sqrt", "3.0000");
+        assert_eq!(elements(&calc, MatrixName::A)[3], 7.0);
+        assert_display(&mut calc, "2 STO * sqrt", "2.0000");
+        assert_eq!(elements(&calc, MatrixName::A)[3], 14.0);
+        calc.press_keys("4 STO - sqrt").unwrap();
+        assert_eq!(elements(&calc, MatrixName::A)[3], 10.0);
+        calc.press_keys("5 STO / sqrt").unwrap();
+        assert_eq!(elements(&calc, MatrixName::A)[3], 2.0);
+        // RCL arithmetic: X = X op element.
+        assert_display(&mut calc, "1 0 RCL + sqrt", "12.0000");
+        assert_display(&mut calc, "RCL / sqrt", "6.0000");
+        assert_display(&mut calc, "RCL - sqrt", "4.0000");
+        assert_display(&mut calc, "RCL * sqrt", "8.0000");
+        // x<> exchanges X with the element.
+        assert_display(&mut calc, "f 4 sqrt", "2.0000");
+        assert_eq!(elements(&calc, MatrixName::A)[3], 8.0);
+        assert_eq!(indices(&calc), (2.0, 1.0));
+        // Division by zero is Error 0 and leaves the element.
+        calc.press_keys("0").unwrap();
+        assert_fails(&mut calc, "STO / sqrt", 0);
+        assert_eq!(elements(&calc, MatrixName::A)[3], 8.0);
+    }
+}
+
+/// ISG and DSE on an element, including the skip in a program.
+#[test]
+fn isg_and_dse_on_an_element() {
+    let mut calc = with_a(1, 2);
+    calc.press_keys("f CHS 1 f RCL 1 . 0 0 3 0 1 STO sqrt")
+        .unwrap();
+    // The control number of the second element is 5.00501.
+    calc.press_keys("5 . 0 0 5 0 1 STO sqrt f RCL").unwrap();
+    // R0 and R1 are back at (1,1) after the last store; USER mode is off now.
+    assert_eq!(indices(&calc), (1.0, 1.0));
+    calc.press_keys("f 6 sqrt").unwrap();
+    assert_eq!(elements(&calc, MatrixName::A), [2.00301, 5.00501]);
+    calc.press_keys("f 5 sqrt f 5 sqrt").unwrap();
+    assert_eq!(elements(&calc, MatrixName::A)[0], 0.00301);
+    assert_eq!(indices(&calc), (1.0, 1.0));
+
+    // The skip: ISG on 3.00301 gives 4 > 3 and skips the next line.
+    let mut calc = with_a(1, 1);
+    calc.press_keys("f CHS 1 3 . 0 0 3 0 1 STO sqrt").unwrap();
+    key_in_program(
+        &mut calc,
+        &[
+            ("f 6 sqrt", "42, 6,11"),
+            ("8", "8"),
+            ("STO 3", "44  3"),
+            ("f 5 sqrt", "42, 5,11"),
+            ("9", "9"),
+            ("STO 4", "44  4"),
+        ],
+    );
+    run_program(&mut calc);
+    // ISG: 4.00301 > 3, so `8` is skipped and STO 3 stores X = 3.00301 (still in X).
+    assert_eq!(reg(&calc, 3, false), 3.00301);
+    // DSE: 3.00301 at or below the limit 3: the counter 4 - 1 = 3 <= 3, skip `9`.
+    assert_eq!(reg(&calc, 4, false), 3.00301);
+    assert_eq!(elements(&calc, MatrixName::A), [3.00301]);
+}
+
+/// A "User" line stores or recalls, moves R0 and R1 whether or not USER mode is on, and
+/// skips the next line after the last element: the program of p. 176 squares matrix D.
+#[test]
+fn p176_program_squares_all_elements_of_d() {
+    let mut calc = Calculator::new();
+    calc.press_keys(&dim_keys(2, 3, "yx")).unwrap();
+    calc.press_keys("f CHS 1 f RCL").unwrap();
+    for n in 1..=6 {
+        calc.press_keys(&format!("{n} STO yx")).unwrap();
+    }
+    calc.press_keys("f RCL").unwrap();
+    assert!(!calc.display().annunciators.user);
+
+    // f MATRIX 1, f LBL 4, RCL D, g x², "User" STO D, GTO 4.
+    assert_display(&mut calc, "g R/S", "000-");
+    assert_display(&mut calc, "f RDN", "000-");
+    assert_display(&mut calc, "f CHS 1", "001-42,16, 1");
+    assert_display(&mut calc, "f SST 4", "002-42,21, 4");
+    assert_display(&mut calc, "RCL yx", "003-   45 14");
+    assert_display(&mut calc, "g sqrt", "004-   43 11");
+    // With USER mode on, STO D is the "User" instruction: `u` replaces the dash.
+    calc.press_keys("f RCL").unwrap();
+    assert_display(&mut calc, "STO yx", "005u   44 14");
+    calc.press_keys("f RCL").unwrap();
+    assert_display(&mut calc, "GTO 4", "006-   22  4");
+    // USER mode is off while the program runs: the annunciator has no effect.
+    assert_display(&mut calc, "g R/S", "6.0000");
+    assert!(!calc.display().annunciators.user);
+    assert_eq!(calc.program_lines().len(), 6);
+    assert!(calc.program_lines()[4].is_user_form());
+    assert!(!calc.program_lines()[2].is_user_form());
+
+    run_program(&mut calc);
+    assert_eq!(calc.run_state(), RunState::Stopped);
+    assert_eq!(
+        elements(&calc, MatrixName::D),
+        [1.0, 4.0, 9.0, 16.0, 25.0, 36.0]
+    );
+    // The last "User" STO wrapped R0 and R1 and skipped GTO 4, so the program ended.
+    assert_eq!(indices(&calc), (1.0, 1.0));
+    assert_eq!(calc.current_line(), 0);
+    assert_eq!(calc.display().text, "36.0000");
+    // The loop runs again on the squares.
+    run_program(&mut calc);
+    assert_eq!(
+        elements(&calc, MatrixName::D),
+        [1.0, 16.0, 81.0, 256.0, 625.0, 1296.0]
+    );
+}
+
+/// A "User" RCL in a program, which skips its next line after the last element too.
+#[test]
+fn user_rcl_in_a_program_sums_the_elements() {
+    let mut calc = with_a_one_to_six();
+    assert_display(&mut calc, "g R/S", "000-");
+    assert_display(&mut calc, "f RDN", "000-");
+    assert_display(&mut calc, "f CHS 1", "001-42,16, 1");
+    assert_display(&mut calc, "0", "002-       0");
+    assert_display(&mut calc, "f SST 1", "003-42,21, 1");
+    assert_display(&mut calc, "STO + 5", "004-44,40, 5");
+    calc.press_keys("f RCL").unwrap();
+    assert_display(&mut calc, "RCL sqrt", "005u   45 11");
+    calc.press_keys("f RCL").unwrap();
+    assert_display(&mut calc, "GTO 1", "006-   22  1");
+    assert_display(&mut calc, "STO + 5", "007-44,40, 5");
+    calc.press_keys("g R/S").unwrap();
+    run_program(&mut calc);
+    // R5 collects 0 + 1 + ... + 6 = 21: the last RCL skipped GTO 1 and fell to line 7.
+    assert_eq!(reg(&calc, 5, false), 21.0);
+    assert_eq!(calc.x().to_f64(), 6.0);
+    assert_eq!(indices(&calc), (1.0, 1.0));
+}
+
+/// An error in a "User" line leaves R0 and R1 alone and stops the program there.
+#[test]
+fn user_line_error_leaves_r0_and_r1() {
+    let mut calc = with_a_one_to_six();
+    calc.press_keys("2 STO 0 9 STO 1").unwrap();
+    calc.press_keys("g R/S f RDN f RCL").unwrap();
+    assert_display(&mut calc, "RCL sqrt", "001u   45 11");
+    calc.press_keys("f RCL g R/S").unwrap();
+    let before = snapshot(&calc);
+    run_program(&mut calc);
+    assert_eq!(calc.display().text, "Error 3");
+    assert_eq!(calc.current_line(), 1);
+    calc.press_keys("ON").unwrap();
+    assert_eq!(snapshot(&calc), before);
+    assert_eq!(indices(&calc), (2.0, 9.0));
+}
+
+/// STO (i) and RCL (i) with a descriptor in I use the element of that matrix at R0 and
+/// R1, p. 173; with a number in I they are unchanged, in USER mode too.
+#[test]
+fn descriptor_in_i_selects_the_matrix() {
+    let mut calc = with_a_one_to_six();
+    calc.press_keys(&dim_keys(2, 2, "ex")).unwrap();
+    calc.press_keys("RCL CHS ex STO TAN").unwrap();
+    assert_eq!(calc.index_value(), B);
+    calc.press_keys("2 STO 0 1 STO 1").unwrap();
+    assert_display(&mut calc, "7 STO COS", "7.0000");
+    assert_eq!(elements(&calc, MatrixName::B), [0.0, 0.0, 7.0, 0.0]);
+    assert_eq!(
+        elements(&calc, MatrixName::A),
+        [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    );
+    assert_display(&mut calc, "RCL COS", "7.0000");
+    assert_eq!(calc.y().to_f64(), 7.0);
+    // Arithmetic, x<>, ISG and DSE.
+    assert_display(&mut calc, "3 STO + COS", "3.0000");
+    assert_eq!(elements(&calc, MatrixName::B)[2], 10.0);
+    assert_display(&mut calc, "2 RCL * COS", "20.0000");
+    assert_display(&mut calc, "f 4 COS", "10.0000");
+    assert_eq!(elements(&calc, MatrixName::B)[2], 20.0);
+    calc.press_keys("f 6 COS").unwrap();
+    assert_eq!(elements(&calc, MatrixName::B)[2], 21.0);
+    calc.press_keys("f 5 COS f 5 COS").unwrap();
+    assert_eq!(elements(&calc, MatrixName::B)[2], 19.0);
+    // Out of range for B: R1 = 3 and B is 2×2.
+    calc.press_keys("3 STO 1").unwrap();
+    for keys in ["STO COS", "RCL COS", "STO + COS", "f 4 COS", "f 6 COS"] {
+        assert_fails(&mut calc, keys, 3);
+    }
+    // USER mode moves R0 and R1 by B's dimensions.
+    calc.press_keys("1 STO 0 1 STO 1 f RCL").unwrap();
+    for n in 1..=4 {
+        calc.press_keys(&format!("{n} STO COS")).unwrap();
+    }
+    assert_eq!(elements(&calc, MatrixName::B), [1.0, 2.0, 3.0, 4.0]);
+    assert_eq!(indices(&calc), (1.0, 1.0));
+    calc.press_keys("RCL COS").unwrap();
+    assert_eq!(indices(&calc), (1.0, 2.0));
+    calc.press_keys("f RCL").unwrap();
+
+    // With a number in I, (i) is the register, as before, and USER mode moves nothing.
+    calc.press_keys("3 STO TAN 5 STO COS").unwrap();
+    assert_eq!(reg(&calc, 3, false), 5.0);
+    calc.press_keys("f RCL 6 STO COS RCL COS f RCL").unwrap();
+    assert_eq!(reg(&calc, 3, false), 6.0);
+    assert_eq!(calc.x().to_f64(), 6.0);
+    assert_eq!(indices(&calc), (1.0, 2.0));
+}
+
+/// STO g (i) and RCL g (i) use Y and X and the matrix in I.
+#[test]
+fn g_forms_with_a_descriptor_in_i() {
+    let mut calc = with_a_one_to_six();
+    calc.press_keys("RCL CHS sqrt STO TAN").unwrap();
+    calc.press_keys("2 ENTER 2").unwrap();
+    assert_display(&mut calc, "RCL g COS", "5.0000");
+    calc.press_keys("8 ENTER 1 ENTER 3").unwrap();
+    assert_display(&mut calc, "STO g COS", "8.0000");
+    assert_eq!(
+        elements(&calc, MatrixName::A),
+        [1.0, 2.0, 8.0, 4.0, 5.0, 6.0]
+    );
+    // A number in I is not a matrix: Error 11, and nothing changes.
+    calc.press_keys("3 STO TAN 1 ENTER 1").unwrap();
+    assert_fails(&mut calc, "STO g COS", 11);
+    assert_fails(&mut calc, "RCL g COS", 11);
+}
+
+/// DIM I and RCL DIM I, p. 174: the matrix in I, Error 11 for a number.
+#[test]
+fn dim_i_and_rcl_dim_i() {
+    let mut calc = Calculator::new();
+    calc.press_keys("RCL CHS 10x STO TAN").unwrap();
+    assert_eq!(calc.index_value(), C);
+    // Y rows, X columns, as DIM C: 3 rows, 2 columns.
+    assert_display(&mut calc, "3 ENTER 2 f SIN TAN", "2.0000");
+    assert_eq!(dims(&calc, MatrixName::C), (3, 2));
+    assert_stack(&calc, [2.0, 3.0, 0.0, 0.0]);
+    // RCL DIM I recalls rows then columns, as RCL DIM C.
+    assert_display(&mut calc, "RCL SIN TAN", "2.0000");
+    assert_stack(&calc, [2.0, 3.0, 2.0, 3.0]);
+    // The f in the abbreviated form is allowed before TAN.
+    calc.press_keys("1 ENTER 4 f SIN f TAN").unwrap();
+    assert_eq!(dims(&calc, MatrixName::C), (1, 4));
+    // Error 10 when the pool has no room: the same as DIM C.
+    calc.press_keys("9 ENTER 9").unwrap();
+    assert_fails(&mut calc, "f SIN TAN", 10);
+    // A descriptor in X or Y is Error 1.
+    calc.press_keys("RCL CHS sqrt").unwrap();
+    assert_fails(&mut calc, "f SIN TAN", 1);
+    // A number in I is Error 11, for both.
+    let mut calc = Calculator::new();
+    calc.press_keys("3 STO TAN 2 ENTER 2").unwrap();
+    assert_fails(&mut calc, "f SIN TAN", 11);
+    assert_fails(&mut calc, "RCL SIN TAN", 11);
+    assert_eq!(dims(&calc, MatrixName::A), (0, 0));
+    // DIM (i) and RCL DIM (i) are unchanged: they use the number in X, not I.
+    assert_display(&mut calc, "f SIN COS", "2.0000");
+    assert_eq!(calc.highest_register(), 2);
+    assert_display(&mut calc, "RCL SIN COS", "2.0000");
+}
+
+/// GTO I and GSB I use the letter of the descriptor in I as the label, p. 174.
+#[test]
+fn gto_i_and_gsb_i_with_a_descriptor() {
+    let mut calc = Calculator::new();
+    key_in_program(
+        &mut calc,
+        &[
+            ("GTO TAN", "22 25"),
+            ("1", "1"),
+            ("R/S", "31"),
+            ("f SST 10x", "42,21,13"),
+            ("7", "7"),
+            ("R/S", "31"),
+        ],
+    );
+    // I = C: GTO I goes to LBL C.
+    calc.press_keys("RCL CHS 10x STO TAN").unwrap();
+    run_program(&mut calc);
+    assert_eq!(calc.x().to_f64(), 7.0);
+    assert_eq!(calc.current_line(), 0);
+    // From the keyboard it only moves the line pointer.
+    calc.press_keys("GTO CHS 0 0 0 GTO TAN").unwrap();
+    assert_eq!(calc.current_line(), 4);
+    // No LBL B: Error 4, as for a missing label.
+    calc.press_keys("RCL CHS ex STO TAN").unwrap();
+    assert_fails(&mut calc, "GTO TAN", 4);
+
+    // GSB I runs the subroutine and returns.
+    let mut calc = Calculator::new();
+    key_in_program(
+        &mut calc,
+        &[
+            ("GSB TAN", "32 25"),
+            ("STO 5", "44  5"),
+            ("R/S", "31"),
+            ("f SST yx", "42,21,14"),
+            ("9", "9"),
+            ("g GSB", "43 32"),
+        ],
+    );
+    calc.press_keys("RCL CHS yx STO TAN").unwrap();
+    run_program(&mut calc);
+    assert_eq!(reg(&calc, 5, false), 9.0);
+    // GTO I and GSB I with a number in I keep their meaning: a label index 0 to 24.
+    calc.press_keys("0 STO 5 2 3 STO TAN").unwrap();
+    run_program(&mut calc);
+    assert_eq!(reg(&calc, 5, false), 9.0);
+    assert_eq!(calc.current_line(), 4);
+    // Index 24 is label E, which the program does not have: Error 4 on line 1.
+    calc.press_keys("2 4 STO TAN GTO CHS 0 0 0 R/S").unwrap();
+    run_to_stop(&mut calc);
+    assert_eq!(calc.display().text, "Error 4");
+    assert_eq!(calc.current_line(), 1);
+}
+
+/// Keycodes, listings, display and size of the new instructions. Sources: Owner's
+/// Handbook pp. 144-146, 173-177 and 218, and the listings of the Advanced Functions
+/// Handbook (`44 11`, `45 24`, `45,43,11`, `44,43,12`).
+#[test]
+fn listings_of_the_element_instructions() {
+    let mut calc = Calculator::new();
+    key_in_program(
+        &mut calc,
+        &[
+            ("STO sqrt", "44 11"),
+            ("STO f ex", "44 12"),
+            ("RCL 1/x", "45 15"),
+            ("RCL COS", "45 24"),
+            ("STO g sqrt", "44,43,11"),
+            ("RCL g yx", "45,43,14"),
+            ("STO g COS", "44,43,24"),
+            ("RCL g COS", "45,43,24"),
+            ("STO + 10x", "44,40,13"),
+            ("RCL * ex", "45,20,12"),
+            ("RCL / COS", "45,10,24"),
+            ("f 4 sqrt", "42, 4,11"),
+            ("f 5 ex", "42, 5,12"),
+            ("f 6 1/x", "42, 6,15"),
+            ("f 4 COS", "42, 4,24"),
+            ("f SIN TAN", "42,23,25"),
+            ("RCL SIN TAN", "45,23,25"),
+        ],
+    );
+    let bytes: Vec<u8> = calc.program_lines().iter().map(|op| op.bytes()).collect();
+    // One byte each, except the arithmetic forms, STO g (i) and RCL g (i), which take two
+    // (p. 218). `x<>`, DSE and ISG with a letter or (i) take one.
+    assert_eq!(bytes, [1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1]);
+    let a = ElementArg::Matrix(MatrixName::A);
+    for (op, listing, size) in [
+        (Op::StoUser(a), "44 11", 2),
+        (Op::RclUser(a), "45 11", 2),
+        (Op::StoUser(ElementArg::Indirect), "44 24", 2),
+        (Op::RclUser(ElementArg::Indirect), "45 24", 2),
+    ] {
+        assert_eq!(op.listing().unwrap().to_string(), listing);
+        assert_eq!(op.bytes(), size);
+        assert!(op.is_user_form());
+    }
+}
+
+/// The `u` line display, in P/R mode and with SST and BST, and the size it takes.
+#[test]
+fn user_lines_display_u_and_take_two_bytes() {
+    let mut calc = Calculator::new();
+    calc.press_keys("g R/S f RDN f RCL").unwrap();
+    assert_display(&mut calc, "STO sqrt", "001u   44 11");
+    assert_display(&mut calc, "RCL COS", "002u   45 24");
+    calc.press_keys("f RCL").unwrap();
+    assert_display(&mut calc, "STO sqrt", "003-   44 11");
+    assert_display(&mut calc, "STO 1", "004-   44  1");
+    assert_display(&mut calc, "GTO CHS 0 0 2", "002u   45 24");
+    assert_display(&mut calc, "g SST", "001u   44 11");
+    assert_display(&mut calc, "SST", "002u   45 24");
+    assert_display(&mut calc, "SST", "003-   44 11");
+    // 2 + 2 + 1 + 1 bytes is 6 of the 7 in one register.
+    calc.press_keys("g R/S").unwrap();
+    let status = calc.memory_status();
+    assert_eq!((status.program_registers, status.spare_bytes), (1, 1));
+    // I holding a number: a "User" (i) line is recorded all the same.
+    assert_eq!(calc.program_lines()[1], Op::RclUser(ElementArg::Indirect));
+}
+
+/// `save_program` writes `u` for the "User" forms and `load_program` reads it back.
+#[test]
+fn program_text_round_trip_of_user_lines() {
+    let mut calc = Calculator::new();
+    calc.press_keys("g R/S f RDN f RCL STO sqrt RCL COS f RCL STO sqrt RCL g ex f 4 sqrt")
+        .unwrap();
+    calc.press_keys("STO g COS f SIN TAN g R/S").unwrap();
+    let text = calc.save_program();
+    assert_eq!(
+        text,
+        "# HP-15C program: 7 lines, 10 bytes\n\
+         001u   44 11  # USER STO A\n\
+         002u   45 24  # USER RCL (i)\n\
+         003-   44 11  # STO A\n\
+         004-45,43,12  # RCL g B\n\
+         005-42, 4,11  # x⇄ A\n\
+         006-44,43,24  # STO g (i)\n\
+         007-42,23,25  # DIM I\n"
+    );
+    let mut other = Calculator::new();
+    other.load_program(&text).unwrap();
+    assert_eq!(other.program_lines(), calc.program_lines());
+    assert_eq!(other.save_program(), text);
+
+    // The line number is optional, and so is its dash; `u` may stand alone.
+    for line in ["001u 44 11", "u 44 11", "u44,11", "001 u 44 11", "1u 44 11"] {
+        let mut c = Calculator::new();
+        c.load_program(line).unwrap();
+        assert_eq!(
+            c.program_lines(),
+            [Op::StoUser(ElementArg::Matrix(MatrixName::A))],
+            "{line}"
+        );
+    }
+    // Without `u` the same keycodes are the plain forms.
+    let mut c = Calculator::new();
+    c.load_program("44 11\n45 24").unwrap();
+    assert_eq!(
+        c.program_lines(),
+        [
+            Op::Sto(hp15c_core::RegArg::Matrix(MatrixName::A)),
+            Op::Rcl(hp15c_core::RegArg::Indirect)
+        ]
+    );
+    // A dash and a `u` together is a malformed line number.
+    assert!(Calculator::new().load_program("001-u 44 11").is_err());
+    // `u` on anything but STO and RCL of A to E or (i) is rejected.
+    for line in [
+        "001u 44 1",
+        "001u 43 32",
+        "001u 45,43,11",
+        "u 44 25",
+        "u 44,40,11",
+    ] {
+        let err = Calculator::new().load_program(line).unwrap_err();
+        assert_eq!(err.kind, ProgramTextErrorKind::NotUserForm, "{line}");
+    }
+    // A failed load keeps the old program.
+    let before = calc.program_lines().to_vec();
+    assert!(calc.load_program("001u 43 32").is_err());
+    assert_eq!(calc.program_lines(), before);
+}
+
+/// With no matrix in use, STO and RCL of registers and their listings are as before.
+#[test]
+fn registers_and_their_listings_are_unchanged() {
+    let mut calc = Calculator::new();
+    key_in_program(
+        &mut calc,
+        &[
+            ("STO 1", "44  1"),
+            ("RCL . 5", "45 .5"),
+            ("STO TAN", "44 25"),
+            ("STO f TAN", "44 25"),
+            ("STO COS", "44 24"),
+            ("RCL f COS", "45 24"),
+            ("STO + . 3", "44,40,.3"),
+        ],
+    );
+    // Nothing of this is a "User" form while USER mode is off.
+    assert!(calc.program_lines().iter().all(|op| !op.is_user_form()));
+    // With USER mode on, STO 1, RCL .5 and STO I are plain still.
+    let mut keys = Calculator::new();
+    keys.press_keys("g R/S f RDN f RCL STO 1 STO TAN RCL . 5 STO + sqrt")
+        .unwrap();
+    keys.press_keys("g R/S").unwrap();
+    assert!(keys.program_lines().iter().all(|op| !op.is_user_form()));
+    // STO f sqrt is STO A now.
+    let mut calc = with_a(1, 1);
+    calc.press_keys("f CHS 1 7 STO f sqrt").unwrap();
+    assert_eq!(elements(&calc, MatrixName::A), [7.0]);
+    calc.press_keys("0 RCL f sqrt").unwrap();
+    assert_eq!(calc.x().to_f64(), 7.0);
+}
+
+/// A program with a "User" line survives a serde round trip.
+#[test]
+fn elements_survive_serialization_in_programs() {
+    let mut calc = with_a_one_to_six();
+    calc.press_keys("g R/S f RDN f RCL STO sqrt f RCL g R/S")
+        .unwrap();
+    assert_eq!(
+        calc.program_lines(),
+        [Op::StoUser(ElementArg::Matrix(MatrixName::A))]
+    );
+    #[cfg(feature = "serde")]
+    {
+        let json = serde_json::to_value(&calc).unwrap();
+        let back: Calculator = serde_json::from_value(json).unwrap();
+        assert_eq!(back.program_lines(), calc.program_lines());
+        assert_eq!(back.matrix(MatrixName::A), calc.matrix(MatrixName::A));
+    }
 }

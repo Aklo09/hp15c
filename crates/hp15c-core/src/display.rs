@@ -235,14 +235,20 @@ fn eng(x: Real, n: u8) -> String {
 
 /// The display text in program mode: the line number, a dash, and the line's keycodes
 /// right-aligned in 8 characters, such as `001-42,21,11` or `009-   43 32`. Line 000, or
-/// a line without a listing, shows only `000-`.
+/// a line without a listing, shows only `000-`. The "User" form of STO and RCL shows `u`
+/// in place of the dash, such as `005u   44 14` (Owner's Handbook p. 176).
 pub(crate) fn program_line_text(line: usize, op: Option<Op>) -> String {
     let codes = op
         .and_then(Op::listing)
         .map(|listing| listing.to_string())
         .unwrap_or_default();
+    let mark = if op.is_some_and(Op::is_user_form) {
+        'u'
+    } else {
+        '-'
+    };
     format!(
-        "{line:03}-{codes:>width$}",
+        "{line:03}{mark}{codes:>width$}",
         width = if codes.is_empty() { 0 } else { 8 }
     )
 }

@@ -231,6 +231,24 @@ pub enum Op {
     StoArith(ArithOp, RegArg),
     /// `RCL r`: recall a register into X.
     Rcl(RegArg),
+    /// The "User" form of `STO A` to `STO E` and `STO (i)`: the store of [`Op::Sto`],
+    /// then the row and column numbers in R0 and R1 move to the next element of the
+    /// matrix, as USER mode does on the keyboard (Owner's Handbook pp. 144 and 176).
+    /// When they wrap back to 1 a program skips its next line. It is the instruction
+    /// keyed in while USER mode is on, and a program lists it with `u` after the line
+    /// number. It never moves R0 and R1 when the register is not a matrix element
+    /// (`(i)` with a number in I).
+    StoUser(ElementArg),
+    /// The "User" form of `RCL A` to `RCL E` and `RCL (i)`: see [`Op::StoUser`].
+    RclUser(ElementArg),
+    /// `STO g A` to `STO g E` and `STO g (i)`: store the number in Z in the element of
+    /// the matrix at row Y and column X. The stack drops twice, so X is the stored value
+    /// and Y, Z and T hold T. LASTx does not change (Owner's Handbook pp. 146 and 176).
+    StoRowCol(ElementArg),
+    /// `RCL g A` to `RCL g E` and `RCL g (i)`: recall the element of the matrix at row Y
+    /// and column X. Row and column are lost and the element is lifted into X.
+    /// LASTx does not change.
+    RclRowCol(ElementArg),
     /// `RCL + r` and the other three forms: `X = X op r`.
     RclArith(ArithOp, RegArg),
     /// A function of X alone, such as `SIN` or `LN`.
@@ -299,6 +317,13 @@ pub enum Op {
     DimRegisters,
     /// `RCL DIM (i)` (RCL SIN COS): recall the highest data register number, `dd`, into X.
     RclDim,
+    /// `DIM I` (f SIN, TAN): dimension the matrix whose descriptor is in I like `DIM A`
+    /// to `DIM E`, from Y and X. Error 11 if I holds a number (Owner's Handbook
+    /// pp. 174 and 208).
+    DimIndex,
+    /// `RCL DIM I` (RCL SIN TAN): recall the rows into Y and the columns into X of the
+    /// matrix whose descriptor is in I. Error 11 if I holds a number.
+    RclDimIndex,
     /// `DIM A` to `DIM E` (f SIN, then the letter): dimension the matrix to |int Y| rows
     /// and |int X| columns. Either count 0 gives 0 × 0. Error 10 if the pool has no room
     /// for the elements. The stack is unchanged.
@@ -412,6 +437,10 @@ impl Op {
             | Op::Sto(_)
             | Op::StoArith(..)
             | Op::Rcl(_)
+            | Op::StoUser(_)
+            | Op::RclUser(_)
+            | Op::StoRowCol(_)
+            | Op::RclRowCol(_)
             | Op::RclArith(..)
             | Op::Monadic(_)
             | Op::Dyadic(_)
@@ -439,6 +468,8 @@ impl Op {
             | Op::Isg(_)
             | Op::DimRegisters
             | Op::RclDim
+            | Op::DimIndex
+            | Op::RclDimIndex
             | Op::DimMatrix(_)
             | Op::RclDimMatrix(_)
             | Op::RclMatrix(_)
@@ -473,8 +504,33 @@ pub enum RegArg {
     Direct(Reg),
     /// `(i)` (the COS key): the data register whose number is the absolute value of the
     /// integer part of I (0 to 9 are R0 to R9, 10 to 19 are R.0 to R.9, 20 to 65 are
-    /// R20 to R65). R20 to R65 can be reached only this way.
+    /// R20 to R65). R20 to R65 can be reached only this way. When I holds a matrix
+    /// descriptor it is the element of that matrix at row R0 and column R1 instead.
     Indirect,
+    /// A matrix letter A to E: the element of that matrix at row R0 and column R1, used
+    /// like a storage register (Owner's Handbook p. 173).
+    Matrix(MatrixName),
+}
+
+/// The matrix operand of the instructions that take a matrix element by row and column:
+/// [`Op::StoUser`], [`Op::RclUser`], [`Op::StoRowCol`] and [`Op::RclRowCol`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum ElementArg {
+    /// A matrix letter A to E.
+    Matrix(MatrixName),
+    /// `(i)` (the COS key): the matrix whose descriptor is in I. With a number in I, the
+    /// data register that number names, as for [`RegArg::Indirect`].
+    Indirect,
+}
+
+impl From<ElementArg> for RegArg {
+    fn from(arg: ElementArg) -> RegArg {
+        match arg {
+            ElementArg::Matrix(name) => RegArg::Matrix(name),
+            ElementArg::Indirect => RegArg::Indirect,
+        }
+    }
 }
 
 /// One of the 25 program labels.
@@ -732,7 +788,12 @@ fn reg_field(arg: RegArg) -> Field {
             RegKind::Index => Field::Code(25),
         },
         RegArg::Indirect => Field::Code(24),
+        RegArg::Matrix(name) => matrix_field(name),
     }
+}
+
+fn element_field(arg: ElementArg) -> Field {
+    reg_field(arg.into())
 }
 
 /// The keycode of the letter key that names a matrix: 11 for A to 15 for E.
@@ -783,6 +844,10 @@ impl Op {
             Op::Sto(r) => list(&[C(44), reg_field(r)]),
             Op::StoArith(a, r) => list(&[C(44), C(arith_code(a)), reg_field(r)]),
             Op::Rcl(r) => list(&[C(45), reg_field(r)]),
+            Op::StoUser(e) => list(&[C(44), element_field(e)]),
+            Op::RclUser(e) => list(&[C(45), element_field(e)]),
+            Op::StoRowCol(e) => list(&[C(44), C(43), element_field(e)]),
+            Op::RclRowCol(e) => list(&[C(45), C(43), element_field(e)]),
             Op::RclArith(a, r) => list(&[C(45), C(arith_code(a)), reg_field(r)]),
             Op::Monadic(f) => codes(monadic_codes(f)),
             Op::Dyadic(DyadicFn::Power) => codes(&[14]),
@@ -825,6 +890,8 @@ impl Op {
             Op::Isg(r) => list(&[C(42), C(6), reg_field(r)]),
             Op::DimRegisters => codes(&[42, 23, 24]),
             Op::RclDim => codes(&[45, 23, 24]),
+            Op::DimIndex => codes(&[42, 23, 25]),
+            Op::RclDimIndex => codes(&[45, 23, 25]),
             Op::DimMatrix(m) => list(&[C(42), C(23), matrix_field(m)]),
             Op::RclDimMatrix(m) => list(&[C(45), C(23), matrix_field(m)]),
             Op::RclMatrix(m) => list(&[C(45), C(16), matrix_field(m)]),
@@ -858,14 +925,22 @@ impl Op {
         self.listing().is_some()
     }
 
+    /// Whether this is the "User" form of `STO` or `RCL`, which a program lists with `u`
+    /// in place of the dash after the line number.
+    pub fn is_user_form(self) -> bool {
+        matches!(self, Op::StoUser(_) | Op::RclUser(_))
+    }
+
     /// The program memory the instruction takes, in bytes (1 or 2), or 0 if it is not
     /// programmable.
     ///
     /// Two bytes: `LBL .n`, `GTO .n`, `SF`, `CF`, `F?`, `FIX`, `SCI` and `ENG` (all
-    /// forms), `x⇄`, `DSE` and `ISG` on any register except R0, R1, I and (i), `STO` and
-    /// `RCL` with an arithmetic operator, `MATRIX n` and `STO MATRIX A` to `E`. Everything
-    /// else, including `GSB .n`, `DIM A` to `E`, `RCL MATRIX` and the RESULT forms, takes
-    /// one byte (Owner's Handbook p. 218 lists the two-byte instructions).
+    /// forms), `x⇄`, `DSE` and `ISG` on R2 to R.9, `STO` and `RCL` with an arithmetic
+    /// operator, `MATRIX n`, `STO MATRIX A` to `E`, the "User" forms of `STO` and `RCL`
+    /// ([`Op::StoUser`], [`Op::RclUser`]), and `STO g (i)` and `RCL g (i)`. Everything
+    /// else, including `GSB .n`, `DIM A` to `E` and `DIM I`, `RCL MATRIX`, the RESULT
+    /// forms and `STO g A` to `E`, takes one byte (Owner's Handbook p. 218 lists the
+    /// two-byte instructions).
     pub fn bytes(self) -> u8 {
         match self {
             Op::Label(l) | Op::Gto(Target::Label(l)) => {
@@ -885,6 +960,10 @@ impl Op {
             | Op::StoArith(..)
             | Op::RclArith(..)
             | Op::StoMatrix(_)
+            | Op::StoUser(_)
+            | Op::RclUser(_)
+            | Op::StoRowCol(ElementArg::Indirect)
+            | Op::RclRowCol(ElementArg::Indirect)
             | Op::Matrix(_) => 2,
             Op::Exchange(r) | Op::Dse(r) | Op::Isg(r) => match r {
                 RegArg::Direct(reg) if (2..20).contains(&reg.index()) => 2,
