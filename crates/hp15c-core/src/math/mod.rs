@@ -2,8 +2,10 @@
 //!
 //! Each function takes plain [`Real`] arguments (and an [`AngleMode`] or [`Notation`]
 //! where the result depends on one) and returns the result with an overflow flag, so
-//! other code can reuse them without a [`Calculator`](crate::Calculator).
+//! other code can reuse them without a [`Calculator`](crate::Calculator). The complex
+//! versions are in [`complex`].
 
+pub mod complex;
 pub mod conv;
 pub mod prob;
 pub mod sci;

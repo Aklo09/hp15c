@@ -111,6 +111,54 @@ fn isqrt(n: u128) -> u128 {
     lo
 }
 
+/// A product of two `Real`s as sign, exact 128-bit magnitude and decimal exponent.
+fn exact_product(a: Real, b: Real) -> (bool, u128, i32) {
+    if a.is_zero() || b.is_zero() {
+        return (false, 0, 0);
+    }
+    (
+        a.negative != b.negative,
+        u128::from(a.mantissa) * u128::from(b.mantissa),
+        i32::from(a.exponent) + i32::from(b.exponent) - 18,
+    )
+}
+
+/// The exact value of `a·b + c·d` as sign, magnitude and decimal exponent.
+///
+/// Each product has at most 20 digits, so shifting one by up to 18 digits fits in 128
+/// bits. A term further below the other is cut to that window; it can then only matter
+/// for a rounding tie, so it is rounded away from the other term to keep the tie's
+/// direction.
+fn product_sum(a: Real, b: Real, c: Real, d: Real) -> (bool, u128, i32) {
+    let (p, q) = (exact_product(a, b), exact_product(c, d));
+    if p.1 == 0 {
+        return q;
+    }
+    if q.1 == 0 {
+        return p;
+    }
+    let (hi, lo) = if p.2 >= q.2 { (p, q) } else { (q, p) };
+    let shift = u32::try_from(hi.2 - lo.2).unwrap_or(u32::MAX);
+    let opposite = hi.0 != lo.0;
+    let (base, hi_mag, lo_mag) = if shift <= 18 {
+        (lo.2, hi.1 * pow10(shift), lo.1)
+    } else {
+        let divisor = pow10(shift - 18);
+        let mut cut = lo.1 / divisor;
+        if opposite && lo.1 % divisor != 0 || cut == 0 {
+            cut += 1;
+        }
+        (hi.2 - 18, hi.1 * pow10(18), cut)
+    };
+    if !opposite {
+        (hi.0, hi_mag + lo_mag, base)
+    } else if hi_mag >= lo_mag {
+        (hi.0, hi_mag - lo_mag, base)
+    } else {
+        (lo.0, lo_mag - hi_mag, base)
+    }
+}
+
 /// Rounds `mag × 10^exp10` to 10 digits, half away from zero.
 fn normalize(negative: bool, mag: u128, exp10: i32) -> Arith {
     let ok = |value| Arith {
@@ -375,6 +423,38 @@ impl Real {
         let mag = u128::from(self.mantissa) * u128::from(other.mantissa);
         let exp10 = i32::from(self.exponent) + i32::from(other.exponent) - 18;
         normalize(self.negative != other.negative, mag, exp10)
+    }
+
+    /// Returns `a·b + c·d`, formed exactly and rounded once to 10 digits.
+    ///
+    /// Complex multiplication and the complex functions use this so that a cancellation
+    /// such as `ac − bd` loses no digits before the rounding. A product more than 18
+    /// digits below the other is used only to settle a tie.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::number::Real;
+    ///
+    /// let r = |n: u64| Real::from_scaled(false, n, 0);
+    /// // (1 + 2i)(3 + 4i) has real part 1·3 − 2·4.
+    /// let re = Real::sum_of_products(r(1), r(3), r(2).negated(), r(4));
+    /// assert_eq!(re.value, r(5).negated());
+    /// ```
+    pub fn sum_of_products(a: Real, b: Real, c: Real, d: Real) -> Arith {
+        let (negative, magnitude, exp10) = product_sum(a, b, c, d);
+        normalize(negative, magnitude, exp10)
+    }
+
+    /// Returns `a·b + c·d` as the `f64` nearest to the exact value.
+    ///
+    /// The sum is formed exactly first, so unlike `a.to_f64() * b.to_f64() + …` it does
+    /// not lose digits to cancellation. Used by the complex functions for squared
+    /// magnitudes and numerators.
+    pub fn sum_of_products_f64(a: Real, b: Real, c: Real, d: Real) -> f64 {
+        let (negative, magnitude, exp10) = product_sum(a, b, c, d);
+        let value: f64 = format!("{magnitude}e{exp10}").parse().unwrap_or(0.0);
+        if negative { -value } else { value }
     }
 
     /// Returns `self ÷ other`.
@@ -642,6 +722,45 @@ mod tests {
                 assert_eq!(a.cmp(b), i.cmp(&j), "{a} vs {b}");
             }
         }
+    }
+
+    #[test]
+    fn sum_of_products_is_exact_before_rounding() {
+        let sp = |a: Real, b: Real, c: Real, d: Real| Real::sum_of_products(a, b, c, d);
+        let n = |v: u64, e: i32| r(false, v, e);
+        assert_eq!(
+            sp(n(1, 0), n(3, 0), r(true, 2, 0), n(4, 0)).value,
+            r(true, 5, 0)
+        );
+        // 1.234567891² − 1.234567890 × 1.234567892 = 1E-18 exactly: no digit is lost to the
+        // cancellation, and the result is a power of ten.
+        let (a, b, c) = (
+            n(1_234_567_891, -9),
+            n(1_234_567_890, -9),
+            n(1_234_567_892, -9),
+        );
+        let diff = sp(a, a, c.negated(), b);
+        assert_eq!(diff.value, n(1, -18));
+        assert_eq!(Real::sum_of_products_f64(a, a, c.negated(), b), 1e-18);
+        // The same product and an exact zero.
+        assert_eq!(sp(a, b, a.negated(), b).value, Real::ZERO);
+        assert_eq!(sp(Real::ZERO, a, Real::ZERO, b).value, Real::ZERO);
+        // One zero product leaves the other, rounded once: 1.5 × 1.5 = 2.25.
+        assert_eq!(sp(n(15, -1), n(15, -1), Real::ZERO, a).value, n(225, -2));
+        // 1.000000001 × 1.5 = 1.5000000015 is a tie. A term 30 digits down settles it:
+        // adding 1E-30 rounds up, subtracting it rounds down.
+        let (m, k) = (n(1_000_000_001, -9), n(15, -1));
+        let tiny = n(1, -15);
+        assert_eq!(sp(m, k, tiny, tiny).value, n(1_500_000_002, -9));
+        assert_eq!(sp(m, k, tiny.negated(), tiny).value, n(1_500_000_001, -9));
+        assert_eq!(sp(m, k, Real::ZERO, tiny).value, n(1_500_000_002, -9));
+        // Overflow clamps and reports it.
+        let big = n(9_999_999_999, 90);
+        let over = sp(big, big, big, big);
+        assert!(over.overflow);
+        assert_eq!(over.value, n(9_999_999_999, 90));
+        // A product far below the representable range vanishes.
+        assert_eq!(sp(n(1, -60), n(1, -60), Real::ZERO, a).value, Real::ZERO);
     }
 
     #[test]
