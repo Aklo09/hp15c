@@ -174,7 +174,8 @@ fn rcl_arithmetic() {
     let mut calc = Calculator::new();
     calc.press_keys("6 STO 4 2 RCL * 4").unwrap();
     assert_eq!(calc.x().to_f64(), 12.0);
-    assert_eq!(calc.last_x().to_f64(), 2.0);
+    // RCL arithmetic leaves LASTx alone (issue 11): it is still the initial 0.
+    assert_eq!(calc.last_x().to_f64(), 0.0);
     calc.press_keys("RCL + 4").unwrap();
     assert_eq!(calc.x().to_f64(), 18.0);
     calc.press_keys("RCL - 4").unwrap();
@@ -183,6 +184,16 @@ fn rcl_arithmetic() {
     assert_eq!(calc.x().to_f64(), 2.0);
     // The stack does not lift or drop for RCL arithmetic.
     assert_eq!(calc.y().to_f64(), 6.0);
+}
+
+/// Measured on an original HP-15C in FIX 4 (issue 11): `RCL ×` does not touch LASTx.
+#[test]
+fn rcl_arithmetic_leaves_last_x_alone() {
+    let mut calc = Calculator::new();
+    assert_display(&mut calc, "9 ENTER 1 +", "10.0000");
+    assert_display(&mut calc, "6 STO 4 2 RCL * 4", "12.0000");
+    assert_display(&mut calc, "g ENTER", "1.0000");
+    assert_eq!(calc.last_x().to_f64(), 1.0);
 }
 
 #[test]
@@ -380,7 +391,7 @@ fn overflow_clamps_and_blinks() {
     calc.press_keys("*").unwrap();
     let display = calc.display();
     assert!(display.blinking);
-    assert_eq!(display.text, "9.9999 99");
+    assert_eq!(display.text, "9.999999 99");
     assert_eq!(calc.mantissa_digits(), "9999999999");
     assert_eq!(calc.x().exponent(), 99);
     assert_eq!(calc.x().mantissa(), 9_999_999_999);
@@ -533,4 +544,16 @@ fn eng_negative_and_carry() {
         ("f 9 2 9 9 9 . 9 6 ENTER", "1.00 03"),
         ("f 9 2 9 9 9 . 9 6 CHS ENTER", "-1.00 03"),
     ]);
+}
+
+/// Measured on an original HP-15C (issue 16): once EEX is pressed the display shows seven
+/// mantissa digits, cut, and the number keeps all ten.
+#[test]
+fn exponent_entry_shows_seven_mantissa_digits() {
+    let mut calc = Calculator::new();
+    assert_display(&mut calc, "1 . 2 3 4 5 6 7 8 9 1", "1.234567891");
+    assert_display(&mut calc, "EEX CHS 2", "1.234567 -02");
+    calc.press_keys("ENTER").unwrap();
+    assert_eq!(calc.x().mantissa(), 1_234_567_891);
+    assert_eq!(calc.x().exponent(), -2);
 }

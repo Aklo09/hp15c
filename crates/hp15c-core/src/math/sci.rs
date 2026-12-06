@@ -352,8 +352,9 @@ pub fn cos(x: Real, mode: AngleMode) -> Result<Arith, Error> {
 /// `tan x`.
 ///
 /// In DEG and GRAD at an odd multiple of a quadrant (90°, 270°, 100 grad), where the
-/// cosine is exactly zero, the result is `±9.999999999E99` with `overflow` set: positive
-/// for a positive angle, negative for a negative one. In RAD no angle is special: the
+/// cosine is exactly zero, the result is `+9.999999999E99` with `overflow` set, whatever
+/// the sign of the angle. Measured on an original HP-15C at 90° and −90° (issue 14);
+/// 270°, −270° and the GRAD poles are *unverified*. In RAD no angle is special: the
 /// tangent is sin/cos after the exact reduction described in [`sin_cos`].
 ///
 /// # Errors
@@ -362,12 +363,7 @@ pub fn cos(x: Real, mode: AngleMode) -> Result<Arith, Error> {
 pub fn tan(x: Real, mode: AngleMode) -> Result<Arith, Error> {
     let (s, c) = sin_cos(x, mode);
     if mode != AngleMode::Rad && c == 0.0 {
-        let infinity = if x.is_negative() {
-            f64::NEG_INFINITY
-        } else {
-            f64::INFINITY
-        };
-        return Real::from_f64(infinity);
+        return Real::from_f64(f64::INFINITY);
     }
     Real::from_f64(s / c)
 }
@@ -564,9 +560,19 @@ mod tests {
         let t = tan(n(90), AngleMode::Deg).unwrap();
         assert!(t.overflow);
         assert_eq!(t.value.to_string(), "9.999999999E99");
+        // Measured on an original HP-15C (issue 14): 90 CHS TAN overflows positive.
+        let t = tan(r(true, 90, 0), AngleMode::Deg).unwrap();
+        assert!(t.overflow && !t.value.is_negative());
+        assert_eq!(t.value.to_string(), "9.999999999E99");
+        // Unverified: the other poles follow the same rule.
         let t = tan(r(true, 270, 0), AngleMode::Deg).unwrap();
-        assert!(t.overflow && t.value.is_negative());
-        assert!(tan(n(100), AngleMode::Grad).unwrap().overflow);
+        assert!(t.overflow && !t.value.is_negative());
+        let t = tan(n(270), AngleMode::Deg).unwrap();
+        assert!(t.overflow && !t.value.is_negative());
+        let t = tan(n(100), AngleMode::Grad).unwrap();
+        assert!(t.overflow && !t.value.is_negative());
+        let t = tan(r(true, 100, 0), AngleMode::Grad).unwrap();
+        assert!(t.overflow && !t.value.is_negative());
         assert!(!tan(n(90), AngleMode::Rad).unwrap().overflow);
         assert_eq!(tan(n(45), AngleMode::Deg).unwrap().value, n(1));
         assert_eq!(tan(n(180), AngleMode::Deg).unwrap().value, Real::ZERO);

@@ -224,8 +224,8 @@ pub fn combinations(y: Real, x: Real) -> Result<Arith, Error> {
 ///
 /// It is a linear congruential generator on a 10-digit seed:
 /// `seed' = (1574352261 × seed + 1017980433) mod 10^10`, and the number returned is
-/// `seed' / 10^10`. The multiplier and increment are the author's recollection of the
-/// real HP-15C, not verified against it. The initial seed is 0.
+/// `seed' / 10^10`. The multiplier and increment reproduce the Owner's Handbook example
+/// (pp. 48-49): seed 0.5764 gives 0.3422 then 0.2809. The initial seed is 0.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Rng {
@@ -249,10 +249,26 @@ impl Rng {
         Real::from_scaled(false, self.seed, -10)
     }
 
-    /// Sets the seed to the 10 mantissa digits of `|x|`, so `1.234567890` gives the
-    /// seed 1234567890. Zero gives seed 0.
+    /// Sets the seed to the first ten decimals of `|x|` when `|x| < 1`, so `0.05` gives
+    /// the seed 500000000 and `RCL RAN#` returns 0.05. Digits past the tenth decimal are
+    /// dropped. Zero gives seed 0.
+    ///
+    /// For `|x| >= 1` the seed is the 10 mantissa digits as a fraction and the exponent
+    /// is ignored, so `12.5` gives the seed 1250000000 and `5E20` gives 5000000000. The
+    /// sign is dropped. Measured on an original HP-15C (issue 5).
     pub fn reseed(&mut self, x: Real) {
-        self.seed = x.mantissa();
+        let mantissa = x.mantissa();
+        let exponent = i32::from(x.exponent());
+        // 0.1 <= |x| < 1 has exponent -1 and needs no shift; each lower exponent moves
+        // the digits one place right of the tenth decimal's position.
+        self.seed = if exponent >= 0 || mantissa == 0 {
+            mantissa
+        } else {
+            let shift = u32::try_from(-exponent - 1).unwrap_or(u32::MAX);
+            10u64
+                .checked_pow(shift)
+                .map_or(0, |divisor| mantissa / divisor)
+        };
     }
 }
 
@@ -375,6 +391,29 @@ mod tests {
         // (1574352261 × 1017980433 + 1017980433) mod 10^10.
         assert_eq!(rng.next_value().to_string(), "7.365289446E-1");
         rng.reseed(Real::from_scaled(true, 1_234_567_890, -9));
+        assert_eq!(rng.current().to_string(), "1.234567890E-1");
+    }
+
+    #[test]
+    fn reseed_takes_the_first_ten_decimals() {
+        let mut rng = Rng::default();
+        // Measured on an original HP-15C (issue 5): .05 STO RAN# RCL RAN# gives 0.05.
+        rng.reseed(Real::from_scaled(false, 5, -2));
+        assert_eq!(rng.current(), Real::from_scaled(false, 5, -2));
+        rng.reseed(Real::from_scaled(false, 5, -1));
+        assert_eq!(rng.current(), Real::from_scaled(false, 5, -1));
+        // A negative number seeds with its magnitude.
+        rng.reseed(Real::from_scaled(true, 5, -2));
+        assert_eq!(rng.current(), Real::from_scaled(false, 5, -2));
+        // 0.0123456789 keeps all ten decimals; digits past the tenth are dropped.
+        rng.reseed(Real::from_scaled(false, 1_234_567_891, -11));
+        assert_eq!(rng.current(), Real::from_scaled(false, 123_456_789, -10));
+        rng.reseed(Real::from_scaled(false, 9_999_999_999, -20));
+        assert_eq!(rng.current(), Real::ZERO);
+        rng.reseed(Real::ZERO);
+        assert_eq!(rng.current(), Real::ZERO);
+        // Measured on an original HP-15C (issue 5): 1 or more keeps the mantissa digits.
+        rng.reseed(Real::from_scaled(false, 1_234_567_890, -9));
         assert_eq!(rng.current().to_string(), "1.234567890E-1");
     }
 }

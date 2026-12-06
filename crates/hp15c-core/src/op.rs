@@ -252,7 +252,8 @@ pub enum Op {
     /// and column X. Row and column are lost and the element is lifted into X.
     /// LASTx does not change.
     RclRowCol(ElementArg),
-    /// `RCL + r` and the other three forms: `X = X op r`.
+    /// `RCL + r` and the other three forms: `X = X op r`. LASTx does not change (measured
+    /// on an original HP-15C, issue 11).
     RclArith(ArithOp, RegArg),
     /// A function of X alone, such as `SIN` or `LN`.
     Monadic(MonadicFn),

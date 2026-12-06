@@ -77,6 +77,9 @@ pub fn group_thousands(int_digits: &str) -> String {
 
 /// Formats `x` for the display in the given notation. Rounds for display only.
 ///
+/// When rounding would carry past 9.999999999E99 the display does not round: it shows
+/// the first seven mantissa digits, cut, such as `9.999960 99` for 9.99996E99 in FIX 4.
+///
 /// ```
 /// use hp15c_core::display::{format_real, Notation};
 /// use hp15c_core::number::Real;
@@ -165,6 +168,9 @@ pub fn descriptor_text(name: MatrixName, rows: usize, cols: usize, lu: bool) -> 
 /// display does). SCI `n` and ENG `n` round to `n + 1` significant digits. A FIX
 /// number that the display shows in scientific form is rounded like SCI `n`.
 ///
+/// A number that would round past 9.999999999E99 is returned unchanged, as the display
+/// shows it unrounded.
+///
 /// ```
 /// use hp15c_core::display::{round_to_notation, Notation};
 /// use hp15c_core::number::Real;
@@ -189,10 +195,10 @@ pub fn round_to_notation(x: Real, notation: Notation) -> Real {
     rounded.unwrap_or(x)
 }
 
-/// Rounds to `n + 1` significant digits.
+/// Rounds to `n + 1` significant digits, or `None` when the carry would pass `E99`.
 fn round_significant(x: Real, n: u8) -> Option<Real> {
     let sig = u32::from(n.min(9)) + 1;
-    let (q, e) = x.round_sig(sig);
+    let (q, e) = x.round_sig(sig)?;
     let scale = e - i32::try_from(sig).ok()? + 1;
     Some(Real::from_scaled(x.is_negative(), q, scale))
 }
@@ -206,9 +212,28 @@ fn mantissa_text(q: u64, width: usize) -> String {
     s
 }
 
+/// The text shown for `x` when rounding it would carry past `E99`: the number is not
+/// rounded, and the first seven mantissa digits are cut from it, because the display has
+/// room for no more beside the exponent. Measured on an original HP-15C in FIX 4 (issue
+/// 15); *unverified* in SCI and ENG, which use the same rule.
+fn unrounded_text(x: Real) -> String {
+    let digits = x.digits();
+    let head: String = digits.chars().take(1).collect();
+    let tail: String = digits.chars().skip(1).take(6).collect();
+    format!(
+        "{}{}.{} {}",
+        sign(x),
+        head,
+        tail,
+        exponent_text(i32::from(x.exponent()))
+    )
+}
+
 fn sci(x: Real, n: u8) -> String {
     let n = usize::from(n.min(9));
-    let (q, e) = x.round_sig(u32::try_from(n + 1).unwrap_or(10));
+    let Some((q, e)) = x.round_sig(u32::try_from(n + 1).unwrap_or(10)) else {
+        return unrounded_text(x);
+    };
     let digits = mantissa_text(if x.is_zero() { 0 } else { q }, n + 1);
     // Only six decimals fit beside the exponent.
     let shown: String = digits.chars().take(n.min(6) + 1).collect();
@@ -218,7 +243,9 @@ fn sci(x: Real, n: u8) -> String {
 
 fn eng(x: Real, n: u8) -> String {
     let n = usize::from(n.min(9));
-    let (q, e) = x.round_sig(u32::try_from(n + 1).unwrap_or(10));
+    let Some((q, e)) = x.round_sig(u32::try_from(n + 1).unwrap_or(10)) else {
+        return unrounded_text(x);
+    };
     let eng_exp = 3 * e.div_euclid(3);
     let int_len = usize::try_from(e - eng_exp + 1).unwrap_or(1);
     let digits = mantissa_text(if x.is_zero() { 0 } else { q }, (n + 1).max(int_len));
@@ -316,6 +343,12 @@ mod tests {
             r(false, 1, 1)
         );
         assert_eq!(round_to_notation(Real::ZERO, Notation::Sci(3)), Real::ZERO);
+        // A carry past E99 leaves the number unchanged (measured on an original HP-15C
+        // in FIX 4, issue 15; SCI and ENG *unverified*).
+        let big = r(false, 999_996, 94); // 9.99996E99
+        assert_eq!(round_to_notation(big, Notation::Fix(4)), big);
+        assert_eq!(round_to_notation(big, Notation::Sci(3)), big);
+        assert_eq!(round_to_notation(big, Notation::Eng(3)), big);
     }
 
     #[test]
@@ -328,7 +361,15 @@ mod tests {
             format_real(r(false, 1234567891, -9), Notation::Sci(9)),
             "1.234567 00"
         );
-        assert_eq!(format_real(r(false, 9_999_999_999, 90), s4), "9.9999 99");
+        assert_eq!(format_real(r(false, 9_999_999_999, 90), s4), "9.999999 99");
+        // Rounding 9.99996E99 to five digits would carry past E99, so the display shows
+        // seven digits, cut (measured on an original HP-15C in FIX 4, issue 15; SCI
+        // *unverified*).
+        assert_eq!(format_real(r(false, 999_996, 94), s4), "9.999960 99");
+        assert_eq!(
+            format_real(r(true, 999_996, 94), Notation::Sci(2)),
+            "-9.999960 99"
+        );
     }
 
     #[test]
@@ -340,6 +381,8 @@ mod tests {
         assert_eq!(format_real(Real::ZERO, e2), "0.00 00");
         assert_eq!(format_real(r(false, 5, 0), Notation::Eng(0)), "5. 00");
         assert_eq!(format_real(r(false, 12345, 0), Notation::Eng(0)), "10. 03");
+        // A carry past E99 is not rounded (*unverified* in ENG, issue 15).
+        assert_eq!(format_real(r(false, 999_996, 94), e2), "9.999960 99");
     }
 
     #[test]
