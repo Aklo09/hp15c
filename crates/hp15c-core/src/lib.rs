@@ -31,8 +31,12 @@
 //!   E or `(i)` through R0 and R1 (with USER-mode auto-increment and the `u` program
 //!   lines), the g forms through Y and X, STO and RCL arithmetic, `x⇄`, ISG and DSE. A
 //!   descriptor in I makes `(i)` an element of that matrix, GTO I and GSB I use its
-//!   letter, and DIM I and RCL DIM I use its matrix (Error 11 for a number in I). Any
-//!   other operation that meets a descriptor gives Error 1.
+//!   letter, and DIM I and RCL DIM I use its matrix (Error 11 for a number in I).
+//!   The matrix operations work too: `+ − × ÷`, CHS and 1/x with descriptors, and MATRIX
+//!   4 to 9 (transpose, `YᵀX`, the residual, the row and Frobenius norms and the
+//!   determinant with LU decomposition), computed with exact sums rounded once
+//!   ([`math::linalg`]). MATRIX 2 and 3, Py,x and Cy,x with descriptors, and any other
+//!   operation that meets a descriptor give Error 1.
 
 pub mod display;
 pub mod entry;
@@ -43,6 +47,7 @@ pub mod keys;
 pub mod listing;
 pub mod math;
 pub mod matrix;
+mod matrix_ops;
 pub mod memory;
 pub mod number;
 pub mod op;
@@ -669,9 +674,10 @@ impl Calculator {
     /// Runs one op and then sets the stack-lift flag as [`Op::lift_effect`] says.
     ///
     /// Returns whether a program should skip its next line: a test that is false,
-    /// ISG or DSE meeting their condition, or a "User" STO or RCL of a matrix element that
-    /// wraps R0 and R1 back to 1. The branching ops, `R/S` and `PSE` do nothing
-    /// here; [`Calculator::press_op`] and the executor act on them.
+    /// ISG or DSE meeting their condition, a "User" STO or RCL of a matrix element that
+    /// wraps R0 and R1 back to 1, or MATRIX 7 or 8 with a number in X. The branching ops,
+    /// `R/S` and `PSE` do nothing here; [`Calculator::press_op`] and the executor act on
+    /// them.
     ///
     /// While a number is still being keyed in after the op, the flag is left as it is.
     /// On error, only the entry state and flag 9 (if the ended entry overflowed) have
@@ -782,10 +788,10 @@ impl Calculator {
                     self.stack.set_x(entry.value());
                     self.entry = Some(entry);
                 }
-                None => {
-                    let x = self.stack.number_x()?;
-                    self.stack.set_x(x.negated());
-                }
+                None => match self.stack.x_value() {
+                    Value::Number(x) => self.stack.set_x(x.negated()),
+                    Value::Matrix(_) => self.matrix_negate()?,
+                },
             },
             Op::Backspace => match self.entry.take() {
                 Some(mut entry) => {
@@ -800,6 +806,12 @@ impl Calculator {
             },
             Op::ClearPrefix => {}
             Op::Enter => self.stack.enter(),
+            Op::Arith(a)
+                if self.stack.y_value().as_matrix().is_some()
+                    || self.stack.x_value().as_matrix().is_some() =>
+            {
+                self.matrix_arith(a)?;
+            }
             Op::Arith(a) => {
                 let (y, x) = (self.stack.number_y()?, self.stack.number_x()?);
                 if let Some((y, x)) = self.complex_pair() {
@@ -930,9 +942,9 @@ impl Calculator {
                 self.memory.write(Slot::Number(0), Real::ONE.into())?;
                 self.memory.write(Slot::Number(1), Real::ONE.into())?;
             }
-            // The matrix operations of MATRIX 2 to 9 are not implemented yet: they are
-            // matrix operations, so Error 1 is the only fitting answer for now.
-            Op::Matrix(_) => return Err(Error::ImproperMatrixOperation),
+            // MATRIX 4 to 9 are in `matrix_ops`; MATRIX 2 and 3 are not implemented yet and
+            // are Error 1, like any matrix operation that cannot work.
+            Op::Matrix(f) => skip = self.matrix_function(f)?,
             Op::IndirectFormat(kind) => {
                 let i = self.memory.index_value().number()?.trunc();
                 let digits = if i.is_negative() {
@@ -992,6 +1004,9 @@ impl Calculator {
             Op::Sci(n) => self.notation = Notation::Sci(n),
             Op::Eng(n) => self.notation = Notation::Eng(n),
             Op::SetAngle(mode) => self.angle = mode,
+            Op::Monadic(MonadicFn::Reciprocal) if self.stack.x_value().as_matrix().is_some() => {
+                self.matrix_reciprocal()?;
+            }
             Op::Monadic(f) => {
                 let real_x = self.stack.number_x()?;
                 if let Some((_, x)) = self.complex_pair()
@@ -1820,7 +1835,10 @@ mod tests {
         let mut c = Calculator::new();
         c.press_keys("2 ENTER 2 f SIN 10x RCL CHS 10x").unwrap();
         let mut state = serde_json::to_value(&c).unwrap();
+        // The flag needs a pivot record; without one the state is rejected.
         state["matrices"]["matrices"][2]["lu"] = true.into();
+        assert!(serde_json::from_value::<Calculator>(state.clone()).is_err());
+        state["matrices"]["matrices"][2]["pivots"] = serde_json::json!([1, 1]);
         let c: Calculator = serde_json::from_value(state.clone()).unwrap();
         assert!(c.matrix(MatrixName::C).is_lu());
         assert_eq!(c.display().text, "C--   2   2");
