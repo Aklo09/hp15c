@@ -7,14 +7,14 @@
 | 1. Foundation | Merged into `main` (PR #1) |
 | 2. Scientific functions | Merged into `main` (PR #1) |
 | 3. Programming | Merged into `main` (PR #2) |
-| 4. Complex numbers | In progress on branch `complex`: step 1 next |
+| 4. Complex numbers | Done on branch `complex`; awaiting the merge into `main` |
 | 5. Matrices | Not started |
 | 6. SOLVE and ∫ | Not started |
 
 Milestone 4 steps (Owner's Handbook Section 11, pp. 120–137; Advanced Functions Handbook Section 3, pp. 56–64):
-1. **1, complex mode and stack:** flag 8 and the imaginary stack (X, Y, Z, T and LASTx, five registers from the pool, Error 10 when they are not free), the C annunciator, `f I` (keycode 42 25), `Re⇄Im` (42 30), `f (i)` to show the imaginary part, the rule that a new number zeroes imaginary X (except after ← and CLx), the stack operations on both stacks, and the real-only operations (CHS, CLx, ←, STO, RCL).
-2. **2, complex functions:** + − × ÷ yˣ, √x x² LN LOG eˣ 10ˣ 1/x ABS, the trigonometric and hyperbolic functions and their inverses in radians, →P and →R in the angle mode, complex results from real arguments in complex mode (√−5, asin 2.404), the complex tests x=0, TEST 0, 5 and 6, and the principal branches of the Advanced Functions Handbook (pp. 59–62).
-3. **3, end to end:** the Section 11 examples and problems, including the two programs, as integration tests.
+1. **1, complex mode and stack:** flag 8 and the imaginary stack (X, Y, Z, T and LASTx, five registers from the pool, Error 10 when they are not free), the C annunciator, `f I` (keycode 42 25), `Re⇄Im` (42 30), `f (i)` to show the imaginary part, the rule that a new number zeroes imaginary X (except after ← and CLx), the stack operations on both stacks, and the real-only operations (CHS, CLx, ←, STO, RCL). Done.
+2. **2, complex functions:** + − × ÷ yˣ, √x x² LN LOG eˣ 10ˣ 1/x ABS, the trigonometric and hyperbolic functions and their inverses in radians, →P and →R in the angle mode, complex results from real arguments in complex mode (√−5, asin 2.404), the complex tests x=0, TEST 0, 5 and 6, and the principal branches of the Advanced Functions Handbook (pp. 59–62). Done, in `math/complex.rs`.
+3. **3, end to end:** the Section 11 examples and problems, including the two programs, as integration tests. Done, in `tests/handbook_m4.rs` and `tests/handbook_complex_programs.rs`, with the Advanced Functions Handbook applications that need no matrices, SOLVE or ∫ (nth roots, Newton's method for complex roots). The matrix storage, contour-integral and complex-potential applications wait for Milestones 5 and 6.
 
 Milestone 3 steps (done):
 1. **1a, instruction set:** every programming instruction as an `Op`, its parsing, keycode listing and size in bytes. Done.
@@ -60,18 +60,18 @@ crates/hp15c-core/src/
   flags.rs      flags 0–9 (8 complex, 9 overflow)
   display.rs    FIX/SCI/ENG text, annunciators, RND rounding
   error.rs      HP errors 0–11
-  math/         sci.rs, conv.rs, prob.rs, stats.rs: pure functions of Real
+  math/         sci.rs, conv.rs, prob.rs, stats.rs: pure functions of Real;
+                complex.rs: the complex functions
 crates/hp15c-core/tests/
   common/mod.rs        assert_display / assert_stack helpers
-  handbook_m1.rs, handbook_m2.rs, handbook_m3.rs, handbook_programs.rs, program_files.rs
+  handbook_m1.rs, handbook_m2.rs, handbook_m3.rs, handbook_m4.rs,
+  handbook_programs.rs, handbook_complex_programs.rs, program_files.rs
 ```
 
 Tests press keys by mnemonic, for example `calc.press_keys("9 ENTER 4 - 6 *")`. Mnemonics name the physical key by its primary label (`sqrt ex 10x yx 1/x CHS / SST GTO SIN COS TAN EEX * R/S GSB RDN x<>y BSP ENTER - ON f g STO RCL . S+ +` and the digits). Multi-digit numbers are separate keys: `1 0`, not `10`.
 
 ## Remaining milestones
 
-3. **Programming:** P/R mode and line editing, SST and BST, labels 0–9, .0–.9 and A–E, GTO, GSB and RTN (7 return levels), the 8 + 4 conditional tests, SF, CF and F?, ISG and DSE, register I and (i) indirection, PSE, R/S, USER mode, DIM (i) and the 64-register memory pool (7 program lines per register; Error 10 when it runs out), GTO CHS nnn. Program lines are stored `Op`s; their keycode listing (`001-42,21,11`) is derived from the `Op`. Execution is non-blocking: `step(max_ops) -> RunState`. End-to-end check: enter and run a Handbook program.
-4. **Complex numbers:** flag 8, the imaginary stack (5 registers from the pool), Re⇄Im, the I key, and complex versions of the arithmetic and scientific functions. The `math` functions take `Real` only, so complex versions sit beside them.
 5. **Matrices:** DIM A–E, descriptors, STO and RCL of elements (USER-mode auto-increment), RESULT, arithmetic, inverse, determinant, transpose, norms, MATRIX 0–9.
 6. **SOLVE and ∫:** these run the user's function through the program executor. Nesting one inside itself is Error 7; no root found is Error 8.
 
