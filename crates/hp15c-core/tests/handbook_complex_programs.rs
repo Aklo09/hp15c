@@ -4,14 +4,13 @@
 //! numbers are the printed ones.
 //!
 //! Applications left out, with the feature each needs:
-//! - Storing and recalling complex numbers using a matrix (pp. 65-66): matrices.
 //! - Contour integrals (pp. 73-76): the integral, f ∫.
 //! - Complex potentials (pp. 76-81): matrices and SOLVE.
 
 mod common;
 
 use common::{assert_display, assert_parts, key_in_program, run_to_stop};
-use hp15c_core::Calculator;
+use hp15c_core::{Calculator, MatrixName};
 
 /// Problem 2, p. 136: the linear fractional transformation w = (2z + 1) / (5z + 3), for
 /// z = 1 + 2i, gives 0.3902 + 0.0122i. R/S stops with the real part showing and the
@@ -350,4 +349,78 @@ fn re_im_twice_activates_complex_mode() {
     assert_eq!(c.z().to_f64(), 2.0);
     assert_display(&mut c, "g SIN", "1.5708");
     assert_parts(&mut c, "1.5708", "-1.5239");
+}
+
+/// Advanced Functions Handbook, storing and recalling complex numbers using a matrix
+/// (pp. 65-66): "Store" (D) writes a + ib into a row of matrix C, "Recall" (E) reads it
+/// back, both by an index k from the stack. The example stores 2 + 3i and 7 + 4i in a 5 x 2
+/// matrix C, recalls both and adds them.
+#[test]
+fn storing_and_recalling_complex_numbers_using_a_matrix() {
+    let mut c = Calculator::new();
+    key_in_program(
+        &mut c,
+        &[
+            // "Store": k in X, a + ib below it.
+            ("f SST yx", "42,21,14"),
+            ("f CHS 1", "42,16, 1"),
+            ("STO 0", "44  0"),
+            ("RDN", "33"),
+            ("0", "0"),
+            ("+", "40"),
+            ("f RCL STO 10x f RCL", "u44 13"),
+            ("f -", "42 30"),
+            ("STO 10x", "44 13"),
+            ("f -", "42 30"),
+            ("g GSB", "43 32"),
+            // "Recall": k in X; the result is a + ib.
+            ("f SST 1/x", "42,21,15"),
+            ("STO 0", "44  0"),
+            ("g BSP", "43 35"),
+            ("2", "2"),
+            ("STO 1", "44  1"),
+            ("RDN", "33"),
+            ("0", "0"),
+            ("+", "40"),
+            ("RCL 10x", "45 13"),
+            ("f -", "42 30"),
+            ("f 5 1", "42, 5, 1"),
+            ("g BSP", "43 35"),
+            ("RCL 10x", "45 13"),
+            ("g GSB", "43 32"),
+        ],
+    );
+    assert_eq!(c.program_lines().len(), 25);
+
+    // C is 5 x 2, so it holds five complex numbers.
+    assert_display(&mut c, "5 ENTER 2 f SIN 10x", "2.0000");
+    assert_display(&mut c, "2 ENTER 3 f TAN", "2.0000");
+    c.press_keys("1 f yx").unwrap();
+    run_to_stop(&mut c);
+    assert_eq!(c.display().text, "2.0000");
+    assert_display(&mut c, "7 ENTER 4 f TAN", "7.0000");
+    c.press_keys("2 f yx").unwrap();
+    run_to_stop(&mut c);
+    assert_eq!(c.display().text, "7.0000");
+    // Both stores are in place: row k holds Re and Im.
+    let element = |c: &Calculator, i: usize| c.matrix(MatrixName::C).elements()[i].to_f64();
+    assert_eq!([0, 1, 2, 3].map(|i| element(&c, i)), [2.0, 3.0, 7.0, 4.0]);
+    c.press_keys("1 f 1/x").unwrap();
+    run_to_stop(&mut c);
+    assert_parts(&mut c, "2.0000", "3.0000");
+    c.press_keys("2 f 1/x").unwrap();
+    run_to_stop(&mut c);
+    assert_parts(&mut c, "7.0000", "4.0000");
+    assert_display(&mut c, "+", "9.0000");
+    assert_parts(&mut c, "9.0000", "7.0000");
+
+    // An index past the matrix is Error 3 and the stack is ready for another try: after
+    // the error, the same number is stored with a valid index.
+    c.press_keys("5 ENTER 6 f TAN 6 f yx").unwrap();
+    run_to_stop(&mut c);
+    assert_eq!(c.display().text, "Error 3");
+    c.press_keys("ON").unwrap();
+    c.press_keys("3 f yx").unwrap();
+    run_to_stop(&mut c);
+    assert_eq!([4, 5].map(|i| element(&c, i)), [5.0, 6.0]);
 }

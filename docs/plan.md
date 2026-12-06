@@ -8,7 +8,7 @@
 | 2. Scientific functions | Merged into `main` (PR #1) |
 | 3. Programming | Merged into `main` (PR #2) |
 | 4. Complex numbers | Merged into `main` (PR #3) |
-| 5. Matrices | In progress on branch `matrices`: steps 1a, 1b, 2 and 3 done; next is step 4 |
+| 5. Matrices | Done on branch `matrices` (steps 1a to 4); not yet merged into `main` |
 | 6. SOLVE and ∫ | Not started |
 
 Milestone 5 steps (Owner's Handbook Section 12, pp. 138–179, and Appendix C; Advanced Functions Handbook Section 4, pp. 82–99):
@@ -16,12 +16,12 @@ Milestone 5 steps (Owner's Handbook Section 12, pp. 138–179, and Appendix C; A
 2. **1b, matrix elements:** STO and RCL A–E through R0 and R1, STO g and RCL g through Y and X, USER-mode auto-increment (and the `u` program lines that skip after the last element), register arithmetic, x⇄, ISG and DSE on elements, and descriptors in I: (i), DIM I, RCL DIM I, GTO I and GSB I. Done.
 3. **2, matrix operations:** + − × ÷ with matrices and scalars, CHS, 1/x (inverse), MATRIX 4–9 (transpose, YᵀX, residual, row norm, Frobenius norm, determinant), LU form and AX = B, Error 11, and the stack and LASTx rules for matrix results. Done: the operations are in `matrix_ops.rs`, the arithmetic in `math/linalg.rs`.
 4. **3, complex matrices:** Py,x and Cy,x on descriptors (ZC to ZP and back) and MATRIX 2 and 3 (ZP to Z̃ and back). Done, in `matrix_ops.rs` and `math/linalg.rs`.
-5. **4, end to end:** the Section 12 examples and the Advanced Functions Handbook Section 4 applications that need no SOLVE or ∫, as integration tests.
+5. **4, end to end:** the Section 12 examples and the Advanced Functions Handbook Section 4 applications that need no SOLVE or ∫, as integration tests. Done: the Section 12 examples in `tests/handbook_m5.rs`, the Section 4 applications in `tests/handbook_matrix_programs.rs`, and the Section 3 matrix-storage program in `tests/handbook_complex_programs.rs`. Left for Milestone 6: Solving a System of Nonlinear Equations (needs ∫) and Complex Potentials (needs SOLVE).
 
 Milestone 4 steps (done; Owner's Handbook Section 11, pp. 120–137; Advanced Functions Handbook Section 3, pp. 56–64):
 1. **1, complex mode and stack:** flag 8 and the imaginary stack (X, Y, Z, T and LASTx, five registers from the pool, Error 10 when they are not free), the C annunciator, `f I` (keycode 42 25), `Re⇄Im` (42 30), `f (i)` to show the imaginary part, the rule that a new number zeroes imaginary X (except after ← and CLx), the stack operations on both stacks, and the real-only operations (CHS, CLx, ←, STO, RCL). Done.
 2. **2, complex functions:** + − × ÷ yˣ, √x x² LN LOG eˣ 10ˣ 1/x ABS, the trigonometric and hyperbolic functions and their inverses in radians, →P and →R in the angle mode, complex results from real arguments in complex mode (√−5, asin 2.404), the complex tests x=0, TEST 0, 5 and 6, and the principal branches of the Advanced Functions Handbook (pp. 59–62). Done, in `math/complex.rs`.
-3. **3, end to end:** the Section 11 examples and problems, including the two programs, as integration tests. Done, in `tests/handbook_m4.rs` and `tests/handbook_complex_programs.rs`, with the Advanced Functions Handbook applications that need no matrices, SOLVE or ∫ (nth roots, Newton's method for complex roots). The matrix storage, contour-integral and complex-potential applications wait for Milestones 5 and 6.
+3. **3, end to end:** the Section 11 examples and problems, including the two programs, as integration tests. Done, in `tests/handbook_m4.rs` and `tests/handbook_complex_programs.rs`, with the Advanced Functions Handbook applications that need no matrices, SOLVE or ∫ (nth roots, Newton's method for complex roots). The matrix-storage application was added in Milestone 5; the contour-integral and complex-potential applications wait for Milestone 6.
 
 Milestone 3 steps (done):
 1. **1a, instruction set:** every programming instruction as an `Op`, its parsing, keycode listing and size in bytes. Done.
