@@ -22,9 +22,12 @@
 //!   [`Op::Solve`]) finds a root of the function a subroutine computes: it runs the
 //!   subroutine through the same executor (the stack filled with x, a pending return
 //!   for each run, 5 pool registers while it works, Error 7 if nested), and the search
-//!   itself is in [`math::solve`]. A program can also be saved as text and loaded back
-//!   with [`Calculator::save_program`] and [`Calculator::load_program`], which the real
-//!   calculator cannot do.
+//!   itself is in [`math::solve`]. ∫ (`f ×` and a label, see [`Op::Integrate`])
+//!   integrates a subroutine the same way (23 pool registers, Error 7 if nested in
+//!   itself; a SOLVE can run inside it and it inside a SOLVE), with a Romberg method
+//!   in [`math::integrate`] whose uncertainty comes from the display format. A program
+//!   can also be saved as text and loaded back with [`Calculator::save_program`] and
+//!   [`Calculator::load_program`], which the real calculator cannot do.
 //! - **Complex numbers:** complex mode (flag 8) adds the imaginary stack, `I`, `Re⇄Im` and
 //!   `(i)`, and makes the arithmetic, the powers, the logarithms, the trigonometric and
 //!   hyperbolic functions and →P and →R work on complex numbers ([`math::complex`]).
@@ -77,11 +80,13 @@ pub use program::Program;
 pub use program_text::{ProgramTextError, ProgramTextErrorKind};
 pub use stack::ImaginaryStack;
 
+use display::DigitCount;
 use entry::Entry;
 #[cfg(feature = "serde")]
 use exec::Return;
-use exec::{ReturnStack, SolverRun};
+use exec::{IntegratorRun, ReturnStack, SolverRun};
 use flags::Flags;
+use math::integrate::{MAX_DIGITS, MIN_DIGITS};
 use math::prob::Rng;
 use math::stats::Sums;
 use matrix_ops::ComplexTransform;
@@ -138,6 +143,8 @@ pub struct Calculator {
     run: RunState,
     returns: ReturnStack,
     solver: Option<SolverRun>,
+    integrator: Option<IntegratorRun>,
+    digits: DigitCount,
     end_after_pause: bool,
 }
 
@@ -162,6 +169,8 @@ struct CalculatorRepr {
     run: RunState,
     returns: ReturnStack,
     solver: Option<SolverRun>,
+    integrator: Option<IntegratorRun>,
+    digits: DigitCount,
     end_after_pause: bool,
 }
 
@@ -186,43 +195,35 @@ impl TryFrom<CalculatorRepr> for Calculator {
         }
         let (dd, pp) = (v.memory.highest(), v.program.registers());
         let elements = v.matrices.count();
-        let held = memory::iteration_registers(v.solver.is_some());
+        let held = memory::iteration_registers(v.solver.is_some(), v.integrator.is_some());
         if memory::uncommitted_registers(dd, pp, complex, elements, held).is_none() {
             return Err(format!(
                 "data registers up to R{dd}, {pp} program registers, {elements} matrix \
-                 elements, the complex stack (when on) and the SOLVE in progress (when \
-                 there is one) do not fit in the pool"
+                 elements, the complex stack (when on) and the SOLVE or integration in \
+                 progress (when there is one) do not fit in the pool"
             ));
         }
         let entries = v.returns.entries();
-        let markers = entries.iter().filter(|r| **r == Return::Solver).count();
-        if markers != usize::from(v.solver.is_some()) {
+        check_iteration(
+            entries,
+            &v.program,
+            "SOLVE",
+            Return::Solver,
+            v.solver.as_ref().map(|run| (run.in_program, run.entry)),
+        )?;
+        check_iteration(
+            entries,
+            &v.program,
+            "integration",
+            Return::Integrator,
+            v.integrator.as_ref().map(|run| (run.in_program, run.entry)),
+        )?;
+        if !v.digits.matches(v.notation) {
             return Err(format!(
-                "{markers} solver markers on the return stack but a SOLVE is {}",
-                if v.solver.is_some() {
-                    "in progress"
-                } else {
-                    "not in progress"
-                }
+                "the integration digit count {} does not match the display format {:?}",
+                v.digits.get(),
+                v.notation
             ));
-        }
-        if let Some(run) = &v.solver {
-            let marker = entries.iter().rposition(|r| *r == Return::Solver);
-            let below = marker
-                .and_then(|i| i.checked_sub(1))
-                .and_then(|i| entries.get(i));
-            if run.in_program && !matches!(below, Some(Return::Line(_))) {
-                return Err(
-                    "a SOLVE run as a program line needs its return line under the marker"
-                        .to_string(),
-                );
-            }
-            if !matches!(v.program.line(run.entry), Some(Op::Label(_))) {
-                return Err(format!(
-                    "the SOLVE function starts at line {}, not a label",
-                    run.entry
-                ));
-            }
         }
         let last_return = v.program.len() + 1;
         if let Some(line) = entries.iter().find_map(|r| match r {
@@ -261,9 +262,53 @@ impl TryFrom<CalculatorRepr> for Calculator {
             run: v.run,
             returns: v.returns,
             solver: v.solver,
+            integrator: v.integrator,
+            digits: v.digits,
             end_after_pause: v.end_after_pause,
         })
     }
+}
+
+/// Checks that a SOLVE or ∫ in progress (`run` holds its `in_program` flag and entry line)
+/// agrees with the markers on the return stack: exactly one marker if there is one and
+/// none otherwise, a return line under it for a program line, and a label at the line
+/// where the function starts.
+#[cfg(feature = "serde")]
+fn check_iteration(
+    entries: &[Return],
+    program: &Program,
+    what: &str,
+    marker: Return,
+    run: Option<(bool, usize)>,
+) -> Result<(), String> {
+    let markers = entries.iter().filter(|r| **r == marker).count();
+    if markers != usize::from(run.is_some()) {
+        return Err(format!(
+            "{markers} {what} markers on the return stack but a {what} is {}",
+            if run.is_some() {
+                "in progress"
+            } else {
+                "not in progress"
+            }
+        ));
+    }
+    if let Some((in_program, entry)) = run {
+        let at = entries.iter().rposition(|r| *r == marker);
+        let below = at
+            .and_then(|i| i.checked_sub(1))
+            .and_then(|i| entries.get(i));
+        if in_program && !matches!(below, Some(Return::Line(_))) {
+            return Err(format!(
+                "a {what} run as a program line needs its return line under the marker"
+            ));
+        }
+        if !matches!(program.line(entry), Some(Op::Label(_))) {
+            return Err(format!(
+                "the {what} function starts at line {entry}, not a label"
+            ));
+        }
+    }
+    Ok(())
 }
 
 impl Calculator {
@@ -641,8 +686,8 @@ impl Calculator {
     /// Replaces program memory with the program in `text`, which is in the format
     /// described in [`program_text`].
     ///
-    /// Afterwards the current line is 000, the return stack is empty, a SOLVE in progress
-    /// is dropped and a running or paused program is stopped. P/R mode, USER mode, the
+    /// Afterwards the current line is 000, the return stack is empty, a SOLVE or ∫ in
+    /// progress is dropped and a running or paused program is stopped. P/R mode, USER mode, the
     /// registers, the stack and the flags are unchanged. See [`Calculator::save_program`]
     /// for an example.
     ///
@@ -670,7 +715,7 @@ impl Calculator {
     /// The memory allocation that MEM (`g RCL`) shows: the data registers, the free
     /// registers of the shared pool, and the registers and bytes program memory uses.
     /// Complex mode takes 5 registers out of the free ones, every matrix element takes
-    /// one, and a SOLVE in progress takes 5.
+    /// one, a SOLVE in progress takes 5, and a ∫ in progress takes 23 (also with a SOLVE).
     ///
     /// # Examples
     ///
@@ -802,6 +847,14 @@ impl Calculator {
         )
         .map(drop)
         .ok_or(Error::InsufficientMemory)
+    }
+
+    /// Selects FIX, SCI or ENG with the digit count `notation` holds, which ∫ then uses
+    /// as its digit count too.
+    fn set_notation(&mut self, notation: Notation) {
+        let (Notation::Fix(n) | Notation::Sci(n) | Notation::Eng(n)) = notation;
+        self.digits = DigitCount::new(i8::try_from(n).unwrap_or(MAX_DIGITS));
+        self.notation = notation;
     }
 
     /// Sets or clears flag `n`. Flag 8 also turns complex mode on or off; see
@@ -1002,13 +1055,19 @@ impl Calculator {
             Op::Matrix(f) => skip = self.matrix_function(f)?,
             Op::IndirectFormat(kind) => {
                 let i = self.memory.index_value().number()?.trunc();
-                let digits = if i.is_negative() {
-                    0
+                // Below 0 the display shows 0 digits, but ∫ counts down to -6 (p. 247).
+                let signed = if i.is_negative() {
+                    i.negated()
+                        .to_integer()
+                        .and_then(|n| i8::try_from(n.min(6)).ok())
+                        .map_or(MIN_DIGITS, |n| -n)
                 } else {
                     i.to_integer()
-                        .and_then(|n| u8::try_from(n.min(9)).ok())
-                        .unwrap_or(9)
+                        .and_then(|n| i8::try_from(n.min(9)).ok())
+                        .unwrap_or(MAX_DIGITS)
                 };
+                self.digits = DigitCount::new(signed);
+                let digits = u8::try_from(signed.max(0)).unwrap_or(0);
                 self.notation = match kind {
                     FormatKind::Fix => Notation::Fix(digits),
                     FormatKind::Sci => Notation::Sci(digits),
@@ -1049,6 +1108,7 @@ impl Calculator {
             | Op::Gto(_)
             | Op::Gsb(_)
             | Op::Solve(_)
+            | Op::Integrate(_)
             | Op::Rtn
             | Op::RunStop
             | Op::Pause
@@ -1056,9 +1116,9 @@ impl Calculator {
             Op::ClearReg => {
                 self.memory.clear();
             }
-            Op::Fix(n) => self.notation = Notation::Fix(n),
-            Op::Sci(n) => self.notation = Notation::Sci(n),
-            Op::Eng(n) => self.notation = Notation::Eng(n),
+            Op::Fix(n) => self.set_notation(Notation::Fix(n)),
+            Op::Sci(n) => self.set_notation(Notation::Sci(n)),
+            Op::Eng(n) => self.set_notation(Notation::Eng(n)),
             Op::SetAngle(mode) => self.angle = mode,
             Op::Monadic(MonadicFn::Reciprocal) if self.stack.x_value().as_matrix().is_some() => {
                 self.matrix_reciprocal()?;
@@ -1146,7 +1206,7 @@ impl Calculator {
     /// Handles an op in program mode: records a programmable one as a new line after the
     /// current line, and runs the editing keys. Neither the stack, the registers, the
     /// flags nor the stack-lift flag change. Changing a line, or moving with
-    /// `GTO CHS nnn`, empties the return stack and drops a SOLVE in progress. On error
+    /// `GTO CHS nnn`, empties the return stack and drops a SOLVE or ∫ in progress. On error
     /// nothing has changed.
     ///
     /// # Errors
@@ -1172,7 +1232,7 @@ impl Calculator {
             Op::MemoryStatus => self.show_memory = true,
             Op::UserMode => self.parser.toggle_user(),
             op if op.is_programmable() => {
-                // The edit drops a SOLVE in progress, so its registers do not count.
+                // The edit drops a SOLVE or ∫ in progress, so its registers do not count.
                 let pp = self.program.registers_with(usize::from(op.bytes()));
                 if memory::uncommitted_registers(
                     self.memory.highest(),

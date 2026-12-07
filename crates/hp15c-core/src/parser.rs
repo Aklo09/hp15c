@@ -109,6 +109,8 @@ enum Pending {
     Label { dot: bool },
     /// SOLVE waiting for a label A to E, 0 to 9 or `.n`; I is not accepted.
     Solve { dot: bool },
+    /// ∫ waiting for a label A to E, 0 to 9 or `.n`; I is not accepted.
+    Integrate { dot: bool },
     /// TEST waiting for its digit.
     Test,
     /// SF, CF or F? waiting for a flag number or I.
@@ -128,6 +130,7 @@ impl Pending {
             | Pending::Target { dot, .. }
             | Pending::Label { dot }
             | Pending::Solve { dot }
+            | Pending::Integrate { dot }
             | Pending::Register { dot, .. } => !dot,
             _ => true,
         }
@@ -184,7 +187,8 @@ fn follows_gold(pending: Pending, key: Key) -> bool {
 /// the row-and-column form from the stack (`STO g A`). While USER mode is on, a plain STO
 /// or RCL of a letter or `(i)` is the "User" form ([`Op::StoUser`], [`Op::RclUser`]).
 ///
-/// `f ÷` is SOLVE and waits for a label like GSB does (not I), in USER mode too.
+/// `f ÷` is SOLVE and `f ×` is ∫; both wait for a label like GSB does (not I), in USER
+/// mode too.
 ///
 /// The five keys √x, eˣ, 10ˣ, yˣ and 1/x are also the labels A to E. Outside USER mode
 /// `f` followed by one of them is `GSB A` to `GSB E` and the plain key is the function;
@@ -435,6 +439,15 @@ impl Parser {
                 }
                 None
             }
+            Pending::Integrate { dot } => {
+                if let Some(label) = label_of(key, dot) {
+                    return Some(Op::Integrate(label));
+                }
+                if key == Key::Dot && !dot {
+                    self.pending = Some(Pending::Integrate { dot: true });
+                }
+                None
+            }
             Pending::Test => Some(Op::Test(test_of(key.digit()?)?)),
             Pending::Flag(kind) => {
                 let flag = if key == Key::Tan {
@@ -527,6 +540,7 @@ impl Parser {
             Key::Cos => return Some(Op::ShowImaginary),
             Key::Subtract => return Some(Op::SwapReIm),
             Key::Divide => Pending::Solve { dot: false },
+            Key::Multiply => Pending::Integrate { dot: false },
             Key::D4 => Pending::Register {
                 kind: RegisterKind::Exchange,
                 dot: false,
@@ -768,8 +782,8 @@ mod tests {
     fn prefixes_switch_and_cancel() {
         assert_eq!(run(&[Key::F, Key::G, Key::Enter]), vec![Op::LastX]);
         assert_eq!(run(&[Key::G, Key::F, Key::D7, Key::D2]), vec![Op::Fix(2)]);
-        // An unknown shifted key is ignored and clears the prefix.
-        assert_eq!(run(&[Key::F, Key::Multiply, Key::Enter]), vec![Op::Enter]);
+        // ON ends the prefix without doing anything.
+        assert_eq!(run(&[Key::F, Key::On, Key::Enter]), vec![Op::Enter]);
         // An invalid argument cancels the pending STO and is not executed.
         assert_eq!(
             run(&[Key::Sto, Key::F, Key::D1, Key::D2]),
@@ -1483,6 +1497,71 @@ mod tests {
         assert_eq!(
             p.feed(Key::Sqrt),
             Some(Op::Solve(Label::letter(0).unwrap()))
+        );
+        assert!(p.user_mode());
+    }
+
+    #[test]
+    fn integrate_waits_for_a_label() {
+        let integrate = |n: u8| Op::Integrate(Label::from_index(n).unwrap());
+        assert_eq!(run(&[Key::F, Key::Multiply, Key::D0]), vec![integrate(0)]);
+        assert_eq!(run(&[Key::F, Key::Multiply, Key::D9]), vec![integrate(9)]);
+        assert_eq!(
+            run(&[Key::F, Key::Multiply, Key::Dot, Key::D2]),
+            vec![integrate(12)]
+        );
+        for (i, k) in SQRT_KEYS.into_iter().enumerate() {
+            let want = integrate(20 + u8::try_from(i).unwrap());
+            assert_eq!(run(&[Key::F, Key::Multiply, k]), vec![want]);
+            // The f of an abbreviated sequence is ignored.
+            assert_eq!(run(&[Key::F, Key::Multiply, Key::F, k]), vec![want]);
+        }
+        // The plain multiply key is unchanged, and so is g ×.
+        assert_eq!(run(&[Key::Multiply]), vec![Op::Arith(ArithOp::Mul)]);
+        assert_eq!(run(&[Key::G, Key::Multiply]), vec![Op::Test(Test::XEqZero)]);
+    }
+
+    #[test]
+    fn integrate_cancels_on_a_key_that_is_not_a_label() {
+        // I is not accepted; the key cancels ∫ and is ignored.
+        for key in [Key::Tan, Key::Cos, Key::Chs] {
+            assert_eq!(
+                run(&[Key::F, Key::Multiply, key, Key::D1]),
+                vec![Op::Digit(1)]
+            );
+        }
+        assert_eq!(
+            run(&[Key::F, Key::Multiply, Key::F, Key::Tan, Key::D1]),
+            vec![Op::Digit(1)]
+        );
+        assert_eq!(
+            run(&[Key::F, Key::Multiply, Key::F, Key::D1, Key::D2]),
+            vec![Op::Digit(2)]
+        );
+        assert_eq!(run(&[Key::F, Key::Multiply, Key::Dot, Key::Dot]), vec![]);
+        assert_eq!(
+            run(&[Key::F, Key::Multiply, Key::Dot, Key::F, Key::D2]),
+            vec![Op::Digit(2)]
+        );
+        let mut p = Parser::default();
+        p.feed(Key::F);
+        p.feed(Key::Multiply);
+        p.feed(Key::F);
+        assert!(p.awaiting_gold_argument());
+        p.feed(Key::On);
+        assert!(p.is_idle());
+    }
+
+    #[test]
+    fn integrate_in_user_mode_is_still_f_multiply() {
+        let mut p = Parser::default();
+        p.toggle_user();
+        assert_eq!(p.feed(Key::F), None);
+        assert_eq!(p.feed(Key::Multiply), None);
+        // In USER mode the unshifted A key is the label call, but ∫ A is the same key.
+        assert_eq!(
+            p.feed(Key::Sqrt),
+            Some(Op::Integrate(Label::letter(0).unwrap()))
         );
         assert!(p.user_mode());
     }

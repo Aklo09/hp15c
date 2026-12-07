@@ -7,6 +7,7 @@
 
 pub mod complex;
 pub mod conv;
+pub mod integrate;
 pub mod linalg;
 pub mod prob;
 pub mod sci;
