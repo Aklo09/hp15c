@@ -1,5 +1,6 @@
 //! What the calculator's display shows: text, blinking and annunciators.
 
+use crate::math::integrate::{MAX_DIGITS, MIN_DIGITS};
 use crate::matrix::MatrixName;
 use crate::number::Real;
 use crate::op::Op;
@@ -20,6 +21,60 @@ impl Default for Notation {
     /// `FIX 4`.
     fn default() -> Self {
         Notation::Fix(4)
+    }
+}
+
+/// The signed digit count n that the uncertainty of ∫ uses, from
+/// [`MIN_DIGITS`](crate::math::integrate::MIN_DIGITS) (−6) to
+/// [`MAX_DIGITS`](crate::math::integrate::MAX_DIGITS) (9).
+///
+/// FIX, SCI and ENG with a digit n set it to n. With `I` they set it to the integer part of
+/// I limited to that range, while [`Notation`] keeps only 0 to 9 of it for the display, so
+/// `FIX I` with I = −3 shows like FIX 0 but counts as −3 (Owner's Handbook p. 247).
+///
+/// With the `serde` feature, deserializing fails for a count outside the range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "i8"))]
+pub(crate) struct DigitCount(i8);
+
+#[cfg(feature = "serde")]
+impl TryFrom<i8> for DigitCount {
+    type Error = String;
+
+    fn try_from(n: i8) -> Result<Self, String> {
+        if (MIN_DIGITS..=MAX_DIGITS).contains(&n) {
+            Ok(DigitCount(n))
+        } else {
+            Err(format!("digit count {n}, not {MIN_DIGITS} to {MAX_DIGITS}"))
+        }
+    }
+}
+
+impl Default for DigitCount {
+    /// 4, as in the default `FIX 4`.
+    fn default() -> Self {
+        DigitCount(4)
+    }
+}
+
+impl DigitCount {
+    /// The count, limited to the supported range.
+    pub(crate) fn new(n: i8) -> DigitCount {
+        DigitCount(n.clamp(MIN_DIGITS, MAX_DIGITS))
+    }
+
+    /// The count n.
+    pub(crate) fn get(self) -> i8 {
+        self.0
+    }
+
+    /// Whether the count is consistent with the digits that `notation` shows: the same,
+    /// or below 0 when the display shows 0.
+    #[cfg(feature = "serde")]
+    pub(crate) fn matches(self, notation: Notation) -> bool {
+        let (Notation::Fix(n) | Notation::Sci(n) | Notation::Eng(n)) = notation;
+        self.0.max(0) == i8::try_from(n).unwrap_or(i8::MAX)
     }
 }
 

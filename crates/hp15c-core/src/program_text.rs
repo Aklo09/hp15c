@@ -320,6 +320,7 @@ pub fn mnemonic(op: Op) -> String {
         Op::Gto(t) => format!("GTO {}", target(t)),
         Op::Gsb(t) => format!("GSB {}", target(t)),
         Op::Solve(l) => format!("SOLVE {}", label(l)),
+        Op::Integrate(l) => format!("∫ {}", label(l)),
         Op::Rtn => "RTN".into(),
         Op::RunStop => "R/S".into(),
         Op::Pause => "PSE".into(),

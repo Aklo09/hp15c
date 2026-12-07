@@ -9,11 +9,11 @@
 | 3. Programming | Merged into `main` (PR #2) |
 | 4. Complex numbers | Merged into `main` (PR #3) |
 | 5. Matrices | Merged into `main` (PR #4) |
-| 6. SOLVE and ∫ | In progress on branch `solve-integrate`: step 1 (SOLVE) done |
+| 6. SOLVE and ∫ | In progress on branch `solve-integrate`: steps 1 (SOLVE) and 2 (∫) done |
 
 Milestone 6 steps (Owner's Handbook Sections 13 and 14, pp. 180–204, and Appendices C–E; Advanced Functions Handbook Sections 1 and 2, pp. 10–55, and p. 63):
 1. **1, SOLVE:** the instruction (`f ÷ label`, keycode `42,10,n`, two bytes); running the user's function through the executor, with the stack filled with x before each call; the root search; the results in X, Y, Z and T; Error 8 from the keyboard and the skip in a program; the single-estimate rule; Error 7 for SOLVE inside SOLVE; Error 10 when 5 pool registers are not free; the pending returns it uses; R/S halting and resuming it; complex mode using the real stack only. Tested with the examples of Section 13 and Appendix D, in `tests/handbook_m6.rs`. Done: the search is in `math/solve.rs`, its driving in `exec.rs`.
-2. **2, ∫:** the instruction (`f ×`, keycode `42,20,n`); a Romberg method on the substitution x = 3u/2 − u³/2 with 13-digit sums (AFH pp. 40–41); the uncertainty from the display format (FIX absolute, SCI and ENG relative, n from I down to −6); X, Y, Z and T after it (integral, uncertainty, upper and lower limit); the current approximation in LASTx; Error 7 for ∫ inside ∫; ∫ inside SOLVE's function and SOLVE inside ∫'s both work (pp. 193 and 203); Error 10 when 23 pool registers are not free, for ∫ alone or with SOLVE. Tested with the examples of Section 14 and Appendix E.
+2. **2, ∫:** the instruction (`f ×`, keycode `42,20,n`); a Romberg method on the substitution x = 3u/2 − u³/2 (AFH pp. 40–41); the uncertainty from the display format (FIX absolute, SCI and ENG relative, n from I down to −6); X, Y, Z and T after it (integral, uncertainty, upper and lower limit); the current approximation in LASTx; Error 7 for ∫ inside ∫; ∫ inside SOLVE's function and SOLVE inside ∫'s both work (pp. 193 and 203); Error 10 when 23 pool registers are not free, for ∫ alone or with SOLVE. Tested with the examples of Section 14 and Appendix E. Done: the method in `math/integrate.rs` is fitted to 16 runs measured on a real HP-15C (`docs/measurements.md`).
 3. **3, end to end:** the applications of AFH Sections 1 and 2, and the three applications left waiting: Solving a System of Nonlinear Equations (AFH Section 4), Contour Integrals and Complex Potentials (AFH Section 3).
 
 The root search and the integration follow the Handbooks' descriptions, not HP's ROM, so roots and integrals match the Handbooks to the digits they show, while values that depend on the exact search path (the x left after Error 8, the "previous estimate" in Y, a root found inside a tolerance band, the digits of an uncertainty) may differ. Tests assert those through the property the Handbook describes instead.
@@ -68,7 +68,7 @@ crates/hp15c-core/src/
   entry.rs      digit entry (digits, ., EEX, CHS, ←)
   stack.rs      X Y Z T, LASTx, stack lift
   program.rs    program memory: the lines, the current line, editing, label search
-  exec.rs       running programs: RunState, step(), the return stack, driving SOLVE
+  exec.rs       running programs: RunState, step(), the return stack, driving SOLVE and ∫
   program_text.rs  saving and loading programs as text, mnemonics
   matrix.rs     matrices A–E, descriptors and the Value type
   matrix_ops.rs the matrix operations: + − × ÷, 1/x, CHS, MATRIX 2–9, Py,x, Cy,x
@@ -78,7 +78,7 @@ crates/hp15c-core/src/
   error.rs      HP errors 0–11
   math/         sci.rs, conv.rs, prob.rs, stats.rs: pure functions of Real;
                 complex.rs: the complex functions; linalg.rs: matrix arithmetic;
-                solve.rs: the SOLVE search
+                solve.rs: the SOLVE search; integrate.rs: the ∫ method
 crates/hp15c-core/tests/
   common/mod.rs        assert_display / assert_stack helpers
   handbook_m1.rs, handbook_m2.rs, handbook_m3.rs, handbook_m4.rs,

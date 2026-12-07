@@ -1,15 +1,16 @@
-//! SOLVE (`f ÷` label): the examples of Section 13 and Appendix D of the HP-15C Owner's
-//! Handbook, and the rules of running SOLVE from the keyboard and from a program. Page
-//! numbers are the printed ones.
+//! SOLVE (`f ÷` label) and ∫ (`f ×` label): the examples of Sections 13 and 14 and of
+//! Appendices D and E of the HP-15C Owner's Handbook, and the rules of running them from
+//! the keyboard and from a program. Page numbers are the printed ones.
 //!
-//! The root search is not the HP-15C's own, so the tests assert what the Handbook promises
-//! of a result (the root to the digits shown, f(root) shown as zero, Error 8 and the
-//! kind of place it stops at) and not the path of the estimates.
+//! The root search and the integration are not the HP-15C's own, so the tests assert what
+//! the Handbook promises of a result (the root or integral to the digits shown, f(root)
+//! shown as zero, Error 8 and the kind of place it stops at, an uncertainty of the size
+//! the Handbook prints and an actual error below it) and not the path of the estimates.
 
 mod common;
 
 use common::{assert_display, key_in_program, run_to_stop};
-use hp15c_core::{Calculator, Op, RunState};
+use hp15c_core::{Calculator, Notation, Op, RunState};
 
 type Lines<'a> = &'a [(&'a str, &'a str)];
 
@@ -1058,4 +1059,1128 @@ fn listing_and_program_text() {
     for bad in ["001-42,10,25", "001-42,10", "001-42,10,16"] {
         assert!(Calculator::new().load_program(bad).is_err(), "{bad}");
     }
+}
+
+// ---------------------------------------------------------------------------------------
+// ∫ (`f ×` label)
+// ---------------------------------------------------------------------------------------
+
+/// Page 195: cos (sin θ), the routine at label 0.
+const COS_SIN: Lines = &[
+    ("f SST 0", "42,21, 0"),
+    ("SIN", "23"),
+    ("COS", "24"),
+    ("g GSB", "43 32"),
+];
+
+/// Pages 197-198: cos (θ − sin θ), the routine at label 1.
+const COS_THETA_MINUS_SIN: Lines = &[
+    ("f SST 1", "42,21, 1"),
+    ("SIN", "23"),
+    ("-", "30"),
+    ("COS", "24"),
+    ("g GSB", "43 32"),
+];
+
+/// Page 199: (sin x) / x, the routine at label .2.
+const SINC: Lines = &[
+    ("f SST . 2", "42,21,.2"),
+    ("SIN", "23"),
+    ("x<>y", "34"),
+    ("/", "10"),
+    ("g GSB", "43 32"),
+];
+
+/// Page 242: cos (4θ − sin θ), the routine at label 0.
+const J4_INTEGRAND: Lines = &[
+    ("f SST 0", "42,21, 0"),
+    ("4", "4"),
+    ("*", "20"),
+    ("x<>y", "34"),
+    ("SIN", "23"),
+    ("-", "30"),
+    ("COS", "24"),
+    ("g GSB", "43 32"),
+];
+
+/// f(x) = x at label 1: nothing between the label and the return, so the x that the
+/// integrator leaves in X is the function value.
+const IDENTITY: Lines = &[("f SST 1", "42,21, 1"), ("g GSB", "43 32")];
+
+/// The value of the integral ∫₀^π cos (θ − sin θ) dθ = π J1(1) to 8 decimals (p. 203).
+const J1_TIMES_PI: f64 = 1.38245969;
+
+/// ∫₀^π cos (4θ − sin θ) dθ = π J4(1) from the Bessel series; the Handbook gives
+/// 7.7805E−3 (p. 243).
+const J4_TIMES_PI: f64 = 7.780_590_775e-3;
+
+/// Keys that put a = 0 in Y, b = π in X and select Radians.
+const ZERO_TO_PI_RADIANS: &str = "0 ENTER g EEX g 8";
+
+/// Runs the ∫ that `keys` start and returns the integral and its uncertainty.
+#[track_caller]
+fn integral(c: &mut Calculator, keys: &str) -> (f64, f64) {
+    let shown = run(c, keys);
+    assert!(!shown.starts_with("Error"), "{keys}: {shown}");
+    (c.x().to_f64(), c.y().to_f64())
+}
+
+/// Pages 195-198: J0(1) and J1(1) as integrals over 0 to π, in Radians mode and FIX 4,
+/// then divided by π.
+#[test]
+fn bessel_integrals_pp196_198() {
+    let mut c = with(&[COS_SIN, COS_THETA_MINUS_SIN]);
+    assert_display(&mut c, ZERO_TO_PI_RADIANS, "3.1416");
+    // Page 196: 2.4040. The value is 2.404005432, which an original HP-15C also returns
+    // (docs/measurements.md runs 2, 3, 10 and 12); the exact integral is 2.40393943.
+    assert_eq!(run(&mut c, "f * 0"), "2.4040");
+    assert_close(c.x().to_f64(), 2.404_005_432, 1e-8, "J0(1) × π");
+    assert_display(&mut c, "g EEX /", "0.7652");
+    c.press_keys(ZERO_TO_PI_RADIANS).unwrap();
+    assert_eq!(run(&mut c, "f * 1"), "1.3825");
+    assert_display(&mut c, "g EEX /", "0.4401");
+}
+
+/// Page 199: Si(2). The function divides by x, so Error 0 would show if the integrator
+/// sampled the lower limit 0.
+#[test]
+fn sine_integral_does_not_sample_the_limit_p199() {
+    let mut c = with(&[SINC]);
+    assert_display(&mut c, "0 ENTER 2 g 8", "2.0000");
+    assert_eq!(run(&mut c, "f * . 2"), "1.6054");
+    // Si(2) = 1.6054129768; the FIX 4 uncertainty is 1E-4, and the error is well inside it.
+    assert_close(c.x().to_f64(), 1.605_412_977, 1e-4, "Si(2)");
+}
+
+/// Pages 201-203: the integral and its uncertainty in SCI 2 and SCI 4, the limits left in
+/// Z and T, and the actual error below the uncertainty.
+#[test]
+fn uncertainty_follows_the_display_format_pp201_203() {
+    let mut c = with(&[COS_THETA_MINUS_SIN]);
+    c.press_keys(ZERO_TO_PI_RADIANS).unwrap();
+    c.press_keys("f 8 2").unwrap();
+    // Page 201: 1.38 00.
+    assert_eq!(run(&mut c, "f * 1"), "1.38 00");
+    let (i2, u2) = (c.x().to_f64(), c.y().to_f64());
+    // Z holds the upper limit π (to 10 digits) and T the lower limit 0.
+    assert_close(c.z().to_f64(), std::f64::consts::PI, 1e-9, "Z");
+    assert_eq!(c.t().to_f64(), 0.0);
+    // The Handbook prints 1.88E-03.
+    assert!(u2 > 1.88e-3 / 3.0 && u2 < 1.88e-3 * 3.0, "{u2}");
+    // Page 203: the actual error is below the uncertainty.
+    assert!((i2 - J1_TIMES_PI).abs() < u2, "{i2} ± {u2}");
+
+    // Page 202: R↓ R↓ brings the limits back, and the second run needs no new keying.
+    c.press_keys("f 8 4 RDN RDN").unwrap();
+    assert_close(
+        c.x().to_f64(),
+        std::f64::consts::PI,
+        1e-9,
+        "the upper limit",
+    );
+    assert_eq!(c.y().to_f64(), 0.0);
+    assert_eq!([c.z().to_f64(), c.t().to_f64()], [i2, u2]);
+    assert_eq!(run(&mut c, "f * 1"), "1.3825 00");
+    let (i4, u4) = (c.x().to_f64(), c.y().to_f64());
+    // The Handbook prints 1.7091E-05.
+    assert!(u4 > 1.7091e-5 / 3.0 && u4 < 1.7091e-5 * 3.0, "{u4}");
+    assert!((i4 - J1_TIMES_PI).abs() < u4, "{i4} ± {u4}");
+    // Page 202: about a hundredth as large.
+    assert!((50.0..200.0).contains(&(u2 / u4)), "{u2} / {u4}");
+}
+
+/// Appendix E pp. 242-245: ∫₀^π cos (4θ − sin θ) dθ. The Handbook prints 7.785820888E-3 in
+/// SCI 2 and in SCI 3 (the same ten digits), 1.45E-3 and 1.448E-4 for the uncertainties,
+/// and 7.7807E-3 in SCI 4, which takes about twice as long as SCI 2.
+#[test]
+fn j4_integral_pp242_245() {
+    let mut c = with(&[J4_INTEGRAND]);
+    c.press_keys(ZERO_TO_PI_RADIANS).unwrap();
+    c.press_keys("f 8 2").unwrap();
+    let (i2, u2) = integral(&mut c, "f * 0");
+    assert_eq!(c.display().text, "7.79 -03");
+    // The ten digits of the Handbook, to 4E-10.
+    assert_close(i2, 7.785_820_888e-3, 1e-9, "I in SCI 2");
+    assert!((i2 - J4_TIMES_PI).abs() < u2, "{i2} ± {u2}");
+    assert!(u2 > 1.44e-3 && u2 < 1.46e-3, "{u2}");
+    let runs2 = {
+        let mut c = with(&[J4_INTEGRAND]);
+        c.press_keys(ZERO_TO_PI_RADIANS).unwrap();
+        c.press_keys("f 8 2").unwrap();
+        count_runs(&mut c, "f * 0", 1)
+    };
+
+    // SCI 3: the same integral to ten digits, a tenth of the uncertainty, no more samples.
+    c.press_keys("f 8 3 RDN RDN").unwrap();
+    let (i3, u3) = integral(&mut c, "f * 0");
+    assert_eq!(i3, i2);
+    assert_close(u3, 1.448e-4, 1e-7, "Y in SCI 3");
+    let runs3 = {
+        let mut c = with(&[J4_INTEGRAND]);
+        c.press_keys(ZERO_TO_PI_RADIANS).unwrap();
+        c.press_keys("f 8 3").unwrap();
+        count_runs(&mut c, "f * 0", 1)
+    };
+    assert_eq!(runs3, runs2);
+
+    c.press_keys("f 8 4 RDN RDN").unwrap();
+    let (i4, u4) = integral(&mut c, "f * 0");
+    assert_eq!(c.display().text, "7.7807 -03");
+    assert!((i4 - J4_TIMES_PI).abs() < u4, "{i4} ± {u4}");
+    // The error is smaller than in SCI 2, as the Handbook shows (5.3E-6 and 2E-7).
+    assert!((i4 - J4_TIMES_PI).abs() < (i2 - J4_TIMES_PI).abs());
+    let runs4 = {
+        let mut c = with(&[J4_INTEGRAND]);
+        c.press_keys(ZERO_TO_PI_RADIANS).unwrap();
+        c.press_keys("f 8 4").unwrap();
+        count_runs(&mut c, "f * 0", 1)
+    };
+    // About twice as long.
+    assert_eq!((runs2, runs4), (31, 63));
+}
+
+/// Page 197: the stack holds x in X, Y, Z and T when the function starts, so the routine
+/// can use it without recalling it: + + + gives 4x, and ∫₀² 4x dx = 8.
+#[test]
+fn the_function_sees_x_in_every_register_p197() {
+    let sum_of_stack: Lines = &[
+        ("f SST 1", "42,21, 1"),
+        ("+", "40"),
+        ("+", "40"),
+        ("+", "40"),
+        ("g GSB", "43 32"),
+    ];
+    let mut c = with(&[sum_of_stack]);
+    assert_eq!(run(&mut c, "0 ENTER 2 f * 1"), "8.0000");
+}
+
+/// Page 202: after an integral X is the integral, Y its uncertainty, Z the upper and T
+/// the lower limit; stack lift is enabled, so a number keyed next lifts the stack.
+#[test]
+fn stack_after_the_integral_p202() {
+    let mut c = with(&[IDENTITY]);
+    c.press_keys("1 ENTER 3").unwrap();
+    assert_eq!(run(&mut c, "f * 1"), "4.0000");
+    assert_eq!(c.run_state(), RunState::Stopped);
+    assert_eq!(c.current_line(), 0);
+    let (y, z, t) = (c.y().to_f64(), c.z().to_f64(), c.t().to_f64());
+    assert!(y > 0.0 && y < 1e-3, "{y}");
+    assert_eq!([z, t], [3.0, 1.0]);
+    // LASTx holds the integral (p. 257).
+    assert_eq!(c.last_x().to_f64(), 4.0);
+    c.press_keys("7").unwrap();
+    assert_eq!(stack(&c), [7.0, 4.0, y, 3.0]);
+}
+
+/// An integral with a = b has the value 0 and the uncertainty 0 without a sample (*not
+/// verified*); one with b below a is the negative of the one the other way round.
+#[test]
+fn equal_and_reversed_limits() {
+    // A line before the label would show if the program ran after the integral.
+    let mut c = with(&[&[("7", "7")], IDENTITY]);
+    c.press_keys("5 ENTER 5 f * 1").unwrap();
+    assert_eq!(c.run_state(), RunState::Stopped);
+    assert_eq!(c.current_line(), 0);
+    assert_eq!(c.step(100), RunState::Stopped);
+    assert_eq!(stack(&c), [0.0, 0.0, 5.0, 5.0]);
+    let mut c = with(&[IDENTITY]);
+    assert_eq!(count_runs(&mut c, "5 ENTER 5 f * 1", 1), 0);
+    assert_eq!(stack(&c), [0.0, 0.0, 5.0, 5.0]);
+    assert_eq!(c.last_x().to_f64(), 0.0);
+
+    let (forward, forward_u) = integral(&mut c, "0 ENTER 3 f * 1");
+    assert_eq!(forward, 4.5);
+    let (backward, backward_u) = integral(&mut c, "3 ENTER 0 f * 1");
+    assert_eq!(backward, -4.5);
+    assert_eq!(backward_u, forward_u);
+    assert_eq!([c.z().to_f64(), c.t().to_f64()], [0.0, 3.0]);
+    assert_eq!(c.display().text, "-4.5000");
+}
+
+/// Page 257: while the integral runs LASTx holds the current approximation, updated when
+/// the function returns, and at the end the integral. The function halts at its first
+/// line, before it changes anything.
+#[test]
+fn lastx_holds_the_current_approximation_p257() {
+    let halting: Lines = &[
+        ("f SST 0", "42,21, 0"),
+        ("R/S", "31"),
+        ("SIN", "23"),
+        ("COS", "24"),
+        ("g GSB", "43 32"),
+    ];
+    let mut c = with(&[halting]);
+    c.press_keys(ZERO_TO_PI_RADIANS).unwrap();
+    c.press_keys("f * 0").unwrap();
+    let mut seen = Vec::new();
+    loop {
+        run_to_stop(&mut c);
+        if c.current_line() == 0 {
+            break;
+        }
+        seen.push(c.last_x().to_f64());
+        assert!(seen.len() < 1000);
+        c.press_keys("R/S").unwrap();
+    }
+    // One sample in the first iteration, then 2, 4, ...: 15 samples in 4 iterations.
+    assert_eq!(seen.len(), 15);
+    assert_eq!(seen[0], 0.0);
+    let mut distinct = seen.clone();
+    distinct.dedup();
+    // 0 and the approximations of iterations 1 to 3: the approximation changes when an
+    // iteration is complete, so it is the same for every sample of the next one.
+    assert_eq!(distinct.len(), 4, "{distinct:?}");
+    assert_eq!(seen[1..3], [seen[1]; 2]);
+    assert_eq!(seen[3..7], [seen[3]; 4]);
+    assert_ne!(seen[1], seen[3]);
+    // The approximations improve: the last one is close to the result.
+    assert_close(*seen.last().unwrap(), 2.404_005_432, 1e-1, "last LASTx");
+    assert_eq!(c.last_x().to_f64(), c.x().to_f64());
+    assert_eq!(c.display().text, "2.4040");
+}
+
+/// Appendix E p. 257: R/S inside the function halts, and R/S resumes to the same result.
+#[test]
+fn run_stop_halts_and_resumes_the_integral_p257() {
+    let plain = {
+        let mut c = with(&[COS_SIN]);
+        c.press_keys(ZERO_TO_PI_RADIANS).unwrap();
+        (run(&mut c, "f * 0"), c.x().to_f64(), c.y().to_f64())
+    };
+    let halting: Lines = &[
+        ("f SST 0", "42,21, 0"),
+        ("R/S", "31"),
+        ("SIN", "23"),
+        ("COS", "24"),
+        ("g GSB", "43 32"),
+    ];
+    let mut c = with(&[halting]);
+    c.press_keys(ZERO_TO_PI_RADIANS).unwrap();
+    c.press_keys("f * 0").unwrap();
+    let mut halts = 0;
+    loop {
+        run_to_stop(&mut c);
+        if c.current_line() == 0 {
+            break;
+        }
+        // Halted inside the function with x in X, Y, Z and T.
+        let x = c.x().to_f64();
+        assert_eq!(stack(&c), [x, x, x, x]);
+        halts += 1;
+        c.press_keys("R/S").unwrap();
+        assert_eq!(c.run_state(), RunState::Running);
+    }
+    assert_eq!(halts, 15);
+    assert_eq!((c.display().text, c.x().to_f64(), c.y().to_f64()), plain);
+}
+
+/// SST on a ∫ line starts the integral and stops at the function's first line; SST through
+/// the function's RTN lets the integrator run, and the last SST ends as ∫ does.
+#[test]
+fn single_step_through_an_integral() {
+    let main: Lines = &[
+        ("f SST sqrt", "42,21,11"),
+        ("0", "0"),
+        ("ENTER", "36"),
+        ("1", "1"),
+        ("f * 1", "42,20, 1"),
+        ("STO 1", "44  1"),
+    ];
+    let mut c = with(&[main, IDENTITY]);
+    c.press_keys("GTO sqrt").unwrap();
+    for _ in 0..4 {
+        c.press_keys("SST").unwrap();
+        assert_eq!(c.run_state(), RunState::Stopped);
+    }
+    assert_eq!(c.current_line(), 5);
+    c.press_keys("SST").unwrap();
+    // The function starts at line 7 (LBL 1); the stack holds the first x, the middle.
+    assert_eq!(c.current_line(), 7);
+    assert_eq!(stack(&c), [0.5, 0.5, 0.5, 0.5]);
+    let mut runs = 1;
+    let mut steps = 0;
+    while c.current_line() != 6 {
+        let was_rtn = c.current_line() == 8;
+        c.press_keys("SST").unwrap();
+        steps += 1;
+        assert!(steps < 100, "the integral does not end");
+        if was_rtn && c.current_line() == 7 {
+            runs += 1;
+        }
+    }
+    // x is a polynomial in u: three iterations, 1 + 2 + 4 samples.
+    assert_eq!(runs, 7);
+    assert_eq!(c.x().to_f64(), 0.5);
+    assert_eq!(c.register_by_number(1).unwrap().to_f64(), 0.0);
+    c.press_keys("SST").unwrap();
+    assert_eq!(c.register_by_number(1).unwrap().to_f64(), 0.5);
+}
+
+/// Page 203: a ∫ in a program continues at the next line, with the results in X to T.
+#[test]
+fn integral_as_a_program_line_p203() {
+    let main: Lines = &[
+        ("f SST sqrt", "42,21,11"),
+        ("0", "0"),
+        ("ENTER", "36"),
+        ("3", "3"),
+        ("f * 1", "42,20, 1"),
+        ("STO 1", "44  1"),
+        ("x<>y", "34"),
+        ("STO 2", "44  2"),
+    ];
+    let mut c = with(&[main, IDENTITY]);
+    run(&mut c, "f sqrt");
+    assert_eq!(c.run_state(), RunState::Stopped);
+    // The lines after the ∫ ran: R1 is the integral and R2 its uncertainty.
+    assert_eq!(c.register_by_number(1).unwrap().to_f64(), 4.5);
+    let uncertainty = c.register_by_number(2).unwrap().to_f64();
+    assert!(uncertainty > 0.0 && uncertainty < 1e-3, "{uncertainty}");
+    assert_eq!(c.x().to_f64(), uncertainty);
+    assert_eq!([c.z().to_f64(), c.t().to_f64()], [3.0, 0.0]);
+}
+
+/// Page 203: ∫ cannot be used recursively. Error 7 for a ∫ line inside the function of a
+/// ∫, also when a SOLVE lies between them.
+#[test]
+fn integral_inside_an_integral_is_error_7_p203() {
+    let nested: Lines = &[
+        ("f SST 1", "42,21, 1"),
+        ("f * 2", "42,20, 2"),
+        ("g GSB", "43 32"),
+        ("f SST 2", "42,21, 2"),
+        ("g GSB", "43 32"),
+    ];
+    let mut c = with(&[nested]);
+    let free = c.memory_status().uncommitted_registers;
+    assert_eq!(run(&mut c, "0 ENTER 1 f * 1"), "Error 7");
+    assert_eq!(c.run_state(), RunState::Stopped);
+    // The program stops at the ∫ inside the function, and the ∫ is abandoned.
+    assert_eq!(c.current_line(), 2);
+    assert_eq!(c.memory_status().uncommitted_registers, free);
+    clear_error(&mut c, 7);
+    assert_eq!(run(&mut c, "0 ENTER 1 f * 1"), "Error 7");
+    clear_error(&mut c, 7);
+
+    // ∫ → function SOLVEs label 4 → whose function integrates again.
+    let through_a_solve: Lines = &[
+        ("f SST 1", "42,21, 1"),
+        ("f / 4", "42,10, 4"),
+        ("g GSB", "43 32"),
+        ("f SST 4", "42,21, 4"),
+        ("f * 1", "42,20, 1"),
+        ("g GSB", "43 32"),
+    ];
+    let mut c = with(&[through_a_solve]);
+    let free = c.memory_status().uncommitted_registers;
+    assert_eq!(run(&mut c, "0 ENTER 1 f * 1"), "Error 7");
+    assert_eq!(c.current_line(), 5);
+    assert_eq!(c.memory_status().uncommitted_registers, free);
+    clear_error(&mut c, 7);
+    // Nothing is left over: the returns are empty and a plain integral works.
+    let mut c = with(&[IDENTITY]);
+    assert_eq!(run(&mut c, "0 ENTER 2 f * 1"), "2.0000");
+}
+
+/// Page 193: a SOLVE can run inside the function of a ∫. The function r with r² = x is
+/// √x, and ∫₀⁴ √x dx = 16/3.
+#[test]
+fn solve_inside_the_function_of_an_integral_p193() {
+    let root_of_x: Lines = &[
+        ("f SST 1", "42,21, 1"),
+        ("STO 5", "44  5"),
+        ("1", "1"),
+        ("ENTER", "36"),
+        ("5", "5"),
+        ("f / 2", "42,10, 2"),
+        ("g GSB", "43 32"),
+        ("f SST 2", "42,21, 2"),
+        ("g sqrt", "43 11"),
+        ("RCL 5", "45  5"),
+        ("-", "30"),
+        ("g GSB", "43 32"),
+    ];
+    let mut c = with(&[root_of_x]);
+    assert_eq!(run(&mut c, "0 ENTER 4 f * 1"), "5.3333");
+    assert_close(c.x().to_f64(), 16.0 / 3.0, 5e-5, "∫ √x dx");
+    assert_eq!(c.run_state(), RunState::Stopped);
+    // Neither is left running.
+    let free = with(&[root_of_x]).memory_status().uncommitted_registers;
+    assert_eq!(c.memory_status().uncommitted_registers, free);
+}
+
+/// Page 193: a ∫ can run inside the function of a SOLVE. Solving ∫₀ᵇ x dx = 2 for b gives
+/// b = 2.
+#[test]
+fn integral_inside_the_function_of_a_solve_p193() {
+    let area_minus_two: Lines = &[
+        ("f SST 2", "42,21, 2"),
+        ("0", "0"),
+        ("x<>y", "34"),
+        ("f * 1", "42,20, 1"),
+        ("2", "2"),
+        ("-", "30"),
+        ("g GSB", "43 32"),
+    ];
+    let mut c = with(&[area_minus_two, IDENTITY]);
+    assert_eq!(run(&mut c, "1 ENTER 3 f / 2"), "2.0000");
+    assert_close(c.x().to_f64(), 2.0, 1e-8, "b");
+    // The same as a program line of the SOLVE.
+    let main: Lines = &[
+        ("f SST sqrt", "42,21,11"),
+        ("1", "1"),
+        ("ENTER", "36"),
+        ("3", "3"),
+        ("f / 2", "42,10, 2"),
+        ("g GSB", "43 32"),
+    ];
+    let mut c = with(&[main, area_minus_two, IDENTITY]);
+    assert_eq!(run(&mut c, "f sqrt"), "2.0000");
+}
+
+/// Page 204 and Appendix C: ∫ needs 23 pool registers, a SOLVE needs 5, and a ∫ inside a
+/// SOLVE (or a SOLVE inside a ∫) needs 23 together, not 28.
+#[test]
+fn integral_needs_23_registers_p204() {
+    let area_minus_two: Lines = &[
+        ("f SST 2", "42,21, 2"),
+        ("0", "0"),
+        ("x<>y", "34"),
+        ("f * 1", "42,20, 1"),
+        ("2", "2"),
+        ("-", "30"),
+        ("g GSB", "43 32"),
+    ];
+    let mut c = with(&[area_minus_two, IDENTITY]);
+    let program_registers = usize::from(c.memory_status().program_registers);
+    // Leave 22 free: R2 to R(dd) take dd - 1 of the 64, program memory the rest.
+    let dd = 43 - program_registers;
+    assert_display(&mut c, &dim_keys(dd), &format!("{dd}.0000"));
+    assert_eq!(c.memory_status().uncommitted_registers, 22);
+    // A ∫ alone.
+    assert_eq!(run(&mut c, "0 ENTER 2 f * 1"), "Error 10");
+    // Nothing changed: the limits are still there.
+    assert_eq!([c.x().to_f64(), c.y().to_f64()], [2.0, 0.0]);
+    clear_error(&mut c, 10);
+    // A SOLVE already holding 5 does not help: its function's ∫ is Error 10, and the
+    // SOLVE is dropped with it.
+    assert_eq!(run(&mut c, "1 ENTER 3 f / 2"), "Error 10");
+    assert_eq!(c.current_line(), 4);
+    assert_eq!(c.memory_status().uncommitted_registers, 22);
+    clear_error(&mut c, 10);
+    // One more register and both run.
+    c.press_keys(&dim_keys(dd - 1)).unwrap();
+    assert_eq!(c.memory_status().uncommitted_registers, 23);
+    assert_eq!(run(&mut c, "0 ENTER 2 f * 1"), "2.0000");
+    assert_eq!(run(&mut c, "1 ENTER 3 f / 2"), "2.0000");
+    // Both hold nothing once they have finished.
+    assert_eq!(c.memory_status().uncommitted_registers, 23);
+}
+
+/// Page 204 and Appendix C: a halted ∫ holds its 23 registers, together with a SOLVE it
+/// holds 23 and not 28, and every way of dropping the returns frees them.
+#[test]
+fn halted_integrals_hold_their_registers_and_are_dropped_with_the_returns() {
+    let halting_identity: Lines = &[
+        ("f SST 1", "42,21, 1"),
+        ("R/S", "31"),
+        ("g GSB", "43 32"),
+        // A SOLVE whose function (label 2) integrates the halting function.
+        ("f SST 2", "42,21, 2"),
+        ("0", "0"),
+        ("x<>y", "34"),
+        ("f * 1", "42,20, 1"),
+        ("2", "2"),
+        ("-", "30"),
+        ("g GSB", "43 32"),
+        // An integral whose function (label 3) SOLVEs a function (label 4) that halts.
+        ("f SST 3", "42,21, 3"),
+        ("1", "1"),
+        ("ENTER", "36"),
+        ("2", "2"),
+        ("f / 4", "42,10, 4"),
+        ("g GSB", "43 32"),
+        ("f SST 4", "42,21, 4"),
+        ("R/S", "31"),
+        ("g GSB", "43 32"),
+    ];
+    let halted = |keys: &str| {
+        let mut c = with(&[halting_identity]);
+        c.press_keys(keys).unwrap();
+        run_to_stop(&mut c);
+        assert_ne!(c.current_line(), 0, "{keys}");
+        c
+    };
+    let free = with(&[halting_identity])
+        .memory_status()
+        .uncommitted_registers;
+    for (keys, held) in [
+        ("0 ENTER 1 f * 1", 23),
+        ("1 ENTER 3 f / 2", 23),
+        ("0 ENTER 1 f * 3", 23),
+    ] {
+        let c = halted(keys);
+        assert_eq!(
+            c.memory_status().uncommitted_registers,
+            free - held,
+            "{keys}"
+        );
+        for clearing in [
+            "GSB 1",
+            "f RDN",
+            "g GSB",
+            "GTO CHS 0 0 1",
+            "g R/S GTO CHS 0 0 1 g R/S",
+        ] {
+            let mut c = halted(keys);
+            c.press_keys(clearing).unwrap();
+            run_to_stop(&mut c);
+            assert_eq!(
+                c.memory_status().uncommitted_registers,
+                free,
+                "{keys}, then {clearing}"
+            );
+        }
+        // An edit in P/R mode and a program load.
+        let mut c = halted(keys);
+        c.press_keys("g R/S 1").unwrap();
+        let mut edited = with(&[halting_identity]);
+        edited.press_keys("g R/S 1").unwrap();
+        assert_eq!(
+            c.memory_status().uncommitted_registers,
+            edited.memory_status().uncommitted_registers,
+            "{keys}, edit"
+        );
+        let mut c = halted(keys);
+        let text = c.save_program();
+        c.load_program(&text).unwrap();
+        assert_eq!(
+            c.memory_status().uncommitted_registers,
+            free,
+            "{keys}, load"
+        );
+    }
+    // A keyboard ∫ drops a SOLVE or ∫ halted earlier, and a keyboard SOLVE drops a ∫.
+    for (first, second) in [
+        ("0 ENTER 1 f * 1", "0 ENTER 1 f * 1"),
+        ("1 ENTER 3 f / 2", "0 ENTER 1 f * 1"),
+        ("0 ENTER 1 f * 1", "1 ENTER 3 f / 2"),
+    ] {
+        let mut c = halted(first);
+        c.press_keys(second).unwrap();
+        assert_eq!(c.run_state(), RunState::Running, "{first}, then {second}");
+        run_to_stop(&mut c);
+        assert_ne!(c.display().text, "Error 7", "{first}, then {second}");
+        assert_ne!(c.display().text, "Error 5", "{first}, then {second}");
+        assert!(c.memory_status().uncommitted_registers < free);
+    }
+}
+
+/// Page 203: a ∫ line uses one of the seven pending returns and each run of the function
+/// another, so five others are left; from the keyboard six.
+#[test]
+fn pending_returns_p203() {
+    // Labels 1 to 5 call the next label; label 6 calls label 7, which integrates label 0.
+    let chain: [Lines; 6] = [
+        &[
+            ("f SST 1", "42,21, 1"),
+            ("GSB 2", "32  2"),
+            ("g GSB", "43 32"),
+        ],
+        &[
+            ("f SST 2", "42,21, 2"),
+            ("GSB 3", "32  3"),
+            ("g GSB", "43 32"),
+        ],
+        &[
+            ("f SST 3", "42,21, 3"),
+            ("GSB 4", "32  4"),
+            ("g GSB", "43 32"),
+        ],
+        &[
+            ("f SST 4", "42,21, 4"),
+            ("GSB 5", "32  5"),
+            ("g GSB", "43 32"),
+        ],
+        &[
+            ("f SST 5", "42,21, 5"),
+            ("GSB 6", "32  6"),
+            ("g GSB", "43 32"),
+        ],
+        &[
+            ("f SST 6", "42,21, 6"),
+            ("GSB 7", "32  7"),
+            ("g GSB", "43 32"),
+        ],
+    ];
+    let seventh: Lines = &[
+        ("f SST 7", "42,21, 7"),
+        ("0", "0"),
+        ("ENTER", "36"),
+        ("1", "1"),
+        ("f * 0", "42,20, 0"),
+        ("g GSB", "43 32"),
+    ];
+    // f(x) = x at label 0.
+    let identity: Lines = &[("f SST 0", "42,21, 0"), ("g GSB", "43 32")];
+    let mut parts: Vec<Lines> = chain.to_vec();
+    parts.push(seventh);
+    parts.push(identity);
+    let mut c = with(&parts);
+    // GSB 2 reaches label 7 with 5 returns pending: the ∫'s own and the function's make
+    // seven.
+    assert_eq!(run(&mut c, "GSB 2"), "0.5000");
+    // GSB 1 leaves 6 pending: the ∫ has no room.
+    assert_eq!(run(&mut c, "GSB 1"), "Error 5");
+    assert_eq!(c.current_line(), 23);
+    clear_error(&mut c, 5);
+
+    // From the keyboard ∫ uses none itself: the function can have six levels of its own,
+    // and the marker for the call is the seventh.
+    let deep: Lines = &[
+        ("f SST 0", "42,21, 0"),
+        ("GSB 1", "32  1"),
+        ("g GSB", "43 32"),
+        ("f SST 1", "42,21, 1"),
+        ("GSB 2", "32  2"),
+        ("g GSB", "43 32"),
+        ("f SST 2", "42,21, 2"),
+        ("GSB 3", "32  3"),
+        ("g GSB", "43 32"),
+        ("f SST 3", "42,21, 3"),
+        ("GSB 4", "32  4"),
+        ("g GSB", "43 32"),
+        ("f SST 4", "42,21, 4"),
+        ("GSB 5", "32  5"),
+        ("g GSB", "43 32"),
+        ("f SST 5", "42,21, 5"),
+        ("GSB 6", "32  6"),
+        ("g GSB", "43 32"),
+        ("f SST 6", "42,21, 6"),
+        ("3", "3"),
+        ("-", "30"),
+        ("g GSB", "43 32"),
+    ];
+    let mut c = with(&[deep]);
+    // ∫₀¹⁰ (x − 3) dx = 50 − 30.
+    assert_eq!(run(&mut c, "0 ENTER 1 0 f * 0"), "20.0000");
+    // As a program line the same function has one level less.
+    let main: Lines = &[
+        ("f SST sqrt", "42,21,11"),
+        ("0", "0"),
+        ("ENTER", "36"),
+        ("1", "1"),
+        ("0", "0"),
+        ("f * 0", "42,20, 0"),
+        ("g GSB", "43 32"),
+    ];
+    let mut c = with(&[deep, main]);
+    let free = c.memory_status().uncommitted_registers;
+    assert_eq!(run(&mut c, "f sqrt"), "Error 5");
+    assert_eq!(c.current_line(), 17);
+    assert_eq!(c.memory_status().uncommitted_registers, free);
+}
+
+/// Error 4 for a missing label, from the keyboard and from a program, and Error 1 for a
+/// descriptor in the limits or returned by the function.
+#[test]
+fn missing_label_and_descriptors() {
+    let mut c = with(&[IDENTITY]);
+    assert_display(&mut c, "0 ENTER 1 f * 9", "Error 4");
+    clear_error(&mut c, 4);
+    assert_eq!(c.run_state(), RunState::Stopped);
+    // The same ∫ as a program line: the program stops at it.
+    let mut c = with(&[
+        &[
+            ("f SST sqrt", "42,21,11"),
+            ("f * 9", "42,20, 9"),
+            ("g GSB", "43 32"),
+        ],
+        IDENTITY,
+    ]);
+    assert_eq!(run(&mut c, "f sqrt"), "Error 4");
+    assert_eq!(c.current_line(), 2);
+    clear_error(&mut c, 4);
+    // A descriptor in X: DIM A, then RCL MATRIX A.
+    let mut c = with(&[IDENTITY]);
+    assert_display(&mut c, "2 ENTER 2 f SIN sqrt RCL CHS sqrt", "A     2   2");
+    assert_display(&mut c, "f * 1", "Error 1");
+    // The function leaves the descriptor of A in X: Error 1 at its RTN, and the ∫ is gone.
+    let mut c = with(&[&[
+        ("f SST 1", "42,21, 1"),
+        ("RCL CHS sqrt", "45,16,11"),
+        ("g GSB", "43 32"),
+    ]]);
+    let free = c.memory_status().uncommitted_registers;
+    c.press_keys("2 ENTER 2 f SIN sqrt").unwrap();
+    assert_eq!(run(&mut c, "0 ENTER 1 f * 1"), "Error 1");
+    c.press_keys("ENTER").unwrap();
+    assert!(c.memory_status().uncommitted_registers >= free - 4);
+}
+
+/// Error 0 (and every other error) inside the function stops the program at the failing
+/// line and abandons the ∫.
+#[test]
+fn an_error_in_the_function_abandons_the_integral() {
+    let reciprocal: Lines = &[("f SST 1", "42,21, 1"), ("1/x", "15"), ("g GSB", "43 32")];
+    let mut c = with(&[reciprocal]);
+    let free = c.memory_status().uncommitted_registers;
+    // The middle of −1 to 1 is 0.
+    assert_eq!(run(&mut c, "1 CHS ENTER 1 f * 1"), "Error 0");
+    assert_eq!(c.current_line(), 2);
+    assert_eq!(c.memory_status().uncommitted_registers, free);
+    clear_error(&mut c, 0);
+    // As a program line.
+    let mut c = with(&[
+        &[
+            ("f SST sqrt", "42,21,11"),
+            ("1", "1"),
+            ("CHS", "16"),
+            ("ENTER", "36"),
+            ("1", "1"),
+            ("f * 1", "42,20, 1"),
+            ("g GSB", "43 32"),
+        ],
+        reciprocal,
+    ]);
+    let free = with(&[
+        &[
+            ("f SST sqrt", "42,21,11"),
+            ("1", "1"),
+            ("CHS", "16"),
+            ("ENTER", "36"),
+            ("1", "1"),
+            ("f * 1", "42,20, 1"),
+            ("g GSB", "43 32"),
+        ],
+        reciprocal,
+    ])
+    .memory_status()
+    .uncommitted_registers;
+    assert_eq!(run(&mut c, "f sqrt"), "Error 0");
+    assert_eq!(c.memory_status().uncommitted_registers, free);
+    clear_error(&mut c, 0);
+    // R/S now does not resume an integral.
+    c.press_keys("R/S").unwrap();
+    run_to_stop(&mut c);
+    assert_eq!(c.memory_status().uncommitted_registers, free);
+}
+
+/// Page 247: FIX, SCI and ENG with n digits, and SCI and ENG 8 and 9 (which display like 7)
+/// shrink the uncertainty by a factor of 10 for each digit.
+#[test]
+fn uncertainty_for_each_digit_count_p247() {
+    let uncertainty = |format: &str| {
+        let mut c = with(&[COS_SIN]);
+        c.press_keys(ZERO_TO_PI_RADIANS).unwrap();
+        c.press_keys(format).unwrap();
+        integral(&mut c, "f * 0").1
+    };
+    // SCI n and ENG n use the same exponent, so they agree.
+    for n in 0..=9 {
+        assert_eq!(
+            uncertainty(&format!("f 8 {n}")),
+            uncertainty(&format!("f 9 {n}")),
+            "SCI and ENG {n}"
+        );
+    }
+    // Without the half unit in the 10th digit of the integral, 5E-10 here.
+    let sci: Vec<f64> = (4..=9)
+        .map(|n| uncertainty(&format!("f 8 {n}")) - 5e-10)
+        .collect();
+    for (n, pair) in (4..).zip(sci.windows(2)) {
+        // The sums of the relative uncertainties follow the exponents of the samples, so
+        // the ratio is 10 up to the exponents that change.
+        assert!(pair[1] < pair[0], "SCI {} against SCI {n}", n + 1);
+        assert!(
+            (5.0..20.0).contains(&(pair[0] / pair[1])),
+            "SCI {n} against SCI {}: {} against {}",
+            n + 1,
+            pair[0],
+            pair[1]
+        );
+    }
+    // FIX n: 0.5×10^-n for each sample, so about π/2 times that in all.
+    for n in 0..=5 {
+        let u = uncertainty(&format!("f 7 {n}")) - 5e-10;
+        let per_sample = 0.5 * 10f64.powi(-n);
+        assert_close(
+            u,
+            per_sample * std::f64::consts::PI,
+            per_sample * 0.01,
+            "FIX",
+        );
+    }
+}
+
+/// Page 247 footnote: FIX I, SCI I and ENG I with a negative I show like FIX 0 but count
+/// n down to −6, which makes the uncertainty larger; below −6 counts as −6.
+#[test]
+fn negative_digit_counts_from_i_p247() {
+    // Runs the integral of cos (sin θ) from 0 to π with `format` selected, after storing
+    // `i` in I; returns the display format, the shown integral and the uncertainty.
+    let integrate = |setup: &str| {
+        let mut c = with(&[COS_SIN]);
+        c.press_keys(ZERO_TO_PI_RADIANS).unwrap();
+        c.press_keys(setup).unwrap();
+        c.press_keys("0 ENTER g EEX").unwrap();
+        let shown = run(&mut c, "f * 0");
+        (c.notation(), shown, c.y().to_f64())
+    };
+    for (direct, indirect, zero) in [
+        ("f 7 0", "f 7 TAN", Notation::Fix(0)),
+        ("f 8 0", "f 8 TAN", Notation::Sci(0)),
+        ("f 9 0", "f 9 TAN", Notation::Eng(0)),
+    ] {
+        let (notation, shown0, u0) = integrate(direct);
+        assert_eq!(notation, zero);
+        let store = |i: &str| format!("{i} STO TAN {indirect}");
+        // A thousand times larger for each three digits.
+        let (notation, shown3, u3) = integrate(&store("3 CHS"));
+        assert_eq!(notation, zero, "I = -3 shows as 0 digits");
+        assert_eq!(shown3, shown0, "the same display as 0 digits");
+        assert!(u3 > u0 * 500.0 && u3 < u0 * 2000.0, "{u3} against {u0}");
+        let (_, _, u6) = integrate(&store("6 CHS"));
+        assert!(u6 > u3 * 500.0 && u6 < u3 * 2000.0, "{u6} against {u3}");
+        // Below −6 counts as −6, also for a fraction (−6.9 is −6 by int) and a huge I.
+        for i in ["7 CHS", "9 CHS", "1 CHS EEX 1 0", "6 . 9 CHS"] {
+            let (_, _, u) = integrate(&store(i));
+            assert_eq!(u, u6, "I = {i}");
+        }
+        // A negative fraction is 0.
+        let (_, _, u) = integrate(&store("0 . 5 CHS"));
+        assert_eq!(u, u0);
+    }
+    // FIX 3 and SCI 3 in the usual way set n = 3, and a later FIX n replaces a count that
+    // came from I.
+    let (_, _, u_after) = integrate("3 CHS STO TAN f 7 TAN f 7 0");
+    let (_, _, u_direct) = integrate("f 7 0");
+    assert_eq!(u_after, u_direct);
+}
+
+/// Complex mode uses the real stack only: the real part of X is f(x), and the imaginary
+/// stack is left alone (Advanced Functions Handbook p. 63).
+#[test]
+fn complex_mode_uses_the_real_stack_for_an_integral() {
+    let add_r5: Lines = &[
+        ("f SST 1", "42,21, 1"),
+        ("RCL + 5", "45,40, 5"),
+        ("g GSB", "43 32"),
+    ];
+    let mut c = with(&[add_r5]);
+    c.press_keys("3 STO 5").unwrap();
+    // f I with 0, 4 and 5 in Z, Y and X leaves 4 + 5i in X with real Y = 0.
+    c.press_keys("0 ENTER 4 ENTER 5 f TAN").unwrap();
+    assert!(c.is_complex_mode());
+    let before = {
+        let i = c.imaginary_stack().unwrap();
+        [i.x(), i.y(), i.z(), i.t()].map(|r| r.to_f64())
+    };
+    assert_eq!(before[0], 5.0);
+    // The limits are the real parts: 0 in Y and 4 in X. ∫₀⁴ (x + 3) dx = 8 + 12.
+    assert_eq!([c.x().to_f64(), c.y().to_f64()], [4.0, 0.0]);
+    assert_eq!(run(&mut c, "f * 1"), "20.0000");
+    assert!(c.is_complex_mode());
+    let after = {
+        let i = c.imaginary_stack().unwrap();
+        [i.x(), i.y(), i.z(), i.t()].map(|r| r.to_f64())
+    };
+    assert_eq!(before, after);
+}
+
+/// The listing of ∫ and its keycodes, in USER mode too, and a program with ∫ saved as
+/// text and loaded back.
+#[test]
+fn integral_listing_and_program_text() {
+    let mut c = Calculator::new();
+    key_in_program(
+        &mut c,
+        &[
+            ("f * 0", "42,20, 0"),
+            ("f * . 2", "42,20,.2"),
+            ("f * sqrt", "42,20,11"),
+            ("f * f 1/x", "42,20,15"),
+            ("f RCL f * sqrt f RCL", "42,20,11"),
+        ],
+    );
+    assert_eq!(c.program_lines().len(), 5);
+    assert!(
+        c.program_lines()
+            .iter()
+            .all(|op| matches!(op, Op::Integrate(_)))
+    );
+    // Two bytes each: 10 bytes in 2 registers.
+    assert_eq!(c.memory_status().program_registers, 2);
+    let text = c.save_program();
+    assert!(text.contains("001-42,20, 0  # ∫ 0"), "{text}");
+    assert!(text.contains("002-42,20,.2  # ∫ .2"), "{text}");
+    assert!(text.contains("003-42,20,11  # ∫ A"), "{text}");
+    assert!(text.contains("004-42,20,15  # ∫ E"), "{text}");
+    let mut other = Calculator::new();
+    other.load_program(&text).unwrap();
+    assert_eq!(other.program_lines(), c.program_lines());
+    assert_eq!(other.save_program(), text);
+    // A line with a keycode that is not a label is rejected, and so is ∫ I.
+    for bad in ["001-42,20,25", "001-42,20", "001-42,20,16"] {
+        assert!(Calculator::new().load_program(bad).is_err(), "{bad}");
+    }
+}
+
+/// The four integrands of the measurements, each counting its runs in R0 before it computes
+/// f: 1 at label 1, cos (sin θ) at 0, eˣ at 2 and cos (θ − sin θ) at 3.
+fn measured_integrand(label: char) -> Lines<'static> {
+    match label {
+        '1' => &[
+            ("f SST 1", "42,21, 1"),
+            ("1", "1"),
+            ("STO + 0", "44,40, 0"),
+            ("g GSB", "43 32"),
+        ],
+        '0' => &[
+            ("f SST 0", "42,21, 0"),
+            ("1", "1"),
+            ("STO + 0", "44,40, 0"),
+            ("RDN", "33"),
+            ("SIN", "23"),
+            ("COS", "24"),
+            ("g GSB", "43 32"),
+        ],
+        '2' => &[
+            ("f SST 2", "42,21, 2"),
+            ("1", "1"),
+            ("STO + 0", "44,40, 0"),
+            ("RDN", "33"),
+            ("ex", "12"),
+            ("g GSB", "43 32"),
+        ],
+        _ => &[
+            ("f SST 3", "42,21, 3"),
+            ("1", "1"),
+            ("STO + 0", "44,40, 0"),
+            ("RDN", "33"),
+            ("SIN", "23"),
+            ("-", "30"),
+            ("COS", "24"),
+            ("g GSB", "43 32"),
+        ],
+    }
+}
+
+/// One row of the measurements: run number, integrand label, upper limit keys, format keys,
+/// samples, X digits, Y digits, and the tolerance in units of the last digit of Y.
+type MeasuredRun = (u8, char, &'static str, &'static str, usize, i64, i64, i64);
+
+/// The displayed X and Y of each measured run, by run number.
+const MEASURED_TEXTS: [(&str, &str); 16] = [
+    ("1.0000", "0.0001"),
+    ("2.4040", "0.0002"),
+    ("2.40 00", "1.57 -03"),
+    ("2.403939 00", "1.575796 -07"),
+    ("1.72 00", "5.00 -03"),
+    ("1.71828 00", "5.00050 -06"),
+    ("1.718281 00", "1.000000 -09"),
+    ("1.38 00", "1.88 -03"),
+    ("1.3825 00", "1.7091 -05"),
+    ("2.404", "0.002"),
+    ("2.40394", "0.00002"),
+    ("2.404 00", "1.571 -04"),
+    ("2.4039 00", "1.5708 -05"),
+    ("2.40394 00", "1.57130 -06"),
+    ("1.7183", "0.0001"),
+    ("1.3825", "0.0002"),
+];
+
+/// The ten mantissa digits of a number as an integer, as `f CLEAR PREFIX` shows them.
+fn mantissa(x: hp15c_core::number::Real) -> i64 {
+    x.digits().parse().unwrap()
+}
+
+/// Measured on an original HP-15C, docs/measurements.md, "∫ (2026-12-06)": sixteen
+/// integrals in RAD mode, each with X and Y as ten digits and the number of function
+/// evaluations counted by the integrand itself in R0.
+///
+/// Every count agrees, and every X digit but the last of run 8 (1382182016 here). Y agrees
+/// to the digit in eleven runs and to 1 or 2 units of its last digit in runs 4, 6, 7, 9
+/// and 14 (the model adds exactly half a unit in the 10th digit of X to the integral of
+/// the sample uncertainties, as the calculator does; the last digit of Y is where its
+/// 13-digit internal sums show). Runs 1 and 2 were
+/// measured again with R0 reset: 7 and 15 samples.
+#[test]
+fn measured_integrals() {
+    // (run, label, upper limit keys, format keys, count, X digits, Y digits, tolerance in
+    // units of the last digit of Y)
+    #[rustfmt::skip]
+    let runs: [MeasuredRun; 16] = [
+        (1,  '1', "1",     "f 7 4", 7,  1_000_000_000, 5_000_050_000, 0),
+        (2,  '0', "g EEX", "f 7 4", 15, 2_404_005_432, 1_570_801_327, 0),
+        (3,  '0', "g EEX", "f 8 2", 15, 2_404_005_432, 1_570_796_827, 0),
+        (4,  '0', "g EEX", "f 8 6", 63, 2_403_939_431, 1_575_796_329, 2),
+        (5,  '2', "1",     "f 8 2", 7,  1_718_146_601, 5_000_000_500, 0),
+        (6,  '2', "1",     "f 8 5", 31, 1_718_281_829, 5_000_500_001, 1),
+        (7,  '2', "1",     "f 8 9", 63, 1_718_281_829, 1_000_000_001, 1),
+        (8,  '3', "g EEX", "f 8 2", 15, 1_382_182_017, 1_882_646_098, 0),
+        (9,  '3', "g EEX", "f 8 4", 63, 1_382_459_676, 1_709_143_293, 1),
+        (10, '0', "g EEX", "f 7 3", 15, 2_404_005_432, 1_570_796_827, 0),
+        (11, '0', "g EEX", "f 7 5", 31, 2_403_939_766, 1_570_846_327, 0),
+        (12, '0', "g EEX", "f 8 3", 15, 2_404_005_432, 1_570_801_327, 0),
+        (13, '0', "g EEX", "f 8 4", 31, 2_403_939_766, 1_570_846_327, 0),
+        (14, '0', "g EEX", "f 8 5", 63, 2_403_939_437, 1_571_296_329, 2),
+        (15, '2', "1",     "f 7 4", 15, 1_718_281_172, 5_000_050_000, 0),
+        (16, '3', "g EEX", "f 7 4", 31, 1_382_459_022, 1_570_801_327, 0),
+    ];
+    for (run_number, label, upper, format, count, x_digits, y_digits, y_tolerance) in runs {
+        let mut c = with(&[measured_integrand(label)]);
+        c.press_keys("g 8").unwrap();
+        c.press_keys(format).unwrap();
+        c.press_keys(&format!("0 STO 0 0 ENTER {upper}")).unwrap();
+        let shown = run(&mut c, &format!("f * {label}"));
+        assert!(!shown.starts_with("Error"), "run {run_number}: {shown}");
+        let runs_counted = c.register_by_number(0).unwrap().to_f64();
+        assert_eq!(
+            runs_counted, count as f64,
+            "run {run_number}: samples (measured on an original HP-15C)"
+        );
+        // The displays of X and Y, as the calculator showed them.
+        let (shown_x, shown_y) = MEASURED_TEXTS[usize::from(run_number) - 1];
+        assert_eq!(shown, shown_x, "run {run_number}: X as displayed");
+        assert_eq!(
+            hp15c_core::display::format_real(c.y(), c.notation()),
+            shown_y,
+            "run {run_number}: Y as displayed"
+        );
+        let (x, y) = (mantissa(c.x()), mantissa(c.y()));
+        assert!(
+            // Run 8 is one unit low in the last digit (1382182016): the one X digit that
+            // differs.
+            (x - x_digits).abs() <= i64::from(run_number == 8),
+            "run {run_number}: X {x} against the measured {x_digits}"
+        );
+        assert!(
+            (y - y_digits).abs() <= y_tolerance,
+            "run {run_number}: Y {y} against the measured {y_digits}"
+        );
+    }
+}
+
+/// An integral too large for the calculator clamps to 9.999999999E99 and sets flag 9, which
+/// makes the display blink.
+#[test]
+fn an_overflowing_integral_sets_flag_9() {
+    let mut c = with(&[&[
+        ("f SST 1", "42,21, 1"),
+        ("9", "9"),
+        ("EEX", "26"),
+        ("9", "9"),
+        ("9", "9"),
+        ("g GSB", "43 32"),
+    ]]);
+    // The integral of 9E99 from 0 to 9E99.
+    c.press_keys("0 ENTER 9 EEX 9 9").unwrap();
+    assert!(!c.display().blinking);
+    run(&mut c, "f * 1");
+    assert_eq!(c.x().to_f64(), 9.999_999_999e99);
+    assert!(c.display().blinking);
+    // ON clears flag 9.
+    c.press_keys("ON").unwrap();
+    assert!(!c.display().blinking);
 }

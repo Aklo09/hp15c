@@ -316,6 +316,30 @@ pub enum Op {
     /// return stack and drops a SOLVE halted earlier, as a keyboard GSB clears the
     /// returns. An error inside the subroutine stops the program and drops the SOLVE.
     Solve(Label),
+    /// `∫` label (f ×, then the label; I is not accepted): integrate the function that
+    /// the subroutine at the label computes, from the limit in Y to the limit in X
+    /// (Owner's Handbook Section 14 and Appendix E). Programmable, two bytes. A negative
+    /// integral comes from a lower limit in X.
+    ///
+    /// Before each run of the subroutine, x fills X, Y, Z and T of the real stack and
+    /// the subroutine returns f(x) in X, as for [`Op::Solve`]. When the integration
+    /// ends, X is the integral, Y its uncertainty, Z the limit that was in X and T the
+    /// limit that was in Y. LASTx holds the latest approximation while the integration
+    /// runs and the integral at the end, and stack lift is enabled. The uncertainty
+    /// comes from the display format: FIX n gives each function value an absolute
+    /// uncertainty of 0.5×10⁻ⁿ, SCI n and ENG n a relative one (`FIX I` and the like with
+    /// a negative I count down to n = −6). A program line continues at the next line; from
+    /// the keyboard the program stops and X shows.
+    ///
+    /// A program line uses one pending return and each run of the subroutine another; a
+    /// keyboard ∫ uses none of its own. It holds 23 free registers of the pool while it
+    /// works. Errors, in this order: 7 for a ∫ program line inside a ∫, 4 for a missing
+    /// label, 5 for no room on the return stack (program line only), 10 for no room in
+    /// the pool, 1 for a descriptor in X or Y. A keyboard ∫ first clears the return stack
+    /// and drops a SOLVE or ∫ halted earlier. An error inside the subroutine stops the
+    /// program and drops the ∫. A SOLVE can run inside the subroutine of a ∫ and a ∫
+    /// inside the subroutine of a SOLVE (Owner's Handbook pp. 193 and 203).
+    Integrate(Label),
     /// `RTN` (g GSB): end the program, or return from a subroutine.
     Rtn,
     /// `R/S`: start or stop the program.
@@ -484,6 +508,7 @@ impl Op {
             | Op::Gto(_)
             | Op::Gsb(_)
             | Op::Solve(_)
+            | Op::Integrate(_)
             | Op::Rtn
             | Op::Test(_)
             | Op::SetFlag(_)
@@ -905,6 +930,7 @@ impl Op {
             Op::Gto(t) => list(&[C(22), target_field(t)]),
             Op::Gsb(t) => list(&[C(32), target_field(t)]),
             Op::Solve(l) => list(&[C(42), C(10), l.field()]),
+            Op::Integrate(l) => list(&[C(42), C(20), l.field()]),
             Op::Rtn => codes(&[43, 32]),
             Op::RunStop => codes(&[31]),
             Op::Pause => codes(&[42, 31]),
@@ -963,7 +989,8 @@ impl Op {
     ///
     /// Two bytes: `LBL .n`, `GTO .n`, `SF`, `CF`, `F?`, `FIX`, `SCI` and `ENG` (all
     /// forms), `x⇄`, `DSE` and `ISG` on R2 to R.9, `STO` and `RCL` with an arithmetic
-    /// operator, `MATRIX n`, `STO MATRIX A` to `E`, `SOLVE` (every label), the "User" forms
+    /// operator, `MATRIX n`, `STO MATRIX A` to `E`, `SOLVE` and `∫` (every label), the "User"
+    /// forms
     /// of `STO` and `RCL` ([`Op::StoUser`], [`Op::RclUser`]), and `STO g (i)` and
     /// `RCL g (i)`. Everything
     /// else, including `GSB .n`, `DIM A` to `E` and `DIM I`, `RCL MATRIX`, the RESULT
@@ -989,6 +1016,7 @@ impl Op {
             | Op::RclArith(..)
             | Op::StoMatrix(_)
             | Op::Solve(_)
+            | Op::Integrate(_)
             | Op::StoUser(_)
             | Op::RclUser(_)
             | Op::StoRowCol(ElementArg::Indirect)
@@ -1117,6 +1145,9 @@ mod tests {
             (Op::Solve(label(0)), "42,10, 0"),
             (Op::Solve(label(12)), "42,10,.2"),
             (Op::Solve(label(20)), "42,10,11"),
+            (Op::Integrate(label(0)), "42,20, 0"),
+            (Op::Integrate(label(12)), "42,20,.2"),
+            (Op::Integrate(label(20)), "42,20,11"),
             (Op::Gsb(Target::Indirect), "32 25"),
             (Op::Rtn, "43 32"),
             (Op::RunStop, "31"),
@@ -1205,6 +1236,9 @@ mod tests {
             Op::Solve(label(0)),
             Op::Solve(label(12)),
             Op::Solve(label(24)),
+            Op::Integrate(label(0)),
+            Op::Integrate(label(12)),
+            Op::Integrate(label(24)),
         ];
         for op in two {
             assert_eq!(op.bytes(), 2, "{op:?}");
@@ -1383,6 +1417,8 @@ mod tests {
             Op::Label(label(1)),
             Op::Gto(Target::Indirect),
             Op::Gsb(Target::Indirect),
+            Op::Solve(label(1)),
+            Op::Integrate(label(1)),
             Op::Rtn,
             Op::Test(Test::XLeY),
             Op::SetFlag(flag),
