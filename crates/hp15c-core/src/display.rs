@@ -24,6 +24,51 @@ impl Default for Notation {
     }
 }
 
+/// The character that marks the radix (the boundary between the integer and fractional
+/// digits) in displayed numbers; the group separator is the other one of `.` and `,`
+/// (Owner's Handbook p. 61).
+///
+/// This affects only displayed numbers. Program listings, the MEM display, matrix
+/// descriptors and error messages are the same in both conventions, and so are the files
+/// of [`program_text`](crate::program_text).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum RadixMark {
+    /// The power-up convention: a point before the fractional digits and a comma between
+    /// groups of three integer digits, as in `12,345.67`.
+    #[default]
+    Point,
+    /// The reversed convention: a comma before the fractional digits and a point between
+    /// groups of three integer digits, as in `12.345,67`.
+    Comma,
+}
+
+impl RadixMark {
+    /// The other convention.
+    pub(crate) fn swapped(self) -> RadixMark {
+        match self {
+            RadixMark::Point => RadixMark::Comma,
+            RadixMark::Comma => RadixMark::Point,
+        }
+    }
+
+    /// `number`, formatted with the power-up convention, in this convention: `.` and `,`
+    /// trade places for [`RadixMark::Comma`].
+    pub(crate) fn apply(self, number: String) -> String {
+        match self {
+            RadixMark::Point => number,
+            RadixMark::Comma => number
+                .chars()
+                .map(|c| match c {
+                    '.' => ',',
+                    ',' => '.',
+                    other => other,
+                })
+                .collect(),
+        }
+    }
+}
+
 /// The signed digit count n that the uncertainty of ∫ uses, from
 /// [`MIN_DIGITS`](crate::math::integrate::MIN_DIGITS) (−6) to
 /// [`MAX_DIGITS`](crate::math::integrate::MAX_DIGITS) (9).
@@ -112,7 +157,7 @@ pub struct Display {
     pub annunciators: Annunciators,
 }
 
-/// Inserts a comma every three digits of an unsigned integer string.
+/// Inserts a comma (the power-up group separator) every three digits of an unsigned integer string.
 ///
 /// ```
 /// use hp15c_core::display::group_thousands;
@@ -130,7 +175,9 @@ pub fn group_thousands(int_digits: &str) -> String {
     out
 }
 
-/// Formats `x` for the display in the given notation. Rounds for display only.
+/// Formats `x` for the display in the given notation, with a point as the radix mark and
+/// commas between groups. Rounds for display only; [`Calculator::display`](crate::Calculator::display)
+/// applies the [`RadixMark`] setting.
 ///
 /// When rounding would carry past 9.999999999E99 the display does not round: it shows
 /// the first seven mantissa digits, cut, such as `9.999960 99` for 9.99996E99 in FIX 4.
@@ -341,6 +388,18 @@ mod tests {
 
     fn r(neg: bool, mag: u64, exp10: i32) -> Real {
         Real::from_scaled(neg, mag, exp10)
+    }
+
+    #[test]
+    fn radix_mark_swaps_points_and_commas() {
+        let x = format_real(r(true, 123456789, -2), Notation::Fix(4));
+        assert_eq!(x, "-1,234,567.890");
+        assert_eq!(RadixMark::Point.apply(x.clone()), "-1,234,567.890");
+        assert_eq!(RadixMark::Comma.apply(x), "-1.234.567,890");
+        assert_eq!(RadixMark::Comma.apply("1.23 -05".to_string()), "1,23 -05");
+        assert_eq!(RadixMark::Point.swapped(), RadixMark::Comma);
+        assert_eq!(RadixMark::Comma.swapped(), RadixMark::Point);
+        assert_eq!(RadixMark::default(), RadixMark::Point);
     }
 
     #[test]

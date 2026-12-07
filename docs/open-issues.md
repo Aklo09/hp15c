@@ -2,7 +2,7 @@
 
 ## Emulator
 
-Check these against a real HP-15C or the Owner's Handbook (see [reference.md](reference.md)):
+Check these against a real HP-15C or the Owner's Handbook (see [reference.md](reference.md)). [hardware-checklist.md](hardware-checklist.md) gives the keystrokes for each check on the calculator:
 - Rounding past E99 in SCI and ENG: whether the display and RND behave as in FIX 4.
 - tan at the poles other than ±90°: ±270° and ±100 grad.
 - →H.MS for negative x, x below 1 and very large x.

@@ -9,7 +9,15 @@
 | 3. Programming | Merged into `main` (PR #2) |
 | 4. Complex numbers | Merged into `main` (PR #3) |
 | 5. Matrices | Merged into `main` (PR #4) |
-| 6. SOLVE and ∫ | In progress on branch `solve-integrate`: steps 1 (SOLVE), 2 (∫), 3 (end to end) and 4 (fixes) done |
+| 6. SOLVE and ∫ | Merged into `main` (PR #18) |
+| 7. Finishing the core library | In progress on branch `finishing` |
+
+Milestone 7 steps, one at a time because each touches many files:
+1. **Digit separators** (Owner's Handbook p. 61): ON/. swaps the radix mark and the digit-group separator, so 12345.67 shows as `12,345.67` or `12.345,67`. The emulator does not model switching off, so a front end maps the key chord to a `Calculator` method.
+2. **Issue #9:** a `Digit` type for the 0–9 values in `Op`, `Notation` and `FlagArg`, so that a saved state with an impossible display format is rejected on load.
+3. **Issue #8:** narrow the public API to what a front end needs.
+4. **Issue #7:** debug assertions beside the silent fallbacks on conversions that cannot fail.
+5. **Hardware checklist** (`docs/hardware-checklist.md`): one test per open question in `docs/open-issues.md` and per *unverified* choice in `docs/decisions.md`, each with exact keystrokes from a cleared calculator and what to write down. The user runs them one at a time; each result goes into `docs/measurements.md` and then into the code.
 
 Milestone 6 steps (Owner's Handbook Sections 13 and 14, pp. 180–204, and Appendices C–E; Advanced Functions Handbook Sections 1 and 2, pp. 10–55, and p. 63):
 1. **1, SOLVE:** the instruction (`f ÷ label`, keycode `42,10,n`, two bytes); running the user's function through the executor, with the stack filled with x before each call; the root search; the results in X, Y, Z and T; Error 8 from the keyboard and the skip in a program; the single-estimate rule; Error 7 for SOLVE inside SOLVE; Error 10 when 5 pool registers are not free; the pending returns it uses; R/S halting and resuming it; complex mode using the real stack only. Tested with the examples of Section 13 and Appendix D, in `tests/handbook_m6.rs`. Done: the search is in `math/solve.rs`, its driving in `exec.rs`.
