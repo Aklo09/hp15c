@@ -27,10 +27,15 @@
 //!    R(k, i) = R(k, i−1) + (R(k, i−1) − R(k−1, i−1)) / (4ⁱ − 1), but only the columns 0
 //!    to 3 are used.
 //! 5. **Termination.** From iteration 3 on, row k is searched for the first column i from
-//!    1 to 3 whose correction |R(k, i) − R(k, i−1)| is at most [`TOLERANCE_DIVISOR`]
-//!    times smaller than the uncertainty ΔTₖ below, or one unit in the 10th digit of
-//!    R(k, i), whichever is larger. The integral is R(k, i). After [`MAX_ITERATIONS`]
-//!    iterations the integration ends with R(k, 3) anyway.
+//!    2 to 3 whose correction c = |R(k, i) − R(k, i−1)| satisfies 4ⁱ·c ≤
+//!    [`TOLERANCE_FACTOR`] times the uncertainty ΔTₖ below, or is at most one unit in the
+//!    10th digit of R(k, i). That is c ≤ 3.5/16·ΔTₖ (about 0.22·ΔTₖ) in column 2 and
+//!    3.5/64·ΔTₖ (about 0.055·ΔTₖ) in column 3. The quantity 4ⁱ·c is the distance
+//!    |R(k, i) − R(k−1, i−1)| between the new value and the one it extrapolates from, so
+//!    the test compares successive approximations. Column 1
+//!    is never accepted: one correction agreeing by accident, as it can when f changes
+//!    sign, proves nothing. The integral is R(k, i). After [`MAX_ITERATIONS`] iterations
+//!    the integration ends with R(k, 3) anyway.
 //! 6. **Uncertainty.** Every sample gives the rounding error δ(x) of a value displayed
 //!    with n digits: 0.5·10⁻ⁿ in FIX n, and 0.5·10^(m − n) in SCI n or ENG n, where m is
 //!    the exponent of f(x) (0 for f(x) = 0) (Owner's Handbook pp. 245-248). The
@@ -43,8 +48,12 @@
 //! every sample count agrees, and so does every X
 //! digit except the last one of run 8. Every Y digit agrees except the last one in five runs
 //! (4, 6, 7, 9 and 14), where the calculator's value is 1 or 2 units higher (probably its
-//! 13-digit sums against this model's `f64`). The divisor of the convergence test is only
-//! fixed to the range given at [`TOLERANCE_DIVISOR`].
+//! 13-digit sums against this model's `f64`). The factor of the convergence test is only
+//! fixed to the range given at [`TOLERANCE_FACTOR`]. Three integrals printed in the
+//! Advanced Functions Handbook also agree: x·e⁻ˣ over (10, 228) in SCI 0 (5.328E-4 ±
+//! 7.568E-5, p. 46) and the contour integral in SCI 2 (ΔI = 7.87E-4 + 1.23E-3 i, p. 76),
+//! to every digit printed, and the integral of p. 107 in SCI 4 is within its
+//! uncertainty of the true value.
 //!
 //! Every x handed out is a 10-digit [`Real`], rounded from a value computed to near
 //! `f64` precision, so a node that rounds to a limit is evaluated there. Sums are kept in
@@ -90,10 +99,19 @@ const FIRST_TESTED: u8 = 3;
 /// The last Romberg column that is used.
 const MAX_COLUMN: usize = 3;
 
-/// A correction of this fraction of the uncertainty or less counts as converged. Fitted:
-/// the sixteen measured runs allow about 4.0 to 5.6 (3.95 already breaks run 9), and 4 is
+/// The first Romberg column that can end the integration: a single correction in column 1
+/// can agree by accident.
+const FIRST_TESTED_COLUMN: usize = 2;
+
+/// Column i is accepted when 4ⁱ times its correction is at most this multiple of the
+/// uncertainty. Fitted: the sixteen measured runs and the Handbook integrals of AFH pp. 46
+/// and 76 allow 2.9 up to, not including, 4.02 (from 4.02 run 9 stops after fewer samples;
+/// below 2.9 the second piece of p. 46 takes another iteration), and the middle, 3.5, is
 /// used.
-pub const TOLERANCE_DIVISOR: f64 = 4.0;
+pub const TOLERANCE_FACTOR: f64 = 3.5;
+
+/// 4ⁱ for the Romberg columns i = 0 to [`MAX_COLUMN`].
+const COLUMN_SCALE: [f64; MAX_COLUMN + 1] = [1.0, 4.0, 16.0, 64.0];
 
 /// How the display format sets the uncertainty of each sample, with the digit count n
 /// from [`MIN_DIGITS`] to [`MAX_DIGITS`].
@@ -421,9 +439,10 @@ impl Integrator {
             row.push(left + (left - above) / (factor - 1.0));
         }
         let columns = usize::from(k).min(MAX_COLUMN);
-        let converged = (1..=columns).find(|&i| {
+        let converged = (FIRST_TESTED_COLUMN..=columns).find(|&i| {
             let correction = (row[i] - row[i - 1]).abs();
-            correction <= (uncertainty / TOLERANCE_DIVISOR).max(unit_in_last_place(row[i]))
+            let limit = TOLERANCE_FACTOR * uncertainty / COLUMN_SCALE[i];
+            correction <= limit.max(unit_in_last_place(row[i]))
         });
         self.approximation = row[columns];
         if let Some(i) = converged.filter(|_| k >= FIRST_TESTED) {
@@ -496,6 +515,65 @@ mod tests {
         let mut done = integrator.clone();
         assert_eq!(done.feed(Real::ONE), Step::Done(integral));
         assert_eq!(done.samples(), 7);
+    }
+
+    /// The integral of `f` over `a` to `b`, with the value, uncertainty and sample count.
+    fn run(f: impl Fn(f64) -> f64, a: f64, b: f64, digits: Digits) -> (f64, f64, u32) {
+        let (integral, _, integrator) = integrate(f, a, b, digits);
+        (
+            integral.value.to_f64(),
+            integral.uncertainty.to_f64(),
+            integrator.samples(),
+        )
+    }
+
+    #[test]
+    fn handbook_integrals_in_short_formats_do_not_stop_early() {
+        // AFH p. 46: x e^-x over (10, 228) in SCI 0 shows 5.328E-4 ± 7.568E-5 (true value
+        // 11 e^-10 = 4.994E-4, so the error is within the uncertainty).
+        let (value, uncertainty, samples) =
+            run(|x| x * (-x).exp(), 10.0, 228.0, Digits::Scientific(0));
+        assert_eq!(format!("{value:.3e}"), "5.328e-4");
+        assert_eq!(format!("{uncertainty:.3e}"), "7.568e-5");
+        assert_eq!(samples, 31);
+        assert!((value - 11.0 * (-10.0f64).exp()).abs() < uncertainty);
+        // AFH pp. 102-107: e^(-t/2) (t/2)^4 over (3.25, 20.5) in SCI 4, exact 45.6024305.
+        let (value, uncertainty, _) = run(
+            |t| (-t / 2.0).exp() * (t / 2.0).powi(4),
+            3.25,
+            20.5,
+            Digits::Scientific(4),
+        );
+        assert!((value - 45.602_430_5).abs() < uncertainty, "{value}");
+        // AFH pp. 73-76: the contour integral along 1 + 6it in SCI 2 gives
+        // ΔI = 7.87E-4 + 1.23E-3 i. Each part is an integral of its own. Both need
+        // 31 samples: the real part must not stop at iteration 4 on column 3's
+        // correction of 0.22 uncertainties, nor the imaginary part at iteration 3 on
+        // column 1's accidental 0.1.
+        let contour = |t: f64| {
+            let z = (1.0, 6.0 * t);
+            let norm = z.0 * z.0 + z.1 * z.1;
+            let den = (z.0 + z.0 / norm, z.1 - z.1 / norm);
+            let magnitude = (-z.1).exp();
+            let e = (magnitude * z.0.cos(), magnitude * z.0.sin());
+            let d = den.0 * den.0 + den.1 * den.1;
+            let q = (
+                (e.0 * den.0 + e.1 * den.1) / d,
+                (e.1 * den.0 - e.0 * den.1) / d,
+            );
+            (-6.0 * q.1, 6.0 * q.0)
+        };
+        let (re, re_uncertainty, re_samples) =
+            run(|t| contour(t).0, 0.0, 1.0, Digits::Scientific(2));
+        let (im, im_uncertainty, im_samples) =
+            run(|t| contour(t).1, 0.0, 1.0, Digits::Scientific(2));
+        assert_eq!((re_samples, im_samples), (31, 31));
+        assert_eq!(format!("{re:.2}"), "-0.32");
+        assert_eq!(format!("{im:.2}"), "0.38");
+        assert_eq!(format!("{re_uncertainty:.2e}"), "7.87e-4");
+        assert_eq!(format!("{im_uncertainty:.2e}"), "1.23e-3");
+        assert!((re + 0.324_349_7).abs() < re_uncertainty);
+        assert!((im - 0.382_053_0).abs() < im_uncertainty);
     }
 
     #[test]

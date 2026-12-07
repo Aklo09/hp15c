@@ -553,6 +553,48 @@ fn mean_of_data_set() {
     assert_stack(&calc, [3.0, 4.0, 15.0, 5.0]);
 }
 
+/// Owner's Handbook p. 50: `RCL Σ+` copies Σx (R3) into X and Σy (R5) into Y, lifting
+/// the stack twice if lift is enabled, once if not, and enables lift. Its keycodes, `45 49`,
+/// are inferred (no Handbook listing shows them); it takes one program byte.
+#[test]
+fn rcl_sigma_plus_copies_the_sums_into_x_and_y() {
+    // Σ+ disables lift: Y and X replace n and the old Y; Z and T keep their values.
+    let mut calc = with_data();
+    assert_stack(&calc, [5.0, 5.0, 4.0, 5.0]);
+    calc.press_keys("RCL S+").unwrap();
+    assert_stack(&calc, [15.0, 20.0, 5.0, 4.0]);
+    assert_eq!(calc.last_x().to_f64(), 5.0);
+    // Lift is enabled afterwards, and with lift enabled the stack lifts twice.
+    calc.press_keys("RCL S+").unwrap();
+    assert_stack(&calc, [15.0, 20.0, 15.0, 20.0]);
+    calc.press_keys("9").unwrap();
+    assert_stack(&calc, [9.0, 15.0, 20.0, 15.0]);
+    // The sums are unchanged.
+    let sums: Vec<f64> = (2..=7).map(|n| reg(&calc, n, false)).collect();
+    assert_eq!(sums, [5.0, 15.0, 55.0, 20.0, 86.0, 66.0]);
+}
+
+#[test]
+fn rcl_sigma_plus_in_a_program() {
+    let mut calc = with_data();
+    common::key_in_program(&mut calc, &[("RCL S+", "45 49")]);
+    assert_eq!(calc.program_lines().len(), 1);
+    calc.press_keys("R/S").unwrap();
+    common::run_to_stop(&mut calc);
+    assert_stack(&calc, [15.0, 20.0, 5.0, 4.0]);
+}
+
+#[test]
+fn rcl_sigma_plus_fails_when_the_statistics_registers_are_not_allocated() {
+    // Only R0 to R6 exist: like x̄ and Σ+, RCL Σ+ needs R2 to R7.
+    let mut calc = Calculator::new();
+    calc.press_keys("6 f SIN COS").unwrap();
+    assert_display(&mut calc, "RCL S+", "Error 3");
+    let mut calc = Calculator::new();
+    calc.press_keys("6 f SIN COS").unwrap();
+    assert_display(&mut calc, "g 0", "Error 3");
+}
+
 #[test]
 fn standard_deviation_of_data_set() {
     // sx = √((5·55 − 15²) / (5·4)) = √2.5 = 1.58113883.

@@ -308,6 +308,7 @@ pub fn mnemonic(op: Op) -> String {
         Op::Stat(StatFn::StdDev) => "s".into(),
         Op::Stat(StatFn::LinearRegression) => "L.R.".into(),
         Op::Stat(StatFn::Estimate) => "ŷ,r".into(),
+        Op::Stat(StatFn::Recall) => "RCL Σ+".into(),
         Op::ClearReg => "CLEAR REG".into(),
         Op::ClearPrefix => "CLEAR PREFIX".into(),
         Op::Fix(n) => format!("FIX {n}"),

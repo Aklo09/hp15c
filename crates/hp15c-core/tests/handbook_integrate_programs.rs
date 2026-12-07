@@ -136,11 +136,10 @@ fn first_piece(c: &mut Calculator) {
 /// Pages 45-46: the integral of x e^-x over (0, 228) as two pieces, whose approximations
 /// and uncertainties are summed with Σ+. The first piece is as in the Handbook
 /// (9.995 -01 ± 1.841 -04). The second is calculated in SCI 0, the Handbook's 5. -04
-/// (SCI 3: 5.328 -04 ± 7.568 -05); the emulator's estimate and uncertainty differ (see
-/// `subdividing_second_piece_pp46`), so this test checks what the Handbook concludes: the
-/// SCI 0 uncertainty is smaller than the first piece's, and the sum, 1.000 00 in the
-/// Handbook with uncertainty 2.598 -04, is within its uncertainty of the true value 1
-/// (the emulator's sum is 9.999 -01).
+/// (SCI 3: 5.328 -04 ± 7.568 -05; see `subdividing_second_piece_pp46`). The test checks
+/// what the Handbook concludes: the SCI 0 uncertainty is smaller than the first piece's,
+/// and the sum, 1.000 00 in the Handbook with uncertainty 2.598 -04, is within its
+/// uncertainty of the true value 1.
 #[test]
 fn subdividing_the_integral_pp45_46() {
     let mut c = with(X_EXP_MINUS_X);
@@ -153,8 +152,7 @@ fn subdividing_the_integral_pp45_46() {
     assert!(second_uncertainty < 1.841e-4, "{second_uncertainty}");
     assert!(second > 1e-4 && second < 1e-3, "{second}");
     assert_eq!(keys(&mut c, "S+"), "2.000 00");
-    // The Handbook recalls both sums with RCL Σ+ (see `rcl_sigma_plus_p46`); R3 and R5
-    // hold them.
+    // R3 and R5 hold the two sums; `rcl_sigma_plus_p46` recalls them as the Handbook does.
     keys(&mut c, "RCL 3");
     let total = c.x().to_f64();
     keys(&mut c, "RCL 5");
@@ -165,10 +163,8 @@ fn subdividing_the_integral_pp45_46() {
 
 /// Page 46: `RCL Σ+` copies the sums in R3 and R5 into X and Y, so after the two pieces
 /// X is the integral over (0, 228), 1.000 00 in the Handbook, and Y its uncertainty
-/// (Owner's Handbook p. 50 describes the key). The emulator does not accept `RCL Σ+`: the key after `RCL`
-/// cancels it and is ignored.
+/// (Owner's Handbook p. 50 describes the key).
 #[test]
-#[ignore = "RCL Σ+ (copy R3 and R5 into X and Y) is not implemented"]
 fn rcl_sigma_plus_p46() {
     let mut c = with(X_EXP_MINUS_X);
     first_piece(&mut c);
@@ -185,13 +181,7 @@ fn rcl_sigma_plus_p46() {
 /// Page 46: the second piece, (10, 228) in SCI 0, shows 5. -04 and in SCI 3 5.328 -04
 /// with uncertainty 7.568 -05, so the actual error 3.3E-05 (the true integral is
 /// 11 e^-10 = 4.994E-04) is below the uncertainty.
-///
-/// The emulator shows 3. -04, 3.398 -04 with uncertainty 2.409 -05: its error, 1.6E-04,
-/// is larger than the uncertainty it reports. SCI 0 takes only a few samples, and the
-/// samples of the emulator's substitution do not catch the narrow peak at x = 10 as the
-/// calculator's did.
 #[test]
-#[ignore = "∫ over (10, 228) in SCI 0 gives 3.398E-4 ± 2.4E-5 instead of 5.328E-4 ± 7.6E-5; true value 4.994E-4"]
 fn subdividing_second_piece_pp46() {
     let mut c = with(X_EXP_MINUS_X);
     first_piece(&mut c);

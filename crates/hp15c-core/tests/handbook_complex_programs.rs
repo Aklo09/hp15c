@@ -4,9 +4,7 @@
 //! numbers are the printed ones.
 //!
 //! The contour integral (pp. 73-76) and the complex potentials (pp. 76-81) use ∫ and SOLVE
-//! in Complex mode, which sample the real axis and use the real part of X (p. 63). The
-//! contour integral of the Handbook's listing is `#[ignore]`d: see the doc comment of
-//! `contour_integral_along_a_line_pp73_76`.
+//! in Complex mode, which sample the real axis and use the real part of X (p. 63).
 
 mod common;
 
@@ -427,11 +425,8 @@ fn storing_and_recalling_complex_numbers_using_a_matrix() {
 }
 
 /// The contour integral program of pp. 73-75 and its function subroutine B for
-/// e^(iz) / (z + 1/z), as lines. With `clean_stack` the function at label 1 starts with
-/// `0 I`, which the Handbook's listing does not have: it replaces the real X, the only
-/// part of the stack the Handbook's lines use, by t + 0i, so that the imaginary parts
-/// that the previous function call left in the stack cannot reach the product.
-fn contour_integral_program(clean_stack: bool) -> Vec<(&'static str, &'static str)> {
+/// e^(iz) / (z + 1/z), as listed: 57 lines.
+fn contour_integral_program() -> Vec<(&'static str, &'static str)> {
     let mut lines = vec![
         ("f SST sqrt", "42,21,11"),
         ("x<>y", "34"),
@@ -467,9 +462,6 @@ fn contour_integral_program(clean_stack: bool) -> Vec<(&'static str, &'static st
         // Label 1: f(a + (b - a) t) (b - a).
         ("f SST 1", "42,21, 1"),
     ];
-    if clean_stack {
-        lines.extend([("0", "0"), ("f TAN", "42 25")]);
-    }
     lines.extend([
         ("RCL 4", "45  4"),
         ("RCL 5", "45  5"),
@@ -526,20 +518,13 @@ fn run_contour_integral(c: &mut Calculator, digits: u8) -> [f64; 4] {
 /// The example integrates e^(iz) / (z + 1/z) from 1 + 0i to 1 + 6i in SCI 2 and shows
 /// I = -3.24 -01 + 3.82 -01 i with ΔI = 7.87 -04 + 1.23 -03 i.
 ///
-/// The test fails for two reasons. The function at label 1 multiplies t, the real Y of the
-/// stack that ∫ fills, by b − a as complex numbers, so the imaginary parts left in the
-/// imaginary stack from the last call of the function (or from the limits, for the first
-/// call) reach the product; the emulator leaves the imaginary stack alone while ∫ runs
-/// (docs/decisions.md, "∫"), and the real part comes out as -5.40 -02. The Handbook's lines
-/// can only give its result if the real calculator sets the imaginary stack to zero for each
-/// call; see `contour_integral_with_a_clean_imaginary_stack_pp73_76`. Even with that
-/// fixed, SCI 2 stops the emulator's ∫ of the imaginary part early, at 3.75 -01 ± 1.33 -03
-/// where the exact integral is 3.8205 -01.
+/// The function at label 1 multiplies t, the real Y of the stack that ∫ fills, by b − a
+/// as complex numbers, so it gives the Handbook's result only because ∫ sets the
+/// imaginary stack to zero before each call.
 #[test]
-#[ignore = "∫ does not clear the imaginary stack for each call (Re I = -5.40E-2, not -3.24E-1), and stops early in SCI 2 (Im I = 3.75E-1 ± 1.3E-3, exact 3.8205E-1)"]
 fn contour_integral_along_a_line_pp73_76() {
     let mut c = Calculator::new();
-    key_in_program(&mut c, &contour_integral_program(false));
+    key_in_program(&mut c, &contour_integral_program());
     assert_eq!(c.program_lines().len(), 57);
     assert_display(&mut c, "7 f SIN COS", "7.0000");
     assert_display(&mut c, "f 8 2", "7.00 00");
@@ -552,20 +537,19 @@ fn contour_integral_along_a_line_pp73_76() {
     assert_parts(&mut c, "7.87 -04", "1.23 -03");
 }
 
-/// pp. 73-76: the contour integral program with `0 I` at the start of label 1 (59 lines),
-/// which makes the product independent of what the imaginary stack held, run from
+/// pp. 73-76: the contour integral program exactly as listed (57 lines), run from
 /// 1 + 0i to 1 + 6i in SCI 3.
 ///
 /// The exact integral over this line is -0.32435 + 0.38205i. SCI 3 gives -3.24 -01 and
-/// 3.82 -01 as the Handbook's SCI 2 does, with uncertainties 7.87 -05 and 1.23 -04, a
-/// tenth of the Handbook's 7.87 -04 and 1.23 -03: the emulator needs one more format digit
-/// for the samples that the calculator takes in SCI 2. Each part is checked to within its
-/// uncertainty of the exact value, and the uncertainties to the Handbook's digits.
+/// 3.82 -01 as the Handbook's SCI 2 does, from the same 31 samples, so its uncertainties,
+/// 7.87 -05 and 1.23 -04, are a tenth of the Handbook's 7.87 -04 and 1.23 -03. Each part
+/// is checked to within its uncertainty of the exact value, and the uncertainties to the
+/// Handbook's digits.
 #[test]
-fn contour_integral_with_a_clean_imaginary_stack_pp73_76() {
+fn contour_integral_as_listed_in_sci_3() {
     let mut c = Calculator::new();
-    key_in_program(&mut c, &contour_integral_program(true));
-    assert_eq!(c.program_lines().len(), 59);
+    key_in_program(&mut c, &contour_integral_program());
+    assert_eq!(c.program_lines().len(), 57);
     let [re, im, d_re, d_im] = run_contour_integral(&mut c, 3);
     assert!((re + 0.324_349_7).abs() < d_re, "Re(I) = {re} ± {d_re}");
     assert!((im - 0.382_053_0).abs() < d_im, "Im(I) = {im} ± {d_im}");
@@ -573,6 +557,36 @@ fn contour_integral_with_a_clean_imaginary_stack_pp73_76() {
     assert_eq!(format!("{im:.2}"), "0.38");
     assert!((d_re - 7.87e-5).abs() < 0.01e-5, "Re(ΔI) = {d_re}");
     assert!((d_im - 1.23e-4).abs() < 0.01e-4, "Im(ΔI) = {d_im}");
+}
+
+/// ∫ and SOLVE set the imaginary X, Y, Z and T to zero before each call of the function
+/// (AFH p. 63: x is a real sample). With 5 + 7i filling the stack, label 1 returns the
+/// imaginary X, which is 0 for every sample, and label 2 returns x plus the imaginary X,
+/// whose root is 0 (it would be -7 with the imaginary stack left alone).
+#[test]
+fn solve_and_integrate_zero_the_imaginary_stack_for_each_call() {
+    let mut c = Calculator::new();
+    key_in_program(
+        &mut c,
+        &[
+            ("f SST 1", "42,21, 1"),
+            ("f -", "42 30"),
+            ("g GSB", "43 32"),
+            ("f SST 2", "42,21, 2"),
+            ("f -", "42 30"),
+            ("+", "40"),
+            ("g GSB", "43 32"),
+        ],
+    );
+    let fill = "5 ENTER 7 f TAN ENTER ENTER ENTER";
+    c.press_keys(fill).unwrap();
+    c.press_keys("0 ENTER 1 f * 1").unwrap();
+    run_to_stop(&mut c);
+    assert_eq!(c.display().text, "0.0000");
+    c.press_keys(fill).unwrap();
+    c.press_keys("2 ENTER 3 f / 2").unwrap();
+    run_to_stop(&mut c);
+    assert!(c.x().to_f64().abs() < 1e-9, "root = {}", c.x().to_f64());
 }
 
 /// The streamline program of pp. 77-79 (label A, with labels 0 to 4 for the loop) as

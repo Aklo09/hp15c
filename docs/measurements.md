@@ -43,3 +43,24 @@ Observations, before any model is fitted:
 - **The format only matters through δ:** FIX n and SCI n − 1 give the same δ when every f(x) has exponent −1, and the pairs measured (runs 3 and 10, 2 and 12, 11 and 13) agree in every digit.
 - **SCI 9 still counts:** δ = 0.5×10⁻⁹ in run 7, so the uncertainty is 1E−9, smaller than SCI 5's.
 - **Stopping points:** cos(sin θ) stops after 15 samples in SCI 2 (and FIX 3, SCI 3) with 2.404005432, which is 6.6E−5 from the true 2.403939431; SCI 6 needs 63 samples and gives the true value. eˣ in SCI 2 stops at the minimum of 7 samples, with 1.718146601 (true 1.718281828).
+
+## ∫ in Complex mode: the imaginary stack during the calls (2026-12-07)
+
+Both runs start from Run mode with `5 ENTER 7 f I`, `ENTER ENTER ENTER` (5 + 7i in every stack register), then `0 ENTER 1` and `f ∫` with the label.
+
+**Run 1, without halts.** Program `LBL 1`, `Re⇄Im`, `RTN`, in FIX 4. Program memory also held the label 1 of the measurements above (f = 1, which would give `1.0000`).
+
+| Display |
+|---|
+| `0.5000` |
+
+**Run 2, halting at each call.** Program `LBL 4`, `Re⇄Im`, `R/S`, `RTN`, in FIX 9. At each stop the display shows the imaginary X that the call started with.
+
+| Stop | Display |
+|---|---|
+| 1 | `0.000000000` |
+| 2 | `0.000000000` |
+| 3 | `0.000000000` |
+| 4 | `0.000000000` |
+
+Run 2 shows the imaginary stack set to zero before each call: leaving it alone would show the previous sample from stop 2 on (0.5, 0.15625 and 0.84375 in the emulator). Run 1 does not fit this. Zeroing gives `0.0000`, while leaving the imaginary stack alone gives close to its `0.5000` (`0.4998` in the emulator), and `0.5000` is also the exact ∫₀¹ x dx. Run 1 is to be repeated with program memory cleared, to see whether a function that does not halt behaves differently.
