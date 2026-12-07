@@ -993,9 +993,11 @@ fn missing_label_and_descriptor_estimates() {
     assert_display(&mut c, "f / 0", "Error 1");
 }
 
-/// The imaginary stack is not touched by SOLVE, and the real part of X is f(x) (p. 181 and
-/// the Advanced Functions Handbook p. 63). The function adds a register to X, which
-/// leaves the imaginary stack alone.
+/// In Complex mode SOLVE samples the real axis: before each call it puts x in the real X,
+/// Y, Z and T and sets the imaginary X, Y, Z and T to zero, and the real part of X is f(x)
+/// (p. 181 and the Advanced Functions Handbook p. 63; the zeroing was measured on a real
+/// HP-15C for ∫, see `docs/measurements.md`). The function adds a register to X, so the
+/// imaginary stack is still zero when SOLVE ends.
 #[test]
 fn complex_mode_uses_the_real_stack() {
     let add_r5: Lines = &[
@@ -1019,7 +1021,7 @@ fn complex_mode_uses_the_real_stack() {
         let i = c.imaginary_stack().unwrap();
         [i.x(), i.y(), i.z(), i.t()].map(|r| r.to_f64())
     };
-    assert_eq!(before, after);
+    assert_eq!(after, [0.0; 4]);
     assert!(c.is_complex_mode());
 }
 
@@ -1958,8 +1960,10 @@ fn negative_digit_counts_from_i_p247() {
     assert_eq!(u_after, u_direct);
 }
 
-/// Complex mode uses the real stack only: the real part of X is f(x), and the imaginary
-/// stack is left alone (Advanced Functions Handbook p. 63).
+/// In Complex mode ∫ samples the real axis: before each call the imaginary X, Y, Z and T
+/// are set to zero, and the real part of X is f(x) (Advanced Functions Handbook p. 63;
+/// measured on a real HP-15C, see `docs/measurements.md`). The function adds a register to
+/// X, so the imaginary stack is still zero when ∫ ends.
 #[test]
 fn complex_mode_uses_the_real_stack_for_an_integral() {
     let add_r5: Lines = &[
@@ -1985,7 +1989,7 @@ fn complex_mode_uses_the_real_stack_for_an_integral() {
         let i = c.imaginary_stack().unwrap();
         [i.x(), i.y(), i.z(), i.t()].map(|r| r.to_f64())
     };
-    assert_eq!(before, after);
+    assert_eq!(after, [0.0; 4]);
 }
 
 /// The listing of ∫ and its keycodes, in USER mode too, and a program with ∫ saved as

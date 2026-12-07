@@ -1583,6 +1583,11 @@ impl Calculator {
                 self.stack.push(second);
                 self.stack.push(first);
             }
+            StatFn::Recall => {
+                let [_, sum_x, _, sum_y, _, _] = sums.to_array();
+                self.stack.push(sum_y);
+                self.stack.push(sum_x);
+            }
             StatFn::Estimate => {
                 let out = sums.estimate(self.stack.number_x()?)?;
                 self.flags

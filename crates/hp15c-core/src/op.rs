@@ -127,6 +127,10 @@ pub enum StatFn {
     LinearRegression,
     /// `ŷ,r` (f .): the estimate of y at X, and the correlation coefficient.
     Estimate,
+    /// `RCL Σ+`: copy Σx (R3) into X and Σy (R5) into Y, lifting the stack twice if lift
+    /// is enabled and once if not (Owner's Handbook p. 50). The keycodes `45 49` are
+    /// inferred, not shown in any Handbook listing.
+    Recall,
 }
 
 /// The ten matrix functions of `f MATRIX n` (`n` from 0 to 9).
@@ -502,7 +506,11 @@ impl Op {
             | Op::StoRandom
             | Op::RclRandom
             | Op::Stat(
-                StatFn::Mean | StatFn::StdDev | StatFn::LinearRegression | StatFn::Estimate,
+                StatFn::Mean
+                | StatFn::StdDev
+                | StatFn::LinearRegression
+                | StatFn::Estimate
+                | StatFn::Recall,
             )
             | Op::Label(_)
             | Op::Gto(_)
@@ -919,6 +927,7 @@ impl Op {
             Op::Stat(StatFn::StdDev) => codes(&[43, 48]),
             Op::Stat(StatFn::LinearRegression) => codes(&[42, 49]),
             Op::Stat(StatFn::Estimate) => codes(&[42, 48]),
+            Op::Stat(StatFn::Recall) => codes(&[45, 49]),
             Op::ClearReg => codes(&[42, 34]),
             Op::Fix(n) => codes(&[42, 7, n]),
             Op::Sci(n) => codes(&[42, 8, n]),
@@ -1127,6 +1136,7 @@ mod tests {
             (Op::Stat(StatFn::StdDev), "43 48"),
             (Op::Stat(StatFn::LinearRegression), "42 49"),
             (Op::Stat(StatFn::Estimate), "42 48"),
+            (Op::Stat(StatFn::Recall), "45 49"),
             (Op::ClearReg, "42 34"),
             (Op::Fix(2), "42, 7, 2"),
             (Op::Sci(3), "42, 8, 3"),
@@ -1414,6 +1424,7 @@ mod tests {
             Op::Stat(StatFn::StdDev),
             Op::Stat(StatFn::LinearRegression),
             Op::Stat(StatFn::Estimate),
+            Op::Stat(StatFn::Recall),
             Op::Label(label(1)),
             Op::Gto(Target::Indirect),
             Op::Gsb(Target::Indirect),

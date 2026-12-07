@@ -286,12 +286,16 @@ impl Stack {
         self.x = value;
     }
 
-    /// Sets the real X, Y, Z and T to `x`, as SOLVE and ∫ do before each run of the
-    /// user's function (Owner's Handbook p. 181). LASTx, the imaginary stack and the lift
-    /// flag are unchanged.
+    /// Sets the real X, Y, Z and T to `x` and, in complex mode, the imaginary X, Y, Z and
+    /// T to zero, as SOLVE and ∫ do before each run of the user's function: x is a real
+    /// sample (Owner's Handbook p. 181; Advanced Functions Handbook p. 63). Both LASTx
+    /// registers and the lift flag are unchanged.
     pub(crate) fn fill_real(&mut self, x: Real) {
         let v = Value::Number(x);
         (self.x, self.y, self.z, self.t) = (v, v, v, v);
+        if let Some(i) = &mut self.imag {
+            (i.x, i.y, i.z, i.t) = (Real::ZERO, Real::ZERO, Real::ZERO, Real::ZERO);
+        }
     }
 
     /// Sets the real LASTx, as ∫ does with its current approximation (Owner's Handbook
@@ -538,6 +542,29 @@ mod tests {
             s.push(n(v));
         }
         s
+    }
+
+    #[test]
+    fn fill_real_zeroes_the_imaginary_stack_but_not_last_x() {
+        let mut s = Stack::default();
+        s.create_imaginary();
+        s.push(n(5));
+        // Give both LASTx registers nonzero values: real 1, imaginary 7.
+        s.complex_unary_result(n(1), n(7));
+        s.complex_unary_result(n(2), n(8));
+        s.fill_real(n(2));
+        assert_eq!((s.x(), s.y(), s.z(), s.t()), (n(2), n(2), n(2), n(2)));
+        assert_eq!(s.last_x(), n(1));
+        let i = s.imaginary().unwrap();
+        assert_eq!(i.last_x(), n(7));
+        assert_eq!(
+            (i.x(), i.y(), i.z(), i.t()),
+            (Real::ZERO, Real::ZERO, Real::ZERO, Real::ZERO)
+        );
+        // Outside Complex mode there is no imaginary stack to touch.
+        let mut s = Stack::default();
+        s.fill_real(n(2));
+        assert!(s.imaginary().is_none());
     }
 
     #[test]

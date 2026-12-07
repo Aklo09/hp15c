@@ -542,7 +542,8 @@ impl Calculator {
         .ok_or(Error::InsufficientMemory)
     }
 
-    /// Sets up one run of the user's function at `x`: x in X, Y, Z and T, stack lift
+    /// Sets up one run of the user's function at `x`: x in X, Y, Z and T (and zero in the
+    /// imaginary X, Y, Z and T in complex mode), stack lift
     /// enabled so that the function's first number lifts it (p. 181), a `marker` to return
     /// to the solver or integrator, and the position at the function's label.
     fn begin_evaluation(&mut self, x: Real, entry: usize, marker: Return) {

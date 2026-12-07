@@ -314,6 +314,9 @@ impl Parser {
                     self.pending = Some(Pending::RclDim);
                     return None;
                 }
+                if key == Key::SigmaPlus && recall && plain {
+                    return Some(Op::Stat(StatFn::Recall));
+                }
                 if key == Key::Chs && plain {
                     self.pending = Some(Pending::MatrixOf { recall });
                     return None;
@@ -827,6 +830,17 @@ mod tests {
             run(&[Key::G, Key::Gto, Key::Sqrt, Key::Sin]),
             vec![Op::Monadic(MonadicFn::Sin)]
         );
+    }
+
+    #[test]
+    fn rcl_sigma_plus_key() {
+        let recall = vec![Op::Stat(StatFn::Recall)];
+        assert_eq!(run(&[Key::Rcl, Key::SigmaPlus]), recall);
+        // STO has no such form, and an f, an operator or a dot cancels it.
+        assert_eq!(run(&[Key::Rcl, Key::F, Key::SigmaPlus]), vec![]);
+        assert_eq!(run(&[Key::Sto, Key::SigmaPlus]), vec![]);
+        assert_eq!(run(&[Key::Rcl, Key::Add, Key::SigmaPlus]), vec![]);
+        assert_eq!(run(&[Key::Rcl, Key::Dot, Key::SigmaPlus]), vec![]);
     }
 
     #[test]

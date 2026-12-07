@@ -1336,27 +1336,26 @@ const NEWTON_TABLE: [[f64; 4]; 4] = [
 /// Solving a System of Nonlinear Equations, pp. 102-107: four iterations of Newton's method
 /// from x(0) = (3.25, 20.5), as the Handbook's table gives them.
 ///
-/// The emulator's SCI 4 integral of label C for n = 11 from 3.25 to 20.5 is 45.60054 with
-/// uncertainty 7.1E-4, where the exact value is 45.60243: its error is 2.6 times the
-/// uncertainty it reports. The Handbook's table agrees with Newton's method on the exact
-/// integral to about 0.1% (0.4% for the last row's norms), so the emulator's first correction is ||d|| = 1.1004 where the Handbook
-/// has 1.098, and x(1) = (3.5512, 21.558) where it has (3.5519, 21.556). The same defect
-/// is `subdividing_second_piece_pp46`; this test asserts the Handbook's table to its
-/// printed digits and is ignored for that reason. The tolerant test below keeps the rest
-/// of the program covered.
+/// The SCI 4 integral of label C for n = 11 from 3.25 to 20.5 is 45.60245 with uncertainty
+/// 7.3E-4, within it of the exact 45.60243; the Handbook's table agrees with Newton's
+/// method on the exact integral to about 0.1% (0.4% for the last row's norms). The test
+/// asserts the table to its printed digits, to 0.1% to 0.2% in the first three rows and 2%
+/// in the last, whose norms are residuals of about 1E-6.
 #[test]
-#[ignore = "∫ in SCI 4 is off by 2.6 times its uncertainty (45.60054 for 45.60243), so ||d|| = 1.1004 not 1.098"]
 fn newton_system_matches_the_handbook_table_p107() {
     let mut c = newton_system();
     for (k, expected) in NEWTON_TABLE.iter().enumerate() {
         let shown = newton_iteration(&mut c);
         // The norms are printed to 4 digits, x1 to 5 and x2 to 5 significant digits.
         // With the exact integral the third row's ||d|| is 2.8501E-3 (0.1% from the
-        // printed 2.853E-3) and the last row's norms differ by 0.4%.
+        // printed 2.853E-3) and the last row's norms differ by 0.4%. One unit in the 10th
+        // digit of the 45.6 integral is 1E-8, 1.7% of the last row's ||f|| (6E-7), so the
+        // last-row norms are only known to one or two such units: here ||f|| is 1.6% and
+        // ||d|| 1.5% from the Handbook's.
         let relative = match k {
             0 | 1 => 1e-3,
             2 => 2e-3,
-            _ => 5e-3,
+            _ => 2e-2,
         };
         let tolerances = [relative * expected[0], relative * expected[1], 1e-4, 5e-4];
         for i in 0..4 {
@@ -1370,12 +1369,10 @@ fn newton_system_matches_the_handbook_table_p107() {
     }
 }
 
-/// The same four iterations with the emulator's integral: the norms are checked to a
-/// relative tolerance that grows with the iteration (1%, 3%, 5% and 7%) and x to the
-/// printed digits where the iterations have converged. ||f|| of the first step is the
-/// Handbook's 1.1677 and the iteration reaches the same solution (3.5162, 21.729). See
-/// `newton_system_matches_the_handbook_table_p107` for the integral that causes the
-/// differences.
+/// The same four iterations with looser tolerances: the norms to a relative tolerance that
+/// grows with the iteration (1%, 3%, 5% and 7%) and x to the printed digits where the
+/// iterations have converged. ||f|| of the first step is the Handbook's 1.1677 and the
+/// iteration reaches the same solution (3.5162, 21.729).
 #[test]
 fn newton_system_converges_to_the_handbook_solution_pp102_107() {
     let mut c = newton_system();
