@@ -58,26 +58,6 @@
 //! Every x handed out is a 10-digit [`Real`], rounded from a value computed to near
 //! `f64` precision, so a node that rounds to a limit is evaluated there. Sums are kept in
 //! `f64`, which has more than the 13 significant digits of the HP-15C's integrator.
-//!
-//! # Examples
-//!
-//! ```
-//! use hp15c_core::math::integrate::{Digits, Integrator, Step};
-//! use hp15c_core::number::Real;
-//!
-//! // The integral of x² from 0 to 3 is 9.
-//! let f = |x: Real| Real::from_f64(x.to_f64() * x.to_f64()).unwrap().value;
-//! let three = Real::from_scaled(false, 3, 0);
-//! let mut integrator = Integrator::new(Real::ZERO, three, Digits::Fixed(4));
-//! let integral = loop {
-//!     match integrator.status() {
-//!         Step::Evaluate(x) => integrator.feed(f(x)),
-//!         Step::Done(integral) => break integral,
-//!     };
-//! };
-//! assert_eq!(integral.value.to_f64(), 9.0);
-//! assert!(integral.uncertainty.to_f64() < 1e-3);
-//! ```
 
 use crate::number::Real;
 
@@ -360,6 +340,7 @@ impl Integrator {
     }
 
     /// How many function values the integrator has taken.
+    #[cfg(test)]
     pub fn samples(&self) -> u32 {
         self.samples
     }
@@ -475,6 +456,22 @@ impl Integrator {
 mod tests {
     use super::*;
     use std::f64::consts::PI;
+
+    #[test]
+    fn integrates_a_closure() {
+        // The integral of x² from 0 to 3 is 9.
+        let f = |x: Real| Real::from_f64(x.to_f64() * x.to_f64()).unwrap().value;
+        let three = Real::from_scaled(false, 3, 0);
+        let mut integrator = Integrator::new(Real::ZERO, three, Digits::Fixed(4));
+        let integral = loop {
+            match integrator.status() {
+                Step::Evaluate(x) => integrator.feed(f(x)),
+                Step::Done(integral) => break integral,
+            };
+        };
+        assert_eq!(integral.value.to_f64(), 9.0);
+        assert!(integral.uncertainty.to_f64() < 1e-3);
+    }
 
     fn real(x: f64) -> Real {
         Real::from_f64(x).unwrap().value

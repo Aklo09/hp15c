@@ -9,11 +9,13 @@
 //! the stack, by the STO and RCL forms in [`Op`](crate::Op).
 
 use crate::error::Error;
+#[cfg(feature = "serde")]
 use crate::memory::POOL_REGISTERS;
 use crate::number::Real;
 use std::fmt;
 
 /// The most elements all five matrices can hold together: the whole pool.
+#[cfg(feature = "serde")]
 pub const MAX_ELEMENTS: usize = POOL_REGISTERS;
 
 /// One of the five matrices, A to E.
@@ -158,7 +160,7 @@ impl From<MatrixName> for Value {
 /// One matrix: its rows, columns, elements and whether it holds an LU decomposition.
 ///
 /// Elements are stored row by row. A matrix is either 0 × 0 (the initial size) or has at
-/// least one row and one column, and never more than [`MAX_ELEMENTS`] elements. The LU
+/// least one row and one column, and never more than 64 elements. The LU
 /// flag is shown as two dashes after the name in the display of its descriptor. MATRIX 9
 /// (determinant), ÷ with a matrix in X and the matrix operations that store their result
 /// in an LU form set it (Owner's Handbook p. 148); DIM, storing a number in every element
@@ -173,7 +175,7 @@ impl From<MatrixName> for Value {
 ///
 /// With the `serde` feature, deserializing fails if the number of elements is not rows
 /// times columns, if only one of rows and columns is 0, if there are more than
-/// [`MAX_ELEMENTS`] elements, if the LU flag is set on a matrix that is not square, or if
+/// 64 elements, if the LU flag is set on a matrix that is not square, or if
 /// the pivot record is not empty without the flag and a valid record (one entry per row,
 /// entry `j` from `j` to the last row) with it. A missing pivot record loads as an empty
 /// one.
@@ -345,7 +347,7 @@ impl Matrix {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "MatricesRepr"))]
-pub struct Matrices {
+pub(crate) struct Matrices {
     matrices: [Matrix; 5],
     result: MatrixName,
 }

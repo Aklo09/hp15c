@@ -328,7 +328,7 @@ fn fold(x: Real, period: u64, quarter: u64) -> (u128, Real) {
 ///
 /// ```
 /// use hp15c_core::math::sci::sin;
-/// use hp15c_core::number::Real;
+/// use hp15c_core::Real;
 /// use hp15c_core::AngleMode;
 ///
 /// // In DEG the sine of 180 is exactly zero and the sine of 30 exactly one half.

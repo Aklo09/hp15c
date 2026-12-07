@@ -22,7 +22,7 @@ const EXPONENT_MIN: i16 = -99;
 /// # Examples
 ///
 /// ```
-/// use hp15c_core::number::Real;
+/// use hp15c_core::Real;
 ///
 /// let two = Real::from_scaled(false, 2, 0);
 /// let three = Real::from_scaled(false, 3, 0);
@@ -377,7 +377,7 @@ impl Real {
     /// no larger number.
     ///
     /// ```
-    /// use hp15c_core::number::Real;
+    /// use hp15c_core::Real;
     /// let nine = Real::from_scaled(false, 9_999_999_999, -9);
     /// assert_eq!(nine.next_up().unwrap().to_string(), "1.000000000E1");
     /// ```
@@ -513,7 +513,7 @@ impl Real {
     /// # Examples
     ///
     /// ```
-    /// use hp15c_core::number::Real;
+    /// use hp15c_core::Real;
     ///
     /// let r = |n: u64| Real::from_scaled(false, n, 0);
     /// // (1 + 2i)(3 + 4i) has real part 1·3 − 2·4.

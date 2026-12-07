@@ -2,12 +2,9 @@
 
 mod common;
 
-use hp15c_core::Key;
-use hp15c_core::parser::Parser;
-
 use common::{assert_display, key_in_program, run_to_stop};
 use hp15c_core::{
-    ArithOp, Calculator, Digit, DyadicFn, FlagArg, FormatKind, Label, MatrixFn, MatrixName,
+    ArithOp, Calculator, Digit, DyadicFn, FlagArg, FormatKind, Key, Label, MatrixFn, MatrixName,
     MonadicFn, Op, ProgramTextError, ProgramTextErrorKind as Kind, Reg, RegArg, RunState, StatFn,
     Target, Test,
 };
@@ -28,25 +25,41 @@ fn flag(n: u8) -> FlagArg {
     FlagArg::number(n).unwrap()
 }
 
-/// Every programmable op the parser can produce from key sequences of up to 4 keys.
+/// Every programmable op that key sequences of up to 4 keys record in P/R mode.
 fn all_ops() -> Vec<Op> {
-    fn walk(parser: &Parser, depth: usize, ops: &mut Vec<Op>) {
+    fn walk(calc: &Calculator, depth: usize, ops: &mut Vec<Op>) {
         for key in Key::ALL {
-            let mut next = parser.clone();
-            match next.feed(key) {
-                Some(op) => {
-                    if op.listing().is_some() && !ops.contains(&op) {
-                        ops.push(op);
-                    }
+            let mut next = calc.clone();
+            next.press(key);
+            // USER mode changes how STO and RCL are read, and the parser starts without it.
+            if !next.is_program_mode() || next.display().annunciators.user {
+                continue;
+            }
+            if next.program_lines().len() > calc.program_lines().len() {
+                let op = *next.program_lines().last().unwrap();
+                if op.listing().is_some() && !ops.contains(&op) {
+                    ops.push(op);
                 }
-                None if depth < 4 && !next.is_idle() => walk(&next, depth + 1, ops),
-                None => {}
+            } else if depth < 4 && next != *calc {
+                walk(&next, depth + 1, ops);
             }
         }
     }
+    let mut calc = Calculator::new();
+    calc.press_keys("g R/S").unwrap();
     let mut ops = Vec::new();
-    walk(&Parser::default(), 1, &mut ops);
+    walk(&calc, 1, &mut ops);
     ops
+}
+
+/// The mnemonic that `save_program` writes after the keycodes of `op`.
+fn mnemonic(op: Op) -> String {
+    let mut calc = Calculator::new();
+    calc.load_program(&format!("{}\n", op.listing().unwrap()))
+        .unwrap();
+    let text = calc.save_program();
+    let line = text.lines().nth(1).unwrap();
+    line.split_once("  # ").unwrap().1.to_string()
 }
 
 /// The text of `ops` the way the listings print them, without line numbers.
@@ -147,7 +160,7 @@ fn matrix_instructions_round_trip() {
     for (op, listing, name, bytes) in &table {
         assert!(ops.contains(op), "{op:?} cannot be keyed in");
         assert_eq!(op.listing().unwrap().to_string(), *listing, "{op:?}");
-        assert_eq!(hp15c_core::program_text::mnemonic(*op), *name);
+        assert_eq!(mnemonic(*op), *name);
         assert_eq!(op.bytes(), *bytes, "{op:?}");
     }
     let lines: Vec<Op> = table.iter().map(|t| t.0).collect();
@@ -276,7 +289,7 @@ fn mnemonics_use_key_labels() {
     ];
     assert_eq!(ops.len(), names.len());
     for (op, name) in ops.iter().zip(names) {
-        assert_eq!(hp15c_core::program_text::mnemonic(*op), name);
+        assert_eq!(mnemonic(*op), name);
     }
 }
 

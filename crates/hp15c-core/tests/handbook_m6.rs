@@ -2095,7 +2095,7 @@ const MEASURED_TEXTS: [(&str, &str); 16] = [
 ];
 
 /// The ten mantissa digits of a number as an integer, as `f CLEAR PREFIX` shows them.
-fn mantissa(x: hp15c_core::number::Real) -> i64 {
+fn mantissa(x: hp15c_core::Real) -> i64 {
     x.digits().parse().unwrap()
 }
 
@@ -2147,8 +2147,11 @@ fn measured_integrals() {
         // The displays of X and Y, as the calculator showed them.
         let (shown_x, shown_y) = MEASURED_TEXTS[usize::from(run_number) - 1];
         assert_eq!(shown, shown_x, "run {run_number}: X as displayed");
+        // Y, shown by x<>y on a copy so that the stack stays as the run left it.
+        let mut swapped = c.clone();
+        swapped.press_keys("x<>y").unwrap();
         assert_eq!(
-            hp15c_core::display::format_real(c.y(), c.notation()),
+            swapped.display().text,
             shown_y,
             "run {run_number}: Y as displayed"
         );

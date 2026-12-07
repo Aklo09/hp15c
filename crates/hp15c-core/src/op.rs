@@ -205,8 +205,12 @@ impl MatrixFn {
 ///
 /// An `Op` is a plain value: it carries all its arguments (such as the register of a
 /// `STO`) and does not depend on calculator state, so it can be stored as a program line.
+///
+/// The enum is `#[non_exhaustive]`: new instructions can be added without a breaking
+/// change, so a `match` on it needs a wildcard arm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum Op {
     /// A digit key (0 to 9) during number entry.
     Digit(Digit),

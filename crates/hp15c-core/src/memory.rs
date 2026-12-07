@@ -48,7 +48,8 @@ impl Reg {
 
     /// Internal number: `n` for `Rn`, `10 + n` for `R.n`, which is also the register's
     /// number in indirect numbering. I is 20, which is the indirect number of R20, not
-    /// of I, so use [`Memory::get`] rather than treating this as a register number.
+    /// of I, so use [`Calculator::register`](crate::Calculator::register) to read a register rather
+    /// than treating this as a register number.
     pub fn index(self) -> usize {
         usize::from(self.0)
     }
@@ -191,9 +192,8 @@ const DEFAULT_HIGHEST: u8 = 19;
 
 /// The data registers and the index register I.
 ///
-/// Each holds a [`Value`]: a number or a matrix descriptor. [`Memory::get`] and
-/// [`Memory::set`] read and write numbers; [`Memory::get_value`] and [`Memory::set_value`]
-/// read and write either.
+/// Each holds a [`Value`]: a number or a matrix descriptor. [`Memory::get`] reads a number
+/// and [`Memory::get_value`] either kind.
 ///
 /// Data registers are numbered 0 to `dd` in indirect numbering: 0 to 9 are R0 to R9, 10
 /// to 19 are R.0 to R.9, and 20 to 65 are R20 to R65. `dd` is the highest allocated
@@ -205,7 +205,7 @@ const DEFAULT_HIGHEST: u8 = 19;
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "MemoryRepr"))]
-pub struct Memory {
+pub(crate) struct Memory {
     /// Registers 0 to `highest`, so its length is `highest + 1`.
     registers: Vec<Value>,
     index: Value,
@@ -282,6 +282,7 @@ impl Memory {
     ///
     /// Returns [`Error::ImproperRegister`] if the register is above the highest
     /// allocated one.
+    #[cfg(test)]
     pub fn set(&mut self, reg: Reg, value: Real) -> Result<(), Error> {
         self.write(reg.into(), value.into())
     }
@@ -292,6 +293,7 @@ impl Memory {
     ///
     /// Returns [`Error::ImproperRegister`] if the register is above the highest
     /// allocated one.
+    #[cfg(test)]
     pub fn set_value(&mut self, reg: Reg, value: Value) -> Result<(), Error> {
         self.write(reg.into(), value)
     }

@@ -81,7 +81,7 @@ fn subtract(a: &Limbs, b: &Limbs) -> Limbs {
 ///
 /// ```
 /// use hp15c_core::math::linalg::Accumulator;
-/// use hp15c_core::number::Real;
+/// use hp15c_core::Real;
 ///
 /// let r = |m: u64, e: i32| Real::from_scaled(false, m, e);
 /// // 1E20·1 + 1·1 − 1E20·1 is 1 exactly, where rounding each step would give 0.

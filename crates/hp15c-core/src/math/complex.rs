@@ -1,7 +1,7 @@
 //! Complex arithmetic and functions, as the HP-15C computes them in Complex mode.
 //!
 //! Every function takes [`Complex`] values and returns the result with an overflow flag,
-//! like the real functions in [`sci`](super::sci). The definitions and principal branches
+//! like the real functions in [`sci`]. The definitions and principal branches
 //! are those of the *HP-15C Advanced Functions Handbook*, Section 3, pp. 59-62.
 //!
 //! - **Real numbers give real answers.** When every imaginary part is zero and the real
@@ -727,7 +727,7 @@ fn asin_im_negative(z: Complex) -> bool {
 ///
 /// ```
 /// use hp15c_core::math::complex::{Complex, asin};
-/// use hp15c_core::number::Real;
+/// use hp15c_core::Real;
 ///
 /// let x = Complex::real(Real::from_scaled(false, 2404, -3));
 /// let w = asin(x).unwrap().value;
