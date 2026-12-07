@@ -7,8 +7,9 @@ use hp15c_core::parser::Parser;
 
 use common::{assert_display, key_in_program, run_to_stop};
 use hp15c_core::{
-    ArithOp, Calculator, DyadicFn, FlagArg, FormatKind, Label, MatrixFn, MatrixName, MonadicFn, Op,
-    ProgramTextError, ProgramTextErrorKind as Kind, Reg, RegArg, RunState, StatFn, Target, Test,
+    ArithOp, Calculator, Digit, DyadicFn, FlagArg, FormatKind, Label, MatrixFn, MatrixName,
+    MonadicFn, Op, ProgramTextError, ProgramTextErrorKind as Kind, Reg, RegArg, RunState, StatFn,
+    Target, Test,
 };
 
 fn r(n: u8) -> RegArg {
@@ -204,7 +205,7 @@ fn mnemonics_use_key_labels() {
         Op::Dse(ri()),
         Op::SetFlag(flag(0)),
         Op::TestFlag(FlagArg::Indirect),
-        Op::Fix(2),
+        Op::Fix(Digit::D2),
         Op::IndirectFormat(FormatKind::Sci),
         Op::Monadic(MonadicFn::Sqrt),
         Op::Monadic(MonadicFn::Square),
@@ -220,7 +221,7 @@ fn mnemonics_use_key_labels() {
         Op::Chs,
         Op::Eex,
         Op::DecimalPoint,
-        Op::Digit(7),
+        Op::Digit(Digit::D7),
         Op::Rtn,
         Op::RunStop,
         Op::Pause,
@@ -513,7 +514,7 @@ fn load_in_program_mode_and_stops_a_running_program() {
     calc.load_program("1\n").unwrap();
     assert_eq!(calc.run_state(), RunState::Stopped);
     assert_eq!(calc.current_line(), 0);
-    assert_eq!(calc.program_lines(), [Op::Digit(1)]);
+    assert_eq!(calc.program_lines(), [Op::Digit(Digit::D1)]);
 
     // P/R mode stays on.
     let mut calc = Calculator::new();

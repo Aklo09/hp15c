@@ -46,6 +46,7 @@
 //!   descriptor in X (ZC to ZP and back) and MATRIX 2 and 3 (ZP to Z̃ and back). Any other
 //!   operation that meets a descriptor gives Error 1.
 
+pub mod digit;
 pub mod display;
 pub mod entry;
 pub mod error;
@@ -64,6 +65,7 @@ pub mod program;
 pub mod program_text;
 pub mod stack;
 
+pub use digit::Digit;
 pub use display::{Annunciators, Display, Notation, RadixMark};
 pub use error::Error;
 pub use exec::RunState;
@@ -724,7 +726,7 @@ impl Calculator {
     /// # Examples
     ///
     /// ```
-    /// use hp15c_core::{Calculator, Op};
+    /// use hp15c_core::{Calculator, Digit, Op};
     ///
     /// let mut calc = Calculator::new();
     /// // Record 2 ENTER 3 + as lines 001 to 004, then read the program back.
@@ -732,7 +734,7 @@ impl Calculator {
     /// assert!(calc.is_program_mode());
     /// assert_eq!(calc.current_line(), 4);
     /// assert_eq!(calc.program_lines().len(), 4);
-    /// assert_eq!(calc.program_lines()[0], Op::Digit(2));
+    /// assert_eq!(calc.program_lines()[0], Op::Digit(Digit::D2));
     /// assert_eq!(calc.display().text, "004-      40");
     ///
     /// // Four bytes take one of the 46 free registers, leaving 3 bytes in it.
@@ -895,7 +897,7 @@ impl Calculator {
     /// as its digit count too.
     fn set_notation(&mut self, notation: Notation) {
         let (Notation::Fix(n) | Notation::Sci(n) | Notation::Eng(n)) = notation;
-        self.digits = DigitCount::new(i8::try_from(n).unwrap_or(MAX_DIGITS));
+        self.digits = DigitCount::new(i8::try_from(n.get()).unwrap_or(MAX_DIGITS));
         self.notation = notation;
     }
 
@@ -1109,7 +1111,7 @@ impl Calculator {
                         .unwrap_or(MAX_DIGITS)
                 };
                 self.digits = DigitCount::new(signed);
-                let digits = u8::try_from(signed.max(0)).unwrap_or(0);
+                let digits = Digit::new(u8::try_from(signed).unwrap_or(0)).unwrap_or(Digit::D9);
                 self.notation = match kind {
                     FormatKind::Fix => Notation::Fix(digits),
                     FormatKind::Sci => Notation::Sci(digits),
@@ -1516,7 +1518,7 @@ impl Calculator {
     /// [`Error::ImproperMatrixOperation`] if I holds a matrix descriptor.
     fn flag_number(&self, arg: FlagArg) -> Result<u8, Error> {
         match arg {
-            FlagArg::Number(n) => Ok(n),
+            FlagArg::Number(n) => Ok(n.get()),
             FlagArg::Indirect => u8::try_from(self.index_magnitude()?)
                 .ok()
                 .filter(|&n| n <= 9)
@@ -1771,6 +1773,7 @@ fn count_to_real(n: usize) -> Real {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Digit;
 
     fn real(n: u64) -> Real {
         Real::from_scaled(false, n, 0)
@@ -1822,9 +1825,9 @@ mod tests {
     #[test]
     fn flag_test_reports_flag() {
         let mut c = Calculator::new();
-        assert_eq!(c.flag_is_set(FlagArg::Number(3)), Ok(false));
+        assert_eq!(c.flag_is_set(FlagArg::Number(Digit::D3)), Ok(false));
         c.flags.put(3, true).unwrap();
-        assert_eq!(c.flag_is_set(FlagArg::Number(3)), Ok(true));
+        assert_eq!(c.flag_is_set(FlagArg::Number(Digit::D3)), Ok(true));
         c.memory.set(Reg::I, real(3)).unwrap();
         assert_eq!(c.flag_is_set(FlagArg::Indirect), Ok(true));
         c.memory.set(Reg::I, real(10)).unwrap();
@@ -1970,6 +1973,34 @@ mod tests {
         assert_eq!(value["memory"]["index"], "B");
         assert!(value["memory"]["registers"][3]["mantissa"].is_number());
         assert_eq!(value["matrices"]["result"], "C");
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn deserialize_rejects_a_digit_above_9() {
+        let state = serde_json::to_value(Calculator::new()).unwrap();
+        let load = |edit: &dyn Fn(&mut serde_json::Value)| {
+            let mut value = state.clone();
+            edit(&mut value);
+            serde_json::from_value::<Calculator>(value)
+        };
+        let notation = |v: &mut serde_json::Value, n: serde_json::Value| v["notation"] = n;
+        assert!(load(&|v| notation(v, serde_json::json!({"Fix": 4}))).is_ok());
+        let err = load(&|v| notation(v, serde_json::json!({"Fix": 200}))).unwrap_err();
+        assert!(err.to_string().contains("invalid digit 200"), "{err}");
+        assert!(load(&|v| notation(v, serde_json::json!({"Sci": 10}))).is_err());
+        assert!(load(&|v| notation(v, serde_json::json!({"Eng": 10}))).is_err());
+        for line in [
+            serde_json::json!({"Digit": 10}),
+            serde_json::json!({"Fix": 10}),
+            serde_json::json!({"TestFlag": {"Number": 10}}),
+        ] {
+            let with = |v: &mut serde_json::Value| {
+                v["program"]["lines"] = serde_json::json!([line]);
+                v["program"]["current"] = 1.into();
+            };
+            assert!(load(&with).is_err(), "{line}");
+        }
     }
 
     #[cfg(feature = "serde")]

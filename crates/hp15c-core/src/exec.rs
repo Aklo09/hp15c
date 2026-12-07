@@ -765,7 +765,7 @@ impl Calculator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Key;
+    use crate::{Digit, Key};
 
     fn with_program(keys: &str) -> Calculator {
         let mut c = Calculator::new();
@@ -1187,7 +1187,7 @@ mod tests {
     fn deserialize_rejects_a_digit_count_that_disagrees_with_the_format() {
         let mut c = Calculator::new();
         c.press_keys("3 CHS STO TAN f 7 TAN").unwrap();
-        assert_eq!(c.notation(), crate::Notation::Fix(0));
+        assert_eq!(c.notation(), crate::Notation::Fix(Digit::D0));
         let json = serde_json::to_string(&c).unwrap();
         assert!(json.contains("\"digits\":-3"), "{json}");
         assert!(serde_json::from_str::<Calculator>(&json).is_ok());

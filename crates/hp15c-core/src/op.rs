@@ -1,5 +1,6 @@
 //! Fully decoded calculator instructions.
 
+use crate::digit::Digit;
 use crate::listing::{Field, Listing};
 use crate::matrix::MatrixName;
 use crate::memory::{Reg, RegKind};
@@ -208,7 +209,7 @@ impl MatrixFn {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Op {
     /// A digit key (0 to 9) during number entry.
-    Digit(u8),
+    Digit(Digit),
     /// The decimal point key during number entry.
     DecimalPoint,
     /// EEX: start the exponent of the number being entered.
@@ -286,11 +287,11 @@ pub enum Op {
     /// `CLEAR PREFIX` (f CLEAR PREFIX): no effect on the stack or registers.
     ClearPrefix,
     /// `FIX n` (n from 0 to 9).
-    Fix(u8),
+    Fix(Digit),
     /// `SCI n` (n from 0 to 9).
-    Sci(u8),
+    Sci(Digit),
     /// `ENG n` (n from 0 to 9).
-    Eng(u8),
+    Eng(Digit),
     /// `DEG`, `RAD` or `GRAD`.
     SetAngle(AngleMode),
     /// `LBL` (f SST): mark a program line with a label.
@@ -666,46 +667,22 @@ pub enum Target {
 /// The flag operand of `SF`, `CF` and `F?`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(try_from = "FlagArgRepr"))]
 pub enum FlagArg {
-    /// Flag 0 to 9. The number must be at most 9; use [`FlagArg::number`] for a checked
-    /// constructor.
-    Number(u8),
+    /// Flag 0 to 9.
+    Number(Digit),
     /// `I` (the TAN key): the flag whose number is in register I.
     Indirect,
-}
-
-/// The shape of [`FlagArg`] before its range is checked.
-#[cfg(feature = "serde")]
-#[derive(serde::Deserialize)]
-enum FlagArgRepr {
-    Number(u8),
-    Indirect,
-}
-
-#[cfg(feature = "serde")]
-impl TryFrom<FlagArgRepr> for FlagArg {
-    type Error = String;
-
-    fn try_from(v: FlagArgRepr) -> Result<Self, String> {
-        match v {
-            FlagArgRepr::Number(n) => {
-                FlagArg::number(n).ok_or_else(|| format!("invalid flag number {n}"))
-            }
-            FlagArgRepr::Indirect => Ok(FlagArg::Indirect),
-        }
-    }
 }
 
 impl FlagArg {
     /// Flag `n`, for `n` from 0 to 9. Returns `None` for any other `n`.
     pub fn number(n: u8) -> Option<FlagArg> {
-        (n <= 9).then_some(FlagArg::Number(n))
+        Digit::new(n).map(FlagArg::Number)
     }
 
     fn code(self) -> u8 {
         match self {
-            FlagArg::Number(n) => n,
+            FlagArg::Number(n) => n.get(),
             FlagArg::Indirect => 25,
         }
     }
@@ -889,7 +866,7 @@ impl Op {
     pub fn listing(self) -> Option<Listing> {
         use Field::Code as C;
         match self {
-            Op::Digit(d) => codes(&[d]),
+            Op::Digit(d) => codes(&[d.get()]),
             Op::DecimalPoint => codes(&[48]),
             Op::Eex => codes(&[26]),
             Op::Chs => codes(&[16]),
@@ -929,9 +906,9 @@ impl Op {
             Op::Stat(StatFn::Estimate) => codes(&[42, 48]),
             Op::Stat(StatFn::Recall) => codes(&[45, 49]),
             Op::ClearReg => codes(&[42, 34]),
-            Op::Fix(n) => codes(&[42, 7, n]),
-            Op::Sci(n) => codes(&[42, 8, n]),
-            Op::Eng(n) => codes(&[42, 9, n]),
+            Op::Fix(n) => codes(&[42, 7, n.get()]),
+            Op::Sci(n) => codes(&[42, 8, n.get()]),
+            Op::Eng(n) => codes(&[42, 9, n.get()]),
             Op::SetAngle(AngleMode::Deg) => codes(&[43, 7]),
             Op::SetAngle(AngleMode::Rad) => codes(&[43, 8]),
             Op::SetAngle(AngleMode::Grad) => codes(&[43, 9]),
@@ -1044,6 +1021,7 @@ impl Op {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Digit;
 
     fn reg(n: u8) -> RegArg {
         RegArg::Direct(Reg::numbered(n).unwrap())
@@ -1066,7 +1044,7 @@ mod tests {
         use ArithOp::*;
         let ind = RegArg::Direct(Reg::I);
         let cases: Vec<(Op, &str)> = vec![
-            (Op::Digit(2), " 2"),
+            (Op::Digit(Digit::D2), " 2"),
             (Op::DecimalPoint, "48"),
             (Op::Eex, "26"),
             (Op::Chs, "16"),
@@ -1138,9 +1116,9 @@ mod tests {
             (Op::Stat(StatFn::Estimate), "42 48"),
             (Op::Stat(StatFn::Recall), "45 49"),
             (Op::ClearReg, "42 34"),
-            (Op::Fix(2), "42, 7, 2"),
-            (Op::Sci(3), "42, 8, 3"),
-            (Op::Eng(4), "42, 9, 4"),
+            (Op::Fix(Digit::D2), "42, 7, 2"),
+            (Op::Sci(Digit::D3), "42, 8, 3"),
+            (Op::Eng(Digit::D4), "42, 9, 4"),
             (Op::SetAngle(AngleMode::Deg), "43  7"),
             (Op::SetAngle(AngleMode::Rad), "43  8"),
             (Op::SetAngle(AngleMode::Grad), "43  9"),
@@ -1166,9 +1144,9 @@ mod tests {
             (Op::Test(Test::XEqZero), "43 20"),
             (Op::Test(Test::XNeZero), "43,30, 0"),
             (Op::Test(Test::XGeY), "43,30, 9"),
-            (Op::SetFlag(FlagArg::Number(0)), "43, 4, 0"),
-            (Op::ClearFlag(FlagArg::Number(0)), "43, 5, 0"),
-            (Op::TestFlag(FlagArg::Number(0)), "43, 6, 0"),
+            (Op::SetFlag(FlagArg::Number(Digit::D0)), "43, 4, 0"),
+            (Op::ClearFlag(FlagArg::Number(Digit::D0)), "43, 5, 0"),
+            (Op::TestFlag(FlagArg::Number(Digit::D0)), "43, 6, 0"),
             (Op::TestFlag(FlagArg::Indirect), "43, 6,25"),
             (Op::Exchange(reg(3)), "42, 4, 3"),
             (Op::Dse(reg(2)), "42, 5, 2"),
@@ -1224,12 +1202,12 @@ mod tests {
         let two = [
             Op::Label(label(10)),
             Op::Gto(Target::Label(label(19))),
-            Op::SetFlag(FlagArg::Number(1)),
+            Op::SetFlag(FlagArg::Number(Digit::D1)),
             Op::ClearFlag(FlagArg::Indirect),
-            Op::TestFlag(FlagArg::Number(9)),
-            Op::Fix(2),
-            Op::Sci(0),
-            Op::Eng(9),
+            Op::TestFlag(FlagArg::Number(Digit::D9)),
+            Op::Fix(Digit::D2),
+            Op::Sci(Digit::D0),
+            Op::Eng(Digit::D9),
             Op::IndirectFormat(FormatKind::Sci),
             Op::Exchange(reg(2)),
             Op::Dse(reg(9)),
@@ -1274,7 +1252,7 @@ mod tests {
             Op::Sto(RegArg::Indirect),
             Op::StoRandom,
             Op::RclRandom,
-            Op::Digit(3),
+            Op::Digit(Digit::D3),
             Op::Rtn,
             Op::RunStop,
             Op::Pause,
@@ -1350,14 +1328,18 @@ mod tests {
         assert!(serde_json::from_str::<Label>("25").is_err());
         assert!(serde_json::from_str::<Label>("255").is_err());
 
-        for f in [FlagArg::Number(9), FlagArg::Number(0), FlagArg::Indirect] {
+        for f in [
+            FlagArg::Number(Digit::D9),
+            FlagArg::Number(Digit::D0),
+            FlagArg::Indirect,
+        ] {
             let json = serde_json::to_string(&f).unwrap();
             assert_eq!(serde_json::from_str::<FlagArg>(&json).unwrap(), f);
         }
         assert!(serde_json::from_str::<FlagArg>(r#"{"Number":10}"#).is_err());
         assert!(serde_json::from_str::<FlagArg>(r#"{"Number":200}"#).is_err());
 
-        let op = Op::TestFlag(FlagArg::Number(3));
+        let op = Op::TestFlag(FlagArg::Number(Digit::D3));
         let json = serde_json::to_string(&op).unwrap();
         assert_eq!(serde_json::from_str::<Op>(&json).unwrap(), op);
         assert!(serde_json::from_str::<Op>(r#"{"SetFlag":{"Number":12}}"#).is_err());
@@ -1368,7 +1350,7 @@ mod tests {
         use ArithOp::Add;
         use LiftEffect::*;
         let ind = RegArg::Indirect;
-        let flag = FlagArg::Number(1);
+        let flag = FlagArg::Number(Digit::D1);
         let disable = [
             Op::Enter,
             Op::ClearX,
@@ -1377,9 +1359,9 @@ mod tests {
             Op::Backspace,
         ];
         let neutral = [
-            Op::Fix(2),
-            Op::Sci(2),
-            Op::Eng(2),
+            Op::Fix(Digit::D2),
+            Op::Sci(Digit::D2),
+            Op::Eng(Digit::D2),
             Op::IndirectFormat(FormatKind::Fix),
             Op::SetAngle(AngleMode::Rad),
             Op::GotoLine(5),
@@ -1396,7 +1378,7 @@ mod tests {
             Op::ProgramMode,
         ];
         let enable = [
-            Op::Digit(1),
+            Op::Digit(Digit::D1),
             Op::DecimalPoint,
             Op::Eex,
             Op::Chs,

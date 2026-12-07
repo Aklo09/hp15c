@@ -1,0 +1,100 @@
+//! The [`Digit`] type: a number from 0 to 9.
+
+use std::fmt;
+
+/// A decimal digit, 0 to 9.
+///
+/// Digit keys, FIX/SCI/ENG digit counts and flag numbers all hold one. The range is
+/// checked when a `Digit` is made, so code that receives one never checks it again, and
+/// a saved state that holds a larger number is rejected on load. The saved form is the
+/// plain number.
+///
+/// ```
+/// use hp15c_core::Digit;
+///
+/// assert_eq!(Digit::new(7).map(Digit::get), Some(7));
+/// assert_eq!(Digit::new(10), None);
+/// assert_eq!(Digit::D3.get(), 3);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
+pub struct Digit(u8);
+
+impl Digit {
+    /// The digit 0.
+    pub const D0: Digit = Digit(0);
+    /// The digit 1.
+    pub const D1: Digit = Digit(1);
+    /// The digit 2.
+    pub const D2: Digit = Digit(2);
+    /// The digit 3.
+    pub const D3: Digit = Digit(3);
+    /// The digit 4.
+    pub const D4: Digit = Digit(4);
+    /// The digit 5.
+    pub const D5: Digit = Digit(5);
+    /// The digit 6.
+    pub const D6: Digit = Digit(6);
+    /// The digit 7.
+    pub const D7: Digit = Digit(7);
+    /// The digit 8.
+    pub const D8: Digit = Digit(8);
+    /// The digit 9.
+    pub const D9: Digit = Digit(9);
+
+    /// The digit `n`, or `None` if `n` is above 9.
+    pub const fn new(n: u8) -> Option<Digit> {
+        if n <= 9 { Some(Digit(n)) } else { None }
+    }
+
+    /// The value, 0 to 9.
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
+
+impl From<Digit> for u8 {
+    fn from(d: Digit) -> u8 {
+        d.0
+    }
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<u8> for Digit {
+    type Error = String;
+
+    fn try_from(v: u8) -> Result<Self, String> {
+        Digit::new(v).ok_or_else(|| format!("invalid digit {v}"))
+    }
+}
+
+impl fmt::Display for Digit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_accepts_0_to_9_only() {
+        for n in 0..=9 {
+            assert_eq!(Digit::new(n).map(Digit::get), Some(n));
+        }
+        for n in 10..=255 {
+            assert_eq!(Digit::new(n), None);
+        }
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn saved_as_a_plain_number() {
+        assert_eq!(serde_json::to_string(&Digit::D7).unwrap(), "7");
+        assert_eq!(serde_json::from_str::<Digit>("9").unwrap(), Digit::D9);
+        assert!(serde_json::from_str::<Digit>("10").is_err());
+        assert!(serde_json::from_str::<Digit>("200").is_err());
+    }
+}

@@ -1,5 +1,6 @@
 //! What the calculator's display shows: text, blinking and annunciators.
 
+use crate::digit::Digit;
 use crate::math::integrate::{MAX_DIGITS, MIN_DIGITS};
 use crate::matrix::MatrixName;
 use crate::number::Real;
@@ -10,17 +11,17 @@ use crate::op::Op;
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Notation {
     /// Fixed point with `n` decimals.
-    Fix(u8),
+    Fix(Digit),
     /// Scientific: one integer digit, `n` decimals, exponent.
-    Sci(u8),
+    Sci(Digit),
     /// Engineering: exponent a multiple of 3, `n + 1` significant digits.
-    Eng(u8),
+    Eng(Digit),
 }
 
 impl Default for Notation {
     /// `FIX 4`.
     fn default() -> Self {
-        Notation::Fix(4)
+        Notation::Fix(Digit::D4)
     }
 }
 
@@ -119,7 +120,7 @@ impl DigitCount {
     #[cfg(feature = "serde")]
     pub(crate) fn matches(self, notation: Notation) -> bool {
         let (Notation::Fix(n) | Notation::Sci(n) | Notation::Eng(n)) = notation;
-        self.0.max(0) == i8::try_from(n).unwrap_or(i8::MAX)
+        self.0.max(0) == i8::try_from(n.get()).unwrap_or(i8::MAX)
     }
 }
 
@@ -183,13 +184,14 @@ pub fn group_thousands(int_digits: &str) -> String {
 /// the first seven mantissa digits, cut, such as `9.999960 99` for 9.99996E99 in FIX 4.
 ///
 /// ```
+/// use hp15c_core::Digit;
 /// use hp15c_core::display::{format_real, Notation};
 /// use hp15c_core::number::Real;
 ///
 /// let x = Real::from_scaled(false, 123456, 0);
-/// assert_eq!(format_real(x, Notation::Fix(4)), "123,456.0000");
-/// assert_eq!(format_real(x, Notation::Sci(4)), "1.2346 05");
-/// assert_eq!(format_real(x, Notation::Eng(2)), "123. 03");
+/// assert_eq!(format_real(x, Notation::Fix(Digit::D4)), "123,456.0000");
+/// assert_eq!(format_real(x, Notation::Sci(Digit::D4)), "1.2346 05");
+/// assert_eq!(format_real(x, Notation::Eng(Digit::D2)), "123. 03");
 /// ```
 pub fn format_real(x: Real, notation: Notation) -> String {
     match notation {
@@ -209,14 +211,14 @@ fn exponent_text(e: i32) -> String {
 
 /// For FIX `n`: the number of decimals shown and `|x|` rounded to them as an integer, or
 /// `None` when the number must be shown in SCI instead.
-fn fix_scaled(x: Real, n: u8) -> Option<(u32, u128)> {
+fn fix_scaled(x: Real, n: Digit) -> Option<(u32, u128)> {
     let e = i32::from(x.exponent());
     if e >= 10 {
         return None;
     }
     // Digits left of the point (a lone leading zero counts as one); the display holds 10.
     let int_digits = u32::try_from(e + 1).unwrap_or(1).max(1);
-    let decimals = u32::from(n.min(9)).min(10 - int_digits);
+    let decimals = u32::from(n.get()).min(10 - int_digits);
     let scaled = x.round_to_decimals(decimals)?;
     if scaled == 0 {
         return None;
@@ -225,9 +227,9 @@ fn fix_scaled(x: Real, n: u8) -> Option<(u32, u128)> {
 }
 
 /// FIX format, or `None` when the number must be shown in SCI instead.
-fn fix(x: Real, n: u8) -> Option<String> {
+fn fix(x: Real, n: Digit) -> Option<String> {
     if x.is_zero() {
-        return Some(format!("0.{}", "0".repeat(usize::from(n.min(9)))));
+        return Some(format!("0.{}", "0".repeat(usize::from(n.get()))));
     }
     let (decimals, scaled) = fix_scaled(x, n)?;
     let decimals = usize::try_from(decimals).ok()?;
@@ -274,12 +276,13 @@ pub fn descriptor_text(name: MatrixName, rows: usize, cols: usize, lu: bool) -> 
 /// shows it unrounded.
 ///
 /// ```
+/// use hp15c_core::Digit;
 /// use hp15c_core::display::{round_to_notation, Notation};
 /// use hp15c_core::number::Real;
 ///
 /// let x = Real::from_scaled(false, 123456789, -4); // 12345.6789
-/// assert_eq!(round_to_notation(x, Notation::Fix(2)).to_string(), "1.234568000E4");
-/// assert_eq!(round_to_notation(x, Notation::Sci(2)).to_string(), "1.230000000E4");
+/// assert_eq!(round_to_notation(x, Notation::Fix(Digit::D2)).to_string(), "1.234568000E4");
+/// assert_eq!(round_to_notation(x, Notation::Sci(Digit::D2)).to_string(), "1.230000000E4");
 /// ```
 pub fn round_to_notation(x: Real, notation: Notation) -> Real {
     if x.is_zero() {
@@ -298,8 +301,8 @@ pub fn round_to_notation(x: Real, notation: Notation) -> Real {
 }
 
 /// Rounds to `n + 1` significant digits, or `None` when the carry would pass `E99`.
-fn round_significant(x: Real, n: u8) -> Option<Real> {
-    let sig = u32::from(n.min(9)) + 1;
+fn round_significant(x: Real, n: Digit) -> Option<Real> {
+    let sig = u32::from(n.get()) + 1;
     let (q, e) = x.round_sig(sig)?;
     let scale = e - i32::try_from(sig).ok()? + 1;
     Some(Real::from_scaled(x.is_negative(), q, scale))
@@ -331,8 +334,8 @@ fn unrounded_text(x: Real) -> String {
     )
 }
 
-fn sci(x: Real, n: u8) -> String {
-    let n = usize::from(n.min(9));
+fn sci(x: Real, n: Digit) -> String {
+    let n = usize::from(n.get());
     let Some((q, e)) = x.round_sig(u32::try_from(n + 1).unwrap_or(10)) else {
         return unrounded_text(x);
     };
@@ -343,8 +346,8 @@ fn sci(x: Real, n: u8) -> String {
     format!("{}{}.{} {}", sign(x), head, tail, exponent_text(e))
 }
 
-fn eng(x: Real, n: u8) -> String {
-    let n = usize::from(n.min(9));
+fn eng(x: Real, n: Digit) -> String {
+    let n = usize::from(n.get());
     let Some((q, e)) = x.round_sig(u32::try_from(n + 1).unwrap_or(10)) else {
         return unrounded_text(x);
     };
@@ -385,6 +388,7 @@ pub(crate) fn program_line_text(line: usize, op: Option<Op>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Digit;
 
     fn r(neg: bool, mag: u64, exp10: i32) -> Real {
         Real::from_scaled(neg, mag, exp10)
@@ -392,7 +396,7 @@ mod tests {
 
     #[test]
     fn radix_mark_swaps_points_and_commas() {
-        let x = format_real(r(true, 123456789, -2), Notation::Fix(4));
+        let x = format_real(r(true, 123456789, -2), Notation::Fix(Digit::D4));
         assert_eq!(x, "-1,234,567.890");
         assert_eq!(RadixMark::Point.apply(x.clone()), "-1,234,567.890");
         assert_eq!(RadixMark::Comma.apply(x), "-1.234.567,890");
@@ -412,7 +416,7 @@ mod tests {
 
     #[test]
     fn fix_format() {
-        let f4 = Notation::Fix(4);
+        let f4 = Notation::Fix(Digit::D4);
         assert_eq!(format_real(Real::ZERO, f4), "0.0000");
         assert_eq!(format_real(r(true, 5, 0), f4), "-5.0000");
         assert_eq!(format_real(r(false, 12345678, -4), f4), "1,234.5678");
@@ -420,14 +424,20 @@ mod tests {
         assert_eq!(format_real(r(false, 1, 10), f4), "1.0000 10");
         assert_eq!(format_real(r(false, 1, -5), f4), "1.0000 -05");
         assert_eq!(format_real(r(false, 5, -5), f4), "0.0001");
-        assert_eq!(format_real(r(false, 25, -1), Notation::Fix(0)), "3.");
-        assert_eq!(format_real(r(true, 25, -1), Notation::Fix(0)), "-3.");
         assert_eq!(
-            format_real(r(false, 9_999_999_999, 0), Notation::Fix(0)),
+            format_real(r(false, 25, -1), Notation::Fix(Digit::D0)),
+            "3."
+        );
+        assert_eq!(
+            format_real(r(true, 25, -1), Notation::Fix(Digit::D0)),
+            "-3."
+        );
+        assert_eq!(
+            format_real(r(false, 9_999_999_999, 0), Notation::Fix(Digit::D0)),
             "9,999,999,999."
         );
         assert_eq!(
-            format_real(r(false, 99_999_999_995, -1), Notation::Fix(0)),
+            format_real(r(false, 99_999_999_995, -1), Notation::Fix(Digit::D0)),
             "1. 10"
         );
     }
@@ -436,43 +446,55 @@ mod tests {
     fn rounding_matches_display() {
         let x = r(false, 123456789, -4); // 12345.6789
         assert_eq!(
-            round_to_notation(x, Notation::Fix(2)),
+            round_to_notation(x, Notation::Fix(Digit::D2)),
             r(false, 1234568, -2)
         );
-        assert_eq!(round_to_notation(x, Notation::Fix(0)), r(false, 12346, 0));
-        assert_eq!(round_to_notation(x, Notation::Sci(2)), r(false, 123, 2));
-        assert_eq!(round_to_notation(x, Notation::Eng(1)), r(false, 12, 3));
         assert_eq!(
-            round_to_notation(r(true, 25, -1), Notation::Fix(0)),
+            round_to_notation(x, Notation::Fix(Digit::D0)),
+            r(false, 12346, 0)
+        );
+        assert_eq!(
+            round_to_notation(x, Notation::Sci(Digit::D2)),
+            r(false, 123, 2)
+        );
+        assert_eq!(
+            round_to_notation(x, Notation::Eng(Digit::D1)),
+            r(false, 12, 3)
+        );
+        assert_eq!(
+            round_to_notation(r(true, 25, -1), Notation::Fix(Digit::D0)),
             r(true, 3, 0)
         );
         // Too small for FIX: shown, and so rounded, as SCI.
         assert_eq!(
-            round_to_notation(r(false, 123456, -10), Notation::Fix(4)),
+            round_to_notation(r(false, 123456, -10), Notation::Fix(Digit::D4)),
             r(false, 12346, -9)
         );
         // A carry moves the exponent.
         assert_eq!(
-            round_to_notation(r(false, 99996, -4), Notation::Sci(3)),
+            round_to_notation(r(false, 99996, -4), Notation::Sci(Digit::D3)),
             r(false, 1, 1)
         );
-        assert_eq!(round_to_notation(Real::ZERO, Notation::Sci(3)), Real::ZERO);
+        assert_eq!(
+            round_to_notation(Real::ZERO, Notation::Sci(Digit::D3)),
+            Real::ZERO
+        );
         // A carry past E99 leaves the number unchanged (measured on an original HP-15C
         // in FIX 4, issue 15; SCI and ENG *unverified*).
         let big = r(false, 999_996, 94); // 9.99996E99
-        assert_eq!(round_to_notation(big, Notation::Fix(4)), big);
-        assert_eq!(round_to_notation(big, Notation::Sci(3)), big);
-        assert_eq!(round_to_notation(big, Notation::Eng(3)), big);
+        assert_eq!(round_to_notation(big, Notation::Fix(Digit::D4)), big);
+        assert_eq!(round_to_notation(big, Notation::Sci(Digit::D3)), big);
+        assert_eq!(round_to_notation(big, Notation::Eng(Digit::D3)), big);
     }
 
     #[test]
     fn sci_format() {
-        let s4 = Notation::Sci(4);
+        let s4 = Notation::Sci(Digit::D4);
         assert_eq!(format_real(r(false, 123456, 0), s4), "1.2346 05");
         assert_eq!(format_real(r(true, 123456, -10), s4), "-1.2346 -05");
         assert_eq!(format_real(Real::ZERO, s4), "0.0000 00");
         assert_eq!(
-            format_real(r(false, 1234567891, -9), Notation::Sci(9)),
+            format_real(r(false, 1234567891, -9), Notation::Sci(Digit::D9)),
             "1.234567 00"
         );
         assert_eq!(format_real(r(false, 9_999_999_999, 90), s4), "9.999999 99");
@@ -481,20 +503,26 @@ mod tests {
         // *unverified*).
         assert_eq!(format_real(r(false, 999_996, 94), s4), "9.999960 99");
         assert_eq!(
-            format_real(r(true, 999_996, 94), Notation::Sci(2)),
+            format_real(r(true, 999_996, 94), Notation::Sci(Digit::D2)),
             "-9.999960 99"
         );
     }
 
     #[test]
     fn eng_format() {
-        let e2 = Notation::Eng(2);
+        let e2 = Notation::Eng(Digit::D2);
         assert_eq!(format_real(r(false, 12345, 0), e2), "12.3 03");
         assert_eq!(format_real(r(false, 12345, -7), e2), "1.23 -03");
         assert_eq!(format_real(r(false, 12345, -9), e2), "12.3 -06");
         assert_eq!(format_real(Real::ZERO, e2), "0.00 00");
-        assert_eq!(format_real(r(false, 5, 0), Notation::Eng(0)), "5. 00");
-        assert_eq!(format_real(r(false, 12345, 0), Notation::Eng(0)), "10. 03");
+        assert_eq!(
+            format_real(r(false, 5, 0), Notation::Eng(Digit::D0)),
+            "5. 00"
+        );
+        assert_eq!(
+            format_real(r(false, 12345, 0), Notation::Eng(Digit::D0)),
+            "10. 03"
+        );
         // A carry past E99 is not rounded (*unverified* in ENG, issue 15).
         assert_eq!(format_real(r(false, 999_996, 94), e2), "9.999960 99");
     }
@@ -503,7 +531,10 @@ mod tests {
     fn program_line_text_aligns_listing() {
         use crate::op::{ArithOp, Op};
         assert_eq!(program_line_text(0, None), "000-");
-        assert_eq!(program_line_text(2, Some(Op::Digit(2))), "002-       2");
+        assert_eq!(
+            program_line_text(2, Some(Op::Digit(Digit::D2))),
+            "002-       2"
+        );
         assert_eq!(
             program_line_text(9, Some(Op::Arith(ArithOp::Add))),
             "009-      40"
