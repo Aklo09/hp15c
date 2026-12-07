@@ -3,7 +3,7 @@
 mod common;
 
 use common::{assert_display, assert_stack, reg, run_table};
-use hp15c_core::{AngleMode, Calculator, Error, Key, Real};
+use hp15c_core::{AngleMode, Calculator, Error, Key, RadixMark, Real};
 
 #[test]
 fn chain_arithmetic() {
@@ -557,4 +557,119 @@ fn exponent_entry_shows_seven_mantissa_digits() {
     calc.press_keys("ENTER").unwrap();
     assert_eq!(calc.x().mantissa(), 1_234_567_891);
     assert_eq!(calc.x().exponent(), -2);
+}
+
+/// Owner's Handbook p. 61. The printed second line, `12.345.6700`, has a point where the
+/// comma belongs: reversing the convention gives `12.345,6700`, and the third line shows
+/// the power-up convention again. The chord ON and `.` is `swap_digit_separators`; it
+/// ends the number being keyed in, so the display shows FIX 4 after it.
+#[test]
+fn digit_separators_example_on_page_61() {
+    let mut calc = Calculator::new();
+    assert_display(&mut calc, "1 2 3 4 5 . 6 7", "12,345.67");
+    calc.swap_digit_separators();
+    assert_eq!(calc.display().text, "12.345,6700");
+    calc.swap_digit_separators();
+    assert_eq!(calc.display().text, "12,345.6700");
+    assert_eq!(calc.radix_mark(), RadixMark::Point);
+}
+
+#[test]
+fn digit_separators_in_every_display() {
+    let mut calc = Calculator::new();
+    calc.swap_digit_separators();
+    assert_eq!(calc.radix_mark(), RadixMark::Comma);
+    // Digit entry.
+    assert_display(&mut calc, "1 2 3 4 5", "12.345,");
+    assert_display(&mut calc, "1 2 3 .", "12.345.123,");
+    assert_display(&mut calc, "CHS", "-12.345.123,");
+    calc.press_keys("ENTER g BSP").unwrap();
+    assert_display(&mut calc, "1 . 2 3 EEX 5", "1,23 05");
+    assert_display(&mut calc, "CHS", "1,23 -05");
+    // FIX, with and without grouping and a sign.
+    assert_display(&mut calc, "g BSP", "0,0000");
+    assert_display(&mut calc, "1 2 3 4 5 6 7 . 8 9 CHS ENTER", "-1.234.567,890");
+    assert_display(&mut calc, "f 7 2", "-1.234.567,89");
+    assert_display(&mut calc, "f 7 0", "-1.234.568,");
+    // SCI and ENG, with exponents.
+    assert_display(&mut calc, "f 8 3", "-1,235 06");
+    assert_display(&mut calc, "f 9 2", "-1,23 06");
+    assert_display(&mut calc, "1 2 3 4 5 EEX 7 CHS ENTER", "1,23 -03");
+    assert_display(&mut calc, "f 8 4", "1,2345 -03");
+    // The ten mantissa digits shown by f CLEAR PREFIX have no separator in either convention.
+    assert_eq!(calc.mantissa_digits(), "1234500000");
+}
+
+#[test]
+fn digit_separators_in_imaginary_display() {
+    let mut calc = Calculator::new();
+    // Real X is 12345 and imaginary X is 6789.5.
+    calc.press_keys("1 2 3 4 5 ENTER 6 7 8 9 . 5 f TAN")
+        .unwrap();
+    assert_eq!(calc.display().text, "12,345.0000");
+    calc.swap_digit_separators();
+    assert_eq!(calc.display().text, "12.345,0000");
+    calc.press_keys("f COS").unwrap();
+    assert_eq!(calc.display().text, "6.789,5000");
+    calc.swap_digit_separators();
+    assert_eq!(calc.display().text, "6,789.5000");
+}
+
+/// Swapping ends a number being keyed in, without lifting the stack, and changes nothing
+/// else: two swaps with no entry in progress leave the whole state as it was.
+#[test]
+fn swapping_keeps_the_rest_of_the_state() {
+    let mut calc = Calculator::new();
+    calc.press_keys("1 2 3 ENTER 4 5 6").unwrap();
+    calc.swap_digit_separators();
+    assert_eq!(calc.x(), Real::from_scaled(false, 456, 0));
+    assert_eq!(calc.y(), Real::from_scaled(false, 123, 0));
+    calc.press_keys("ENTER").unwrap();
+    let before = calc.clone();
+    calc.swap_digit_separators();
+    calc.swap_digit_separators();
+    assert_eq!(calc, before);
+    assert_eq!(calc.radix_mark(), RadixMark::Comma);
+}
+
+/// A typed number that overflows ends as ENTER would end it: clamped, with flag 9 set.
+#[test]
+fn swapping_ends_an_overflowing_entry() {
+    let mut calc = Calculator::new();
+    calc.press_keys("9 9 EEX 9 9").unwrap();
+    calc.swap_digit_separators();
+    assert_eq!(calc.display().text, "9,999999 99");
+    assert!(calc.display().blinking);
+}
+
+/// The unverified choices: only digits with separators flip. Listings, MEM, matrix
+/// descriptors, `Error n`, `running` and program files keep their text.
+#[test]
+fn digit_separators_leave_other_displays_and_files_alone() {
+    let mut calc = Calculator::new();
+    calc.press_keys("g R/S 4 2 . 5 f 1").unwrap();
+    let mut plain = calc.clone();
+    calc.swap_digit_separators();
+    assert_eq!(calc.radix_mark(), RadixMark::Comma);
+    assert_eq!(calc.save_program(), plain.save_program());
+    for keys in ["", "g SST", "g SST", "SST", "SST"] {
+        calc.press_keys(keys).unwrap();
+        plain.press_keys(keys).unwrap();
+        assert_eq!(calc.display(), plain.display(), "after `{keys}`");
+    }
+    calc.press_keys("g R/S").unwrap();
+    plain.press_keys("g R/S").unwrap();
+    for keys in ["g RCL", "0 /"] {
+        calc.press_keys(keys).unwrap();
+        plain.press_keys(keys).unwrap();
+        assert_eq!(calc.display(), plain.display(), "after `{keys}`");
+    }
+    assert_eq!(calc.display().text, "Error 0");
+    // The matrix descriptor has no separators to flip.
+    calc.press_keys("ENTER").unwrap();
+    assert_display(
+        &mut calc,
+        "2 ENTER 3 f SIN sqrt RCL CHS sqrt",
+        "A     2   3",
+    );
 }

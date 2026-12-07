@@ -64,7 +64,7 @@ pub mod program;
 pub mod program_text;
 pub mod stack;
 
-pub use display::{Annunciators, Display, Notation};
+pub use display::{Annunciators, Display, Notation, RadixMark};
 pub use error::Error;
 pub use exec::RunState;
 pub use keys::{Key, ParseKeyError};
@@ -133,6 +133,7 @@ pub struct Calculator {
     parser: Parser,
     entry: Option<Entry>,
     notation: Notation,
+    radix_mark: RadixMark,
     angle: AngleMode,
     error: Option<Error>,
     rng: Rng,
@@ -159,6 +160,7 @@ struct CalculatorRepr {
     parser: Parser,
     entry: Option<Entry>,
     notation: Notation,
+    radix_mark: RadixMark,
     angle: AngleMode,
     error: Option<Error>,
     rng: Rng,
@@ -252,6 +254,7 @@ impl TryFrom<CalculatorRepr> for Calculator {
             parser: v.parser,
             entry: v.entry,
             notation: v.notation,
+            radix_mark: v.radix_mark,
             angle: v.angle,
             error: v.error,
             rng: v.rng,
@@ -384,6 +387,7 @@ impl Calculator {
 
     /// The current display.
     pub fn display(&self) -> Display {
+        let mark = self.radix_mark;
         let text = if let Some(e) = self.error {
             format!("Error {}", e.number())
         } else if self.run == RunState::Running {
@@ -391,15 +395,15 @@ impl Calculator {
         } else if self.show_memory {
             self.memory_status().to_string()
         } else if let Some(i) = self.stack.imaginary().filter(|_| self.show_imaginary) {
-            display::format_real(i.x(), self.notation)
+            mark.apply(display::format_real(i.x(), self.notation))
         } else if self.program_mode {
             let line = self.program.current();
             display::program_line_text(line, self.program.current_op())
         } else if let Some(entry) = &self.entry {
-            entry.text()
+            mark.apply(entry.text())
         } else {
             match self.stack.x_value() {
-                Value::Number(x) => display::format_real(x, self.notation),
+                Value::Number(x) => mark.apply(display::format_real(x, self.notation)),
                 Value::Matrix(name) => {
                     let m = self.matrices.get(name);
                     display::descriptor_text(name, m.rows(), m.cols(), m.is_lu())
@@ -756,6 +760,44 @@ impl Calculator {
     /// The current number format.
     pub fn notation(&self) -> Notation {
         self.notation
+    }
+
+    /// The current digit-separator convention.
+    pub fn radix_mark(&self) -> RadixMark {
+        self.radix_mark
+    }
+
+    /// Reverses the digit separators of the display, as turning the calculator on with
+    /// ON held together with `.` does (Owner's Handbook p. 61). Calling it again restores
+    /// the previous convention.
+    ///
+    /// The emulator does not model switching the calculator off, so the ON and `.` chord
+    /// cannot arrive through [`Calculator::press`]; call this method instead. A number
+    /// being keyed in ends, as it does when the calculator is switched off and on. Nothing
+    /// else changes: the stack, registers, flags and program stay as they are.
+    ///
+    /// The setting is part of the saved state. It changes every displayed number (FIX,
+    /// SCI, ENG, digit entry, imaginary X), and nothing else: program lines, the MEM
+    /// display, matrix descriptors, error messages and [`program_text`] are the same in
+    /// both conventions.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Calculator, RadixMark};
+    ///
+    /// let mut calc = Calculator::new();
+    /// calc.press_keys("1 2 3 4 5 . 6 7").unwrap();
+    /// assert_eq!(calc.display().text, "12,345.67");
+    /// calc.swap_digit_separators();
+    /// assert_eq!(calc.radix_mark(), RadixMark::Comma);
+    /// assert_eq!(calc.display().text, "12.345,6700");
+    /// calc.swap_digit_separators();
+    /// assert_eq!(calc.display().text, "12,345.6700");
+    /// ```
+    pub fn swap_digit_separators(&mut self) {
+        self.end_entry();
+        self.radix_mark = self.radix_mark.swapped();
     }
 
     /// Runs one op and then sets the stack-lift flag as [`Op::lift_effect`] says.
@@ -1809,6 +1851,21 @@ mod tests {
         let back: Calculator = serde_json::from_str(&json).unwrap();
         assert_eq!(back, c);
         assert!(back.is_program_mode());
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn digit_separators_round_trip() {
+        let mut c = Calculator::new();
+        c.press_keys("1 2 3 4 5 ENTER").unwrap();
+        c.swap_digit_separators();
+        let json = serde_json::to_string(&c).unwrap();
+        let back: Calculator = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, c);
+        assert_eq!(back.radix_mark(), RadixMark::Comma);
+        assert_eq!(back.display().text, "12.345,0000");
+        c.swap_digit_separators();
+        assert_ne!(back, c);
     }
 
     #[cfg(feature = "serde")]
