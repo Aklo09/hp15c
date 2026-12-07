@@ -31,7 +31,7 @@ impl Default for Notation {
 ///
 /// This affects only displayed numbers. Program listings, the MEM display, matrix
 /// descriptors and error messages are the same in both conventions, and so are the files
-/// of [`program_text`](crate::program_text).
+/// of the [program text](crate#program-text).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum RadixMark {
@@ -71,8 +71,8 @@ impl RadixMark {
 }
 
 /// The signed digit count n that the uncertainty of ∫ uses, from
-/// [`MIN_DIGITS`](crate::math::integrate::MIN_DIGITS) (−6) to
-/// [`MAX_DIGITS`](crate::math::integrate::MAX_DIGITS) (9).
+/// [`crate::math::integrate::MIN_DIGITS`] (−6) to [`crate::math::integrate::MAX_DIGITS`]
+/// (9).
 ///
 /// FIX, SCI and ENG with a digit n set it to n. With `I` they set it to the integer part of
 /// I limited to that range, while [`Notation`] keeps only 0 to 9 of it for the display, so
@@ -159,12 +159,7 @@ pub struct Display {
 }
 
 /// Inserts a comma (the power-up group separator) every three digits of an unsigned integer string.
-///
-/// ```
-/// use hp15c_core::display::group_thousands;
-/// assert_eq!(group_thousands("1234567"), "1,234,567");
-/// ```
-pub fn group_thousands(int_digits: &str) -> String {
+pub(crate) fn group_thousands(int_digits: &str) -> String {
     let len = int_digits.chars().count();
     let mut out = String::with_capacity(len + len / 3);
     for (i, c) in int_digits.chars().enumerate() {
@@ -182,18 +177,7 @@ pub fn group_thousands(int_digits: &str) -> String {
 ///
 /// When rounding would carry past 9.999999999E99 the display does not round: it shows
 /// the first seven mantissa digits, cut, such as `9.999960 99` for 9.99996E99 in FIX 4.
-///
-/// ```
-/// use hp15c_core::Digit;
-/// use hp15c_core::display::{format_real, Notation};
-/// use hp15c_core::number::Real;
-///
-/// let x = Real::from_scaled(false, 123456, 0);
-/// assert_eq!(format_real(x, Notation::Fix(Digit::D4)), "123,456.0000");
-/// assert_eq!(format_real(x, Notation::Sci(Digit::D4)), "1.2346 05");
-/// assert_eq!(format_real(x, Notation::Eng(Digit::D2)), "123. 03");
-/// ```
-pub fn format_real(x: Real, notation: Notation) -> String {
+pub(crate) fn format_real(x: Real, notation: Notation) -> String {
     match notation {
         Notation::Fix(n) => fix(x, n).unwrap_or_else(|| sci(x, n)),
         Notation::Sci(n) => sci(x, n),
@@ -252,16 +236,7 @@ fn fix(x: Real, n: Digit) -> Option<String> {
 ///
 /// The name is `A`, `b`, `C`, `d` or `E`, as the seven-segment display draws it. A matrix
 /// in LU form has two dashes after the name (p. 148).
-///
-/// ```
-/// use hp15c_core::display::descriptor_text;
-/// use hp15c_core::MatrixName;
-///
-/// assert_eq!(descriptor_text(MatrixName::A, 2, 3, false), "A     2   3");
-/// assert_eq!(descriptor_text(MatrixName::B, 0, 0, false), "b     0   0");
-/// assert_eq!(descriptor_text(MatrixName::C, 8, 8, true), "C--   8   8");
-/// ```
-pub fn descriptor_text(name: MatrixName, rows: usize, cols: usize, lu: bool) -> String {
+pub(crate) fn descriptor_text(name: MatrixName, rows: usize, cols: usize, lu: bool) -> String {
     let dashes = if lu { "--" } else { "" };
     format!("{}{dashes:<2}{rows:>4}{cols:>4}", name.display_letter())
 }
@@ -274,17 +249,7 @@ pub fn descriptor_text(name: MatrixName, rows: usize, cols: usize, lu: bool) -> 
 ///
 /// A number that would round past 9.999999999E99 is returned unchanged, as the display
 /// shows it unrounded.
-///
-/// ```
-/// use hp15c_core::Digit;
-/// use hp15c_core::display::{round_to_notation, Notation};
-/// use hp15c_core::number::Real;
-///
-/// let x = Real::from_scaled(false, 123456789, -4); // 12345.6789
-/// assert_eq!(round_to_notation(x, Notation::Fix(Digit::D2)).to_string(), "1.234568000E4");
-/// assert_eq!(round_to_notation(x, Notation::Sci(Digit::D2)).to_string(), "1.230000000E4");
-/// ```
-pub fn round_to_notation(x: Real, notation: Notation) -> Real {
+pub(crate) fn round_to_notation(x: Real, notation: Notation) -> Real {
     if x.is_zero() {
         return x;
     }
@@ -389,6 +354,39 @@ pub(crate) fn program_line_text(line: usize, op: Option<Op>) -> String {
 mod tests {
     use super::*;
     use crate::Digit;
+
+    #[test]
+    fn group_thousands_puts_commas_between_groups() {
+        assert_eq!(group_thousands("1234567"), "1,234,567");
+    }
+
+    #[test]
+    fn format_real_in_each_notation() {
+        let x = Real::from_scaled(false, 123456, 0);
+        assert_eq!(format_real(x, Notation::Fix(Digit::D4)), "123,456.0000");
+        assert_eq!(format_real(x, Notation::Sci(Digit::D4)), "1.2346 05");
+        assert_eq!(format_real(x, Notation::Eng(Digit::D2)), "123. 03");
+    }
+
+    #[test]
+    fn descriptor_text_shows_name_size_and_lu_dashes() {
+        assert_eq!(descriptor_text(MatrixName::A, 2, 3, false), "A     2   3");
+        assert_eq!(descriptor_text(MatrixName::B, 0, 0, false), "b     0   0");
+        assert_eq!(descriptor_text(MatrixName::C, 8, 8, true), "C--   8   8");
+    }
+
+    #[test]
+    fn round_to_notation_rounds_as_rnd_does() {
+        let x = Real::from_scaled(false, 123456789, -4); // 12345.6789
+        assert_eq!(
+            round_to_notation(x, Notation::Fix(Digit::D2)).to_string(),
+            "1.234568000E4"
+        );
+        assert_eq!(
+            round_to_notation(x, Notation::Sci(Digit::D2)).to_string(),
+            "1.230000000E4"
+        );
+    }
 
     fn r(neg: bool, mag: u64, exp10: i32) -> Real {
         Real::from_scaled(neg, mag, exp10)

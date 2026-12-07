@@ -25,7 +25,7 @@ struct ExponentEntry {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "EntryRepr"))]
-pub struct Entry {
+pub(crate) struct Entry {
     negative: bool,
     digits: Vec<u8>,
     /// Number of digits before the decimal point, once a point has been typed.

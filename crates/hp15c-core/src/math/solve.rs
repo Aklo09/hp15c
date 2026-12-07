@@ -37,28 +37,6 @@
 //!
 //! Internal arithmetic is `f64`; every x handed out is a [`Real`], and no x is handed out
 //! twice in a row.
-//!
-//! # Examples
-//!
-//! ```
-//! use hp15c_core::math::solve::{Solver, Step};
-//! use hp15c_core::number::Real;
-//!
-//! // x² − 3x − 10 from the estimates 0 and 10 (Owner's Handbook p. 181).
-//! let f = |x: Real| {
-//!     let x = x.to_f64();
-//!     Real::from_f64(x * x - 3.0 * x - 10.0).unwrap().value
-//! };
-//! let mut solver = Solver::new(Real::ZERO, Real::from_scaled(false, 10, 0));
-//! let solution = loop {
-//!     match solver.feed(f(solver.pending())) {
-//!         Step::Evaluate(_) => {}
-//!         Step::Done(solution) => break solution,
-//!     }
-//! };
-//! assert!(solution.root);
-//! assert_eq!(solution.x.to_f64(), 5.0);
-//! ```
 
 use crate::number::Real;
 
@@ -294,6 +272,7 @@ impl Solver {
     }
 
     /// How many function values the solver has taken.
+    #[cfg(test)]
     pub fn evaluations(&self) -> u16 {
         self.evaluations
     }
@@ -805,6 +784,24 @@ fn parabola_vertex(l: Point, m: Point, r: Point, root: bool) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn solves_a_closure() {
+        // x² − 3x − 10 from the estimates 0 and 10 (Owner's Handbook p. 181).
+        let f = |x: Real| {
+            let x = x.to_f64();
+            Real::from_f64(x * x - 3.0 * x - 10.0).unwrap().value
+        };
+        let mut solver = Solver::new(Real::ZERO, Real::from_scaled(false, 10, 0));
+        let solution = loop {
+            match solver.feed(f(solver.pending())) {
+                Step::Evaluate(_) => {}
+                Step::Done(solution) => break solution,
+            }
+        };
+        assert!(solution.root);
+        assert_eq!(solution.x.to_f64(), 5.0);
+    }
 
     fn r(x: f64) -> Real {
         Real::from_f64(x).unwrap().value

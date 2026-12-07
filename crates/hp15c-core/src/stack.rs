@@ -9,7 +9,7 @@ use crate::number::Real;
 /// imaginary LASTx.
 ///
 /// It exists exactly while complex mode is on and moves together with the real stack:
-/// every method of [`Stack`] that lifts, drops, rolls or exchanges the real registers does
+/// every operation of the real stack that lifts, drops, rolls or exchanges the real registers does
 /// the same here. The registers are read through [`Calculator::imaginary_stack`].
 ///
 /// [`Calculator::imaginary_stack`]: crate::Calculator::imaginary_stack
@@ -99,7 +99,7 @@ impl ImaginaryStack {
 /// there is none and the methods act on the real registers alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct Stack {
+pub(crate) struct Stack {
     x: Value,
     y: Value,
     z: Value,

@@ -10,14 +10,14 @@
 | 4. Complex numbers | Merged into `main` (PR #3) |
 | 5. Matrices | Merged into `main` (PR #4) |
 | 6. SOLVE and ∫ | Merged into `main` (PR #18) |
-| 7. Finishing the core library | In progress on branch `finishing` |
+| 7. Finishing the core library | Steps 1–3 and the hardware checklist on branch `finishing`; issue #7 left for later |
 
 Milestone 7 steps, one at a time because each touches many files:
-1. **Digit separators** (Owner's Handbook p. 61): ON/. swaps the radix mark and the digit-group separator, so 12345.67 shows as `12,345.67` or `12.345,67`. The emulator does not model switching off, so a front end maps the key chord to a `Calculator` method.
-2. **Issue #9:** a `Digit` type for the 0–9 values in `Op`, `Notation` and `FlagArg`, so that a saved state with an impossible display format is rejected on load.
-3. **Issue #8:** narrow the public API to what a front end needs.
-4. **Issue #7:** debug assertions beside the silent fallbacks on conversions that cannot fail.
-5. **Hardware checklist** (`docs/hardware-checklist.md`): one test per open question in `docs/open-issues.md` and per *unverified* choice in `docs/decisions.md`, each with exact keystrokes from a cleared calculator and what to write down. The user runs them one at a time; each result goes into `docs/measurements.md` and then into the code.
+1. **Digit separators** (Owner's Handbook p. 61): ON/. swaps the radix mark and the digit-group separator, so 12345.67 shows as `12,345.67` or `12.345,67`. The emulator does not model switching off, so a front end maps the key chord to a `Calculator` method. Done: `Calculator::swap_digit_separators` and `RadixMark`.
+2. **Issue #9:** a `Digit` type for the 0–9 values in `Op`, `Notation` and `FlagArg`, so that a saved state with an impossible display format is rejected on load. Done.
+3. **Issue #8:** narrow the public API to what a front end needs. Done: the crate-root re-exports and `math` are the public API; `Op` and `ProgramTextErrorKind` are `#[non_exhaustive]`. A front end has no public way to format a number other than X as the display does; add a `Calculator` method for it when a front end needs one.
+4. **Issue #7:** debug assertions beside the silent fallbacks on conversions that cannot fail. Left for later, by the user's choice.
+5. **Hardware checklist** (`docs/hardware-checklist.md`), written: one test per open question in `docs/open-issues.md` and per *unverified* choice in `docs/decisions.md`, each with exact keystrokes from a cleared calculator and what to write down. The user runs them one at a time; each result goes into `docs/measurements.md` and then into the code.
 
 Milestone 6 steps (Owner's Handbook Sections 13 and 14, pp. 180–204, and Appendices C–E; Advanced Functions Handbook Sections 1 and 2, pp. 10–55, and p. 63):
 1. **1, SOLVE:** the instruction (`f ÷ label`, keycode `42,10,n`, two bytes); running the user's function through the executor, with the stack filled with x before each call; the root search; the results in X, Y, Z and T; Error 8 from the keyboard and the skip in a program; the single-estimate rule; Error 7 for SOLVE inside SOLVE; Error 10 when 5 pool registers are not free; the pending returns it uses; R/S halting and resuming it; complex mode using the real stack only. Tested with the examples of Section 13 and Appendix D, in `tests/handbook_m6.rs`. Done: the search is in `math/solve.rs`, its driving in `exec.rs`.
@@ -66,12 +66,15 @@ The reference for behavior is the *HP-15C Owner's Handbook*. Its worked examples
 
 ## Layout
 
+The public API is what `lib.rs` re-exports at the crate root, plus the functions in `math`. Every other module is private to the crate.
+
 ```
 Cargo.toml                    workspace; members = ["crates/hp15c-core"]
 crates/hp15c-core/src/
   lib.rs        Calculator: press(), press_keys(), display(), the executor
   number.rs     Real: 10-digit decimal (u64 mantissa, exponent −99..=99)
   keys.rs       Key (39 keys, HP keycodes) and key mnemonics
+  digit.rs      Digit: a value from 0 to 9 (digit keys, FIX/SCI/ENG, flag numbers)
   op.rs         Op: one decoded instruction, a plain Copy value
   parser.rs     Key presses → Op (f/g prefixes, pending STO/RCL/HYP arguments)
   entry.rs      digit entry (digits, ., EEX, CHS, ←)
@@ -83,24 +86,25 @@ crates/hp15c-core/src/
   matrix_ops.rs the matrix operations: + − × ÷, 1/x, CHS, MATRIX 2–9, Py,x, Cy,x
   memory.rs     R0–R65 up to the highest allocated register (DIM (i)), and I; statistics registers R2–R7
   flags.rs      flags 0–9 (8 complex, 9 overflow)
-  display.rs    FIX/SCI/ENG text, annunciators, RND rounding
+  display.rs    FIX/SCI/ENG text, annunciators, RND rounding, the digit separators
   error.rs      HP errors 0–11
-  math/         sci.rs, conv.rs, prob.rs, stats.rs: pure functions of Real;
-                complex.rs: the complex functions; linalg.rs: matrix arithmetic;
-                solve.rs: the SOLVE search; integrate.rs: the ∫ method
+  math/         sci.rs, conv.rs, prob.rs: pure functions of Real (public);
+                complex.rs: the complex functions; linalg.rs: matrix arithmetic (public);
+                stats.rs, solve.rs (the SOLVE search), integrate.rs (the ∫ method): private
 crates/hp15c-core/tests/
   common/mod.rs        assert_display / assert_stack helpers
   handbook_m1.rs, handbook_m2.rs, handbook_m3.rs, handbook_m4.rs,
   handbook_m5.rs, handbook_m6.rs, handbook_programs.rs,
-  handbook_complex_programs.rs, handbook_matrix_programs.rs, program_files.rs
+  handbook_complex_programs.rs, handbook_matrix_programs.rs,
+  handbook_solve_programs.rs, handbook_integrate_programs.rs,
+  program_files.rs, properties.rs
 ```
 
 Tests press keys by mnemonic, for example `calc.press_keys("9 ENTER 4 - 6 *")`. Mnemonics name the physical key by its primary label (`sqrt ex 10x yx 1/x CHS / SST GTO SIN COS TAN EEX * R/S GSB RDN x<>y BSP ENTER - ON f g STO RCL . S+ +` and the digits). Multi-digit numbers are separate keys: `1 0`, not `10`.
 
 ## Remaining milestones
 
-5. **Matrices:** DIM A–E, descriptors, STO and RCL of elements (USER-mode auto-increment), RESULT, arithmetic, inverse, determinant, transpose, norms, MATRIX 0–9.
-6. **SOLVE and ∫:** these run the user's function through the program executor. Nesting one inside itself is Error 7; no root found is Error 8.
+7. **Finishing the core library:** the steps listed under "Milestone 7 steps" above. After it, what is left is the hardware checklist and front ends.
 
 ## How each milestone is run
 

@@ -20,7 +20,7 @@ pub const OVERFLOW: u8 = 9;
 /// or ON is pressed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct Flags {
+pub(crate) struct Flags {
     bits: [bool; FLAG_COUNT],
 }
 

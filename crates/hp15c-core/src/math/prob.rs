@@ -1,5 +1,5 @@
-//! Factorial and gamma function, permutations, combinations and the random number
-//! generator.
+//! Factorial and gamma function, permutations and combinations. The random number
+//! generator behind RAN# is internal to the calculator.
 
 use crate::error::Error;
 use crate::number::{Arith, Real};
@@ -228,7 +228,7 @@ pub fn combinations(y: Real, x: Real) -> Result<Arith, Error> {
 /// (pp. 48-49): seed 0.5764 gives 0.3422 then 0.2809. The initial seed is 0.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct Rng {
+pub(crate) struct Rng {
     seed: u64,
 }
 

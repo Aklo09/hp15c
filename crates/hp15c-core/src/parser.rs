@@ -11,7 +11,7 @@ use crate::op::{
 /// The shift state shown by the `f` and `g` annunciators.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum Prefix {
+pub(crate) enum Prefix {
     /// No prefix pending.
     #[default]
     None,
@@ -196,7 +196,7 @@ fn follows_gold(pending: Pending, key: Key) -> bool {
 /// what these keys mean; [`Parser::reset`] keeps it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct Parser {
+pub(crate) struct Parser {
     prefix: Prefix,
     pending: Option<Pending>,
     /// `f` was pressed while `pending` waited for its argument.

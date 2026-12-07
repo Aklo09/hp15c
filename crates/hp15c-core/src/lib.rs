@@ -4,8 +4,8 @@
 //! emulation), following the *HP-15C Owner's Handbook*. Input flows through three stages:
 //!
 //! 1. A physical [`Key`] is pressed.
-//! 2. The [`parser::Parser`] tracks the `f`/`g` prefixes and pending arguments and emits
-//!    a complete [`Op`].
+//! 2. An internal parser tracks the `f`/`g` prefixes and pending arguments and emits a
+//!    complete [`Op`].
 //! 3. [`Calculator`] executes the `Op` on its stack, registers and flags, or in program
 //!    (P/R) mode records it as a program line.
 //!
@@ -21,17 +21,17 @@
 //!   conditional tests, SST in Run mode and USER mode). SOLVE (`f ÷` and a label, see
 //!   [`Op::Solve`]) finds a root of the function a subroutine computes: it runs the
 //!   subroutine through the same executor (the stack filled with x, a pending return
-//!   for each run, 5 pool registers while it works, Error 7 if nested), and the search
-//!   itself is in [`math::solve`]. ∫ (`f ×` and a label, see [`Op::Integrate`])
-//!   integrates a subroutine the same way (23 pool registers, Error 7 if nested in
-//!   itself; a SOLVE can run inside it and it inside a SOLVE), with a Romberg method
-//!   in [`math::integrate`] whose uncertainty comes from the display format. A program
-//!   can also be saved as text and loaded back with [`Calculator::save_program`] and
-//!   [`Calculator::load_program`], which the real calculator cannot do.
+//!   for each run, 5 pool registers while it works, Error 7 if nested). ∫ (`f ×` and a
+//!   label, see [`Op::Integrate`]) integrates a subroutine the same way (23 pool
+//!   registers, Error 7 if nested in itself; a SOLVE can run inside it and it inside a
+//!   SOLVE), with a Romberg method
+//!   whose uncertainty comes from the display format. A program can also be saved as text
+//!   and loaded back with [`Calculator::save_program`] and [`Calculator::load_program`],
+//!   which the real calculator cannot do (see "Program text" below).
 //! - **Complex numbers:** complex mode (flag 8) adds the imaginary stack, `I`, `Re⇄Im` and
 //!   `(i)`, and makes the arithmetic, the powers, the logarithms, the trigonometric and
 //!   hyperbolic functions and →P and →R work on complex numbers ([`math::complex`]).
-//! - **Matrices** ([`matrix`]): a stack or storage register can hold a matrix
+//! - **Matrices:** a stack or storage register can hold a matrix
 //!   descriptor, and matrices A to E share the register pool with data registers,
 //!   program memory and the complex stack. DIM, RCL DIM, RCL MATRIX, STO MATRIX, RESULT
 //!   and MATRIX 0 and 1 work, and so does access to single elements: STO and RCL of A to
@@ -45,25 +45,78 @@
 //!   ([`math::linalg`]). The complex-matrix transforms work as well: Py,x and Cy,x with a
 //!   descriptor in X (ZC to ZP and back) and MATRIX 2 and 3 (ZP to Z̃ and back). Any other
 //!   operation that meets a descriptor gives Error 1.
+//!
+//! # Public API
+//!
+//! The types and functions re-exported at the crate root are the public API: the
+//! [`Calculator`] and the types its methods take and return. The functions and types in
+//! [`math`] are public as well, for code that wants the calculator's arithmetic without a
+//! calculator. Every other module is private.
+//!
+//! # Program text
+//!
+//! The text has one program line per text line, written the way the Owner's Handbook
+//! lists programs, followed by a comment with a readable name of the instruction:
+//!
+//! ```text
+//! # HP-15C program: 3 lines, 3 bytes
+//! 001-42,21,11  # LBL A
+//! 002-   43 11  # x²
+//! 003-   43 32  # RTN
+//! ```
+//!
+//! A line that holds the "User" form of STO or RCL of a matrix element (keyed in while
+//! USER mode was on, see [`Op::StoUser`]) has `u` in place of the dash, as the
+//! calculator displays it:
+//!
+//! ```text
+//! 004u   44 11  # USER STO A
+//! ```
+//!
+//! [`Calculator::save_program`] writes this and
+//! [`Calculator::load_program`] reads it. The core does
+//! no file I/O; front ends read and write the files.
+//!
+//! ## Reading
+//!
+//! `#` starts a comment anywhere on a line, and blank lines are ignored. Each remaining
+//! line holds an optional line number and the keycodes of one instruction:
+//!
+//! - The line number is digits followed by `-` or `u`, or three or more digits followed
+//!   by whitespace or the end of the line. If it is present it must be the number of the
+//!   next line, so a missing or repeated line is caught. A `000-` line without keycodes,
+//!   before the first instruction, is skipped.
+//! - A `u` before the keycodes, with or without a line number (`004u 44 11`, `u 44 11`),
+//!   marks the "User" form. It is allowed only on STO and RCL of a letter A to E or
+//!   `(i)`, and without it such a line is the plain form.
+//! - Keycodes are separated by commas or whitespace. Each is one or two digits, or `.n`
+//!   for the `.` key followed by the digit `n`.
+//!
+//! The keycodes are turned into keys and fed to the same parser that reads the keyboard
+//! (with USER mode on for a `u` line), so an abbreviated sequence such as `44 25`
+//! (`STO f TAN`, which is `STO I`) reads as it does when typed.
+//! The line must produce exactly one programmable instruction, and that instruction's own
+//! listing must equal the keycodes, which rejects a line such as `42 11` that would
+//! otherwise read as a different instruction. The parser is the only decoder.
 
-pub mod digit;
-pub mod display;
-pub mod entry;
-pub mod error;
-pub mod exec;
-pub mod flags;
-pub mod keys;
-pub mod listing;
+mod digit;
+mod display;
+mod entry;
+mod error;
+mod exec;
+mod flags;
+mod keys;
+mod listing;
 pub mod math;
-pub mod matrix;
+mod matrix;
 mod matrix_ops;
-pub mod memory;
-pub mod number;
-pub mod op;
-pub mod parser;
-pub mod program;
-pub mod program_text;
-pub mod stack;
+mod memory;
+mod number;
+mod op;
+mod parser;
+mod program;
+mod program_text;
+mod stack;
 
 pub use digit::Digit;
 pub use display::{Annunciators, Display, Notation, RadixMark};
@@ -71,14 +124,13 @@ pub use error::Error;
 pub use exec::RunState;
 pub use keys::{Key, ParseKeyError};
 pub use listing::Listing;
-pub use matrix::{Matrices, Matrix, MatrixName, Value};
+pub use matrix::{Matrix, MatrixName, Value};
 pub use memory::{MemoryStatus, Reg};
-pub use number::Real;
+pub use number::{Arith, Real};
 pub use op::{
     AngleMode, ArithOp, DyadicFn, ElementArg, FlagArg, FormatKind, Label, LiftEffect, MatrixFn,
     MonadicFn, Op, RegArg, StatFn, Target, Test,
 };
-pub use program::Program;
 pub use program_text::{ProgramTextError, ProgramTextErrorKind};
 pub use stack::ImaginaryStack;
 
@@ -91,10 +143,11 @@ use flags::Flags;
 use math::integrate::{MAX_DIGITS, MIN_DIGITS};
 use math::prob::Rng;
 use math::stats::Sums;
+use matrix::Matrices;
 use matrix_ops::ComplexTransform;
 use memory::{Memory, Slot};
-use number::Arith;
 use parser::{Parser, Prefix};
+use program::Program;
 use stack::Stack;
 
 /// An HP-15C calculator.
@@ -659,7 +712,8 @@ impl Calculator {
     }
 
     /// Writes the whole program memory as text, one line per program line, in the format
-    /// described in [`program_text`]. An empty program gives only the header comment.
+    /// described in the [program text format](crate#program-text). An empty program gives
+    /// only the header comment.
     ///
     /// # Examples
     ///
@@ -690,7 +744,7 @@ impl Calculator {
     }
 
     /// Replaces program memory with the program in `text`, which is in the format
-    /// described in [`program_text`].
+    /// described in the [program text format](crate#program-text).
     ///
     /// Afterwards the current line is 000, the return stack is empty, a SOLVE or ∫ in
     /// progress is dropped and a running or paused program is stopped. P/R mode, USER mode, the
@@ -780,8 +834,8 @@ impl Calculator {
     ///
     /// The setting is part of the saved state. It changes every displayed number (FIX,
     /// SCI, ENG, digit entry, imaginary X), and nothing else: program lines, the MEM
-    /// display, matrix descriptors, error messages and [`program_text`] are the same in
-    /// both conventions.
+    /// display, matrix descriptors, error messages and the
+    /// [program text](crate#program-text) are the same in both conventions.
     ///
     /// # Examples
     ///

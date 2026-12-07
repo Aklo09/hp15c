@@ -662,7 +662,7 @@ impl Calculator {
 
     /// How the uncertainty of each sample follows from the display format: FIX is absolute,
     /// SCI and ENG relative, with the signed digit count that `FIX I` and the like keep
-    /// below the 0 to 9 that [`Notation`](crate::Notation) shows.
+    /// below the 0 to 9 that [`crate::Notation`] shows.
     fn integration_digits(&self) -> Digits {
         match self.notation {
             Notation::Fix(_) => Digits::Fixed(self.digits.get()),
@@ -765,7 +765,9 @@ impl Calculator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Digit, Key};
+    #[cfg(feature = "serde")]
+    use crate::Digit;
+    use crate::Key;
 
     fn with_program(keys: &str) -> Calculator {
         let mut c = Calculator::new();

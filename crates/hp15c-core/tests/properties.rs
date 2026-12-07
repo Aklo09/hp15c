@@ -9,7 +9,7 @@
 //! and is a unit test in `src/lib.rs` (`a_keyboard_error_changes_nothing`).
 
 use hp15c_core::math::linalg::Accumulator;
-use hp15c_core::number::{Arith, Real};
+use hp15c_core::{Arith, Real};
 
 /// A fixed-seed xorshift generator, as in `no_panic_on_any_key_sequence`.
 struct Xorshift(u64);

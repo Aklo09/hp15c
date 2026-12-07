@@ -7,6 +7,7 @@ use crate::op::{Label, Op};
 pub const BYTES_PER_REGISTER: usize = 7;
 
 /// The most bytes the program can hold: 64 registers of 7 bytes.
+#[cfg(feature = "serde")]
 pub const MAX_BYTES: usize = 64 * BYTES_PER_REGISTER;
 
 /// Program memory: lines 001 to n, and the current line.
@@ -22,7 +23,7 @@ pub const MAX_BYTES: usize = 64 * BYTES_PER_REGISTER;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "ProgramRepr"))]
-pub struct Program {
+pub(crate) struct Program {
     lines: Vec<Op>,
     current: usize,
 }
@@ -63,6 +64,7 @@ impl TryFrom<ProgramRepr> for Program {
 
 impl Program {
     /// An empty program at line 000.
+    #[cfg(test)]
     pub fn new() -> Program {
         Program::default()
     }
@@ -73,6 +75,7 @@ impl Program {
     }
 
     /// Whether there are no lines.
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.lines.is_empty()
     }

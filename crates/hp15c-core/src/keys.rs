@@ -119,7 +119,7 @@ impl Key {
     /// Looks a key up by its mnemonic. Matching is exact and case-sensitive.
     ///
     /// ```
-    /// use hp15c_core::keys::Key;
+    /// use hp15c_core::Key;
     /// assert_eq!(Key::from_mnemonic("x<>y"), Some(Key::SwapXY));
     /// assert_eq!(Key::from_mnemonic("nope"), None);
     /// ```
@@ -155,18 +155,7 @@ pub struct ParseKeyError(pub String);
 /// # Errors
 ///
 /// Returns [`ParseKeyError`] naming the first unknown mnemonic.
-///
-/// # Examples
-///
-/// ```
-/// use hp15c_core::keys::{parse_sequence, Key};
-/// assert_eq!(
-///     parse_sequence("f 7 2").unwrap(),
-///     vec![Key::F, Key::D7, Key::D2]
-/// );
-/// assert!(parse_sequence("2 ENTRE").is_err());
-/// ```
-pub fn parse_sequence(s: &str) -> Result<Vec<Key>, ParseKeyError> {
+pub(crate) fn parse_sequence(s: &str) -> Result<Vec<Key>, ParseKeyError> {
     s.split_whitespace()
         .map(|w| Key::from_mnemonic(w).ok_or_else(|| ParseKeyError(w.to_owned())))
         .collect()
@@ -175,6 +164,15 @@ pub fn parse_sequence(s: &str) -> Result<Vec<Key>, ParseKeyError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_sequence_reads_mnemonics_and_names_the_first_bad_one() {
+        assert_eq!(
+            parse_sequence("f 7 2").unwrap(),
+            vec![Key::F, Key::D7, Key::D2]
+        );
+        assert!(parse_sequence("2 ENTRE").is_err());
+    }
 
     #[test]
     fn mnemonics_round_trip_and_codes_are_unique() {

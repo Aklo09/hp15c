@@ -1,48 +1,6 @@
 //! Saving a program as text and loading it back.
 //!
-//! The text has one program line per text line, written the way the Owner's Handbook
-//! lists programs, followed by a comment with a readable name of the instruction:
-//!
-//! ```text
-//! # HP-15C program: 3 lines, 3 bytes
-//! 001-42,21,11  # LBL A
-//! 002-   43 11  # x²
-//! 003-   43 32  # RTN
-//! ```
-//!
-//! A line that holds the "User" form of STO or RCL of a matrix element (keyed in while
-//! USER mode was on, see [`Op::StoUser`]) has `u` in place of the dash, as the
-//! calculator displays it:
-//!
-//! ```text
-//! 004u   44 11  # USER STO A
-//! ```
-//!
-//! [`Calculator::save_program`](crate::Calculator::save_program) writes this and
-//! [`Calculator::load_program`](crate::Calculator::load_program) reads it. The core does
-//! no file I/O; front ends read and write the files.
-//!
-//! # Reading
-//!
-//! `#` starts a comment anywhere on a line, and blank lines are ignored. Each remaining
-//! line holds an optional line number and the keycodes of one instruction:
-//!
-//! - The line number is digits followed by `-` or `u`, or three or more digits followed
-//!   by whitespace or the end of the line. If it is present it must be the number of the
-//!   next line, so a missing or repeated line is caught. A `000-` line without keycodes,
-//!   before the first instruction, is skipped.
-//! - A `u` before the keycodes, with or without a line number (`004u 44 11`, `u 44 11`),
-//!   marks the "User" form. It is allowed only on STO and RCL of a letter A to E or
-//!   `(i)`, and without it such a line is the plain form.
-//! - Keycodes are separated by commas or whitespace. Each is one or two digits, or `.n`
-//!   for the `.` key followed by the digit `n`.
-//!
-//! The keycodes are turned into keys and fed to a fresh [`Parser`] (with USER mode on
-//! for a `u` line), so an abbreviated
-//! sequence such as `44 25` (`STO f TAN`, which is `STO I`) reads as it does when typed.
-//! The line must produce exactly one programmable instruction, and that instruction's own
-//! listing must equal the keycodes, which rejects a line such as `42 11` that would
-//! otherwise read as a different instruction. The parser is the only decoder.
+//! The text format is described in the crate documentation, under "Program text".
 
 use crate::digit::Digit;
 use crate::keys::Key;
@@ -69,7 +27,11 @@ pub struct ProgramTextError {
 }
 
 /// What is wrong with a line of program text.
+///
+/// The enum is `#[non_exhaustive]`: new kinds can be added without a breaking change, so a
+/// `match` on it needs a wildcard arm.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[non_exhaustive]
 pub enum ProgramTextErrorKind {
     /// A field is not a keycode of the HP-15C. It holds the field, cut to 20 characters.
     #[error("unknown keycode {0}")]

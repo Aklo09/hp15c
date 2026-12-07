@@ -10,7 +10,7 @@ use crate::number::{Arith, Real};
 
 /// The six statistics sums: n, Σx, Σx², Σy, Σy² and Σxy (registers R2 to R7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Sums {
+pub(crate) struct Sums {
     /// The number of data pairs.
     pub n: Real,
     /// Σx.
