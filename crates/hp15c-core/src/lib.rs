@@ -122,7 +122,7 @@ use stack::Stack;
 /// calc.press_keys("ENTER").unwrap();
 /// assert_eq!(calc.display().text, "0.00");
 /// ```
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "CalculatorRepr"))]
 pub struct Calculator {
@@ -1802,10 +1802,8 @@ mod tests {
         c.press_keys("g R/S 2 ENTER 3 + g SST g RCL").unwrap();
         let json = serde_json::to_string(&c).unwrap();
         let back: Calculator = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.program_lines(), c.program_lines());
-        assert_eq!(back.current_line(), c.current_line());
+        assert_eq!(back, c);
         assert!(back.is_program_mode());
-        assert_eq!(back.display().text, c.display().text);
     }
 
     #[cfg(feature = "serde")]
@@ -1849,8 +1847,8 @@ mod tests {
         c.press_keys("3 ENTER 4 f TAN").unwrap();
         let json = serde_json::to_string(&c).unwrap();
         let back: Calculator = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, c);
         assert!(back.is_complex_mode());
-        assert_eq!(back.imaginary_stack(), c.imaginary_stack());
         assert_eq!(back.imaginary_stack().unwrap().x(), real(4));
 
         // Flag 8 set, but no imaginary stack.
@@ -1895,6 +1893,7 @@ mod tests {
             .unwrap();
         let json = serde_json::to_string(&c).unwrap();
         let back: Calculator = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, c);
         assert_eq!(back.x_value(), Value::Matrix(MatrixName::A));
         assert_eq!(back.index_value(), Value::Matrix(MatrixName::B));
         assert_eq!(
@@ -1902,12 +1901,8 @@ mod tests {
             Ok(Value::Matrix(MatrixName::B))
         );
         assert_eq!(back.result_matrix(), MatrixName::C);
-        for name in MatrixName::ALL {
-            assert_eq!(back.matrix(name), c.matrix(name), "{name}");
-        }
         assert_eq!(back.matrix(MatrixName::A).elements(), [real(5); 6]);
         assert_eq!(back.display().text, "A     2   3");
-        assert_eq!(back.memory_status(), c.memory_status());
         // A number is still written as a number, and a descriptor as its letter.
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(value["memory"]["index"], "B");
@@ -2000,5 +1995,107 @@ mod tests {
         value["stack"]["imag"] = serde_json::Value::Null;
         value["flags"]["bits"][8] = serde_json::Value::Bool(false);
         assert!(serde_json::from_value::<Calculator>(value).is_ok());
+    }
+
+    /// A fixed-seed xorshift generator, so that a failing walk can be replayed.
+    struct Xorshift(u64);
+
+    impl Xorshift {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        /// A number below `n`.
+        fn below(&mut self, n: usize) -> usize {
+            usize::try_from(self.next() % u64::try_from(n).unwrap()).unwrap()
+        }
+    }
+
+    /// The keys that build and use matrices (`f`, `CHS`, `√x`, `eˣ`, `10ˣ`, `RCL`, `STO`,
+    /// `÷`, `×`, `1/x`, `EEX`, `SIN`) and the digits.
+    fn matrix_keys() -> Vec<Key> {
+        let names = [
+            "f", "CHS", "sqrt", "ex", "10x", "RCL", "STO", "/", "*", "1/x", "EEX", "SIN", "0", "1",
+            "2", "3", "4", "5", "6", "7", "8", "9", "ENTER",
+        ];
+        names
+            .iter()
+            .map(|n| Key::ALL.into_iter().find(|k| k.mnemonic() == *n).unwrap())
+            .collect()
+    }
+
+    /// The parts of the state that a failed operation must leave alone.
+    #[derive(PartialEq, Debug)]
+    struct Kept {
+        stack: Stack,
+        memory: Memory,
+        matrices: Matrices,
+        lines: Vec<Op>,
+        notation: Notation,
+        angle: AngleMode,
+    }
+
+    impl Kept {
+        fn of(c: &Calculator) -> Kept {
+            Kept {
+                stack: c.stack.clone(),
+                memory: c.memory.clone(),
+                matrices: c.matrices.clone(),
+                lines: c.program.lines().to_vec(),
+                notation: c.notation,
+                angle: c.angle,
+            }
+        }
+    }
+
+    /// A key press that ends with an error displayed leaves the stack (with the lift flag
+    /// and the imaginary stack), the registers and I, the matrices, the program lines,
+    /// the notation and the angle mode as they were; only flag 9 may differ (ending a
+    /// typed number that overflows sets it). `docs/decisions.md` states this as "an
+    /// operation that fails leaves the stack and registers unchanged". The walks run
+    /// programs in between, but only presses with no program running are checked. One
+    /// walk is uniform over the keys, the other starts with matrices and favours the
+    /// matrix keys, where most failures arise.
+    #[test]
+    fn a_keyboard_error_changes_nothing() {
+        let mut rng = Xorshift(0x9E37_79B9_7F4A_7C15);
+        let favoured = matrix_keys();
+        let mut errors = 0;
+        let mut after_matrix_error = 0;
+        for walk in 0..60 {
+            let matrix_walk = walk % 2 == 1;
+            let mut c = Calculator::new();
+            if matrix_walk {
+                // A is 2 × 2, B is 2 × 3, C is 1 × 1.
+                c.press_keys("2 ENTER 2 f SIN sqrt 2 ENTER 3 f SIN ex 1 ENTER 1 f SIN 10x")
+                    .unwrap();
+            }
+            for _ in 0..400 {
+                let key = if matrix_walk && rng.below(10) < 8 {
+                    favoured[rng.below(favoured.len())]
+                } else {
+                    Key::ALL[rng.below(39)]
+                };
+                let checked = c.run == RunState::Stopped && c.error.is_none();
+                let before = Kept::of(&c);
+                c.press(key);
+                if checked && c.error.is_some() {
+                    assert_eq!(Kept::of(&c), before, "after the key {}", key.mnemonic());
+                    errors += 1;
+                    after_matrix_error += usize::from(matrix_walk);
+                }
+                if rng.below(4) == 0 {
+                    c.step(rng.below(50));
+                }
+            }
+        }
+        assert!(errors > 500, "only {errors} errors were checked");
+        assert!(
+            after_matrix_error > 100,
+            "only {after_matrix_error} in matrix walks"
+        );
     }
 }
