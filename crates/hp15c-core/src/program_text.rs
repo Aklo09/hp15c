@@ -44,6 +44,7 @@
 //! listing must equal the keycodes, which rejects a line such as `42 11` that would
 //! otherwise read as a different instruction. The parser is the only decoder.
 
+use crate::digit::Digit;
 use crate::keys::Key;
 use crate::listing::{Field, Listing};
 use crate::memory::{self, RegKind};
@@ -219,7 +220,9 @@ fn decode(fields_text: &str, user: bool) -> Result<Op, ProgramTextErrorKind> {
                 (Some(n), None) => n,
                 _ => return Err(unknown()),
             };
-            let key = Key::ALL.into_iter().find(|k| k.digit() == Some(n));
+            let key = Key::ALL
+                .into_iter()
+                .find(|k| k.digit().map(Digit::get) == Some(n));
             keys.extend([Key::Dot].into_iter().chain(key));
             fields.push(Field::Dotted(n));
         } else {

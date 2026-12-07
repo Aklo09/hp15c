@@ -10,7 +10,7 @@
 mod common;
 
 use common::{assert_display, key_in_program, run_to_stop};
-use hp15c_core::{Calculator, Notation, Op, RunState};
+use hp15c_core::{Calculator, Digit, Notation, Op, RunState};
 
 type Lines<'a> = &'a [(&'a str, &'a str)];
 
@@ -1930,9 +1930,9 @@ fn negative_digit_counts_from_i_p247() {
         (c.notation(), shown, c.y().to_f64())
     };
     for (direct, indirect, zero) in [
-        ("f 7 0", "f 7 TAN", Notation::Fix(0)),
-        ("f 8 0", "f 8 TAN", Notation::Sci(0)),
-        ("f 9 0", "f 9 TAN", Notation::Eng(0)),
+        ("f 7 0", "f 7 TAN", Notation::Fix(Digit::D0)),
+        ("f 8 0", "f 8 TAN", Notation::Sci(Digit::D0)),
+        ("f 9 0", "f 9 TAN", Notation::Eng(Digit::D0)),
     ] {
         let (notation, shown0, u0) = integrate(direct);
         assert_eq!(notation, zero);

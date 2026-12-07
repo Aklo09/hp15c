@@ -332,7 +332,7 @@ impl Parser {
                     Key::Tan if !dot => Some(RegArg::Direct(Reg::I)),
                     Key::Cos if !dot => Some(RegArg::Indirect),
                     _ if !dot && matrix_of(key).is_some() => matrix_of(key).map(RegArg::Matrix),
-                    _ => key.digit().and_then(|n| digit_register(n, dot)),
+                    _ => key.digit().and_then(|n| digit_register(n.get(), dot)),
                 };
                 if let Some(reg) = reg {
                     return Some(memory_op(recall, arith, reg, self.user));
@@ -380,7 +380,7 @@ impl Parser {
                     Op::StoMatrix(name)
                 }
             }),
-            Pending::MatrixFn => MatrixFn::from_digit(key.digit()?).map(Op::Matrix),
+            Pending::MatrixFn => MatrixFn::from_digit(key.digit()?.get()).map(Op::Matrix),
             Pending::Result => matrix_of(key).map(Op::SetResult),
             Pending::Target { gsb, dot } => {
                 let make = |target| {
@@ -413,7 +413,7 @@ impl Parser {
                 let value = line
                     .value
                     .checked_mul(10)?
-                    .checked_add(u16::from(key.digit()?))?;
+                    .checked_add(u16::from(key.digit()?.get()))?;
                 if line.digits >= 2 {
                     Some(Op::GotoLine(value))
                 } else {
@@ -451,12 +451,12 @@ impl Parser {
                 }
                 None
             }
-            Pending::Test => Some(Op::Test(test_of(key.digit()?)?)),
+            Pending::Test => Some(Op::Test(test_of(key.digit()?.get())?)),
             Pending::Flag(kind) => {
                 let flag = if key == Key::Tan {
                     FlagArg::Indirect
                 } else {
-                    FlagArg::number(key.digit()?)?
+                    FlagArg::Number(key.digit()?)
                 };
                 Some(match kind {
                     FlagKind::Set => Op::SetFlag(flag),
@@ -473,7 +473,7 @@ impl Parser {
                         return None;
                     }
                     _ if !dot && matrix_of(key).is_some() => RegArg::Matrix(matrix_of(key)?),
-                    _ => digit_register(key.digit()?, dot)?,
+                    _ => digit_register(key.digit()?.get(), dot)?,
                 };
                 Some(match kind {
                     RegisterKind::Exchange => Op::Exchange(reg),
@@ -666,9 +666,9 @@ fn digit_register(n: u8, dot: bool) -> Option<RegArg> {
 fn label_of(key: Key, dot: bool) -> Option<Label> {
     if let Some(n) = key.digit() {
         return if dot {
-            Label::dotted(n)
+            Label::dotted(n.get())
         } else {
-            Label::numbered(n)
+            Label::numbered(n.get())
         };
     }
     if dot {
@@ -744,6 +744,7 @@ fn arith_of(key: Key) -> Option<ArithOp> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Digit;
 
     type FlagOp = fn(FlagArg) -> Op;
     type RegOp = fn(RegArg) -> Op;
@@ -784,17 +785,20 @@ mod tests {
     #[test]
     fn prefixes_switch_and_cancel() {
         assert_eq!(run(&[Key::F, Key::G, Key::Enter]), vec![Op::LastX]);
-        assert_eq!(run(&[Key::G, Key::F, Key::D7, Key::D2]), vec![Op::Fix(2)]);
+        assert_eq!(
+            run(&[Key::G, Key::F, Key::D7, Key::D2]),
+            vec![Op::Fix(Digit::D2)]
+        );
         // ON ends the prefix without doing anything.
         assert_eq!(run(&[Key::F, Key::On, Key::Enter]), vec![Op::Enter]);
         // An invalid argument cancels the pending STO and is not executed.
         assert_eq!(
             run(&[Key::Sto, Key::F, Key::D1, Key::D2]),
-            vec![Op::Digit(2)]
+            vec![Op::Digit(Digit::D2)]
         );
         assert_eq!(
             run(&[Key::Sto, Key::D1, Key::D2]),
-            vec![Op::Sto(reg_n(1)), Op::Digit(2)]
+            vec![Op::Sto(reg_n(1)), Op::Digit(Digit::D2)]
         );
         assert_eq!(
             run(&[Key::Sto, Key::Tan]),
@@ -824,7 +828,7 @@ mod tests {
         // Any other key cancels HYP and is ignored.
         assert_eq!(
             run(&[Key::F, Key::Gto, Key::D5, Key::D6]),
-            vec![Op::Digit(6)]
+            vec![Op::Digit(Digit::D6)]
         );
         assert_eq!(
             run(&[Key::G, Key::Gto, Key::Sqrt, Key::Sin]),
@@ -862,8 +866,11 @@ mod tests {
 
     #[test]
     fn on_clears_pending() {
-        assert_eq!(run(&[Key::Sto, Key::On, Key::D1]), vec![Op::Digit(1)]);
-        assert_eq!(run(&[Key::F, Key::On, Key::D1]), vec![Op::Digit(1)]);
+        assert_eq!(
+            run(&[Key::Sto, Key::On, Key::D1]),
+            vec![Op::Digit(Digit::D1)]
+        );
+        assert_eq!(run(&[Key::F, Key::On, Key::D1]), vec![Op::Digit(Digit::D1)]);
     }
 
     #[test]
@@ -886,18 +893,30 @@ mod tests {
             assert_eq!(run(&[head, Key::Tan]), vec![make(Target::Indirect)]);
             assert_eq!(run(&[head, Key::F, Key::Tan]), vec![make(Target::Indirect)]);
             // Invalid keys cancel and are ignored.
-            assert_eq!(run(&[head, Key::Cos, Key::D1]), vec![Op::Digit(1)]);
+            assert_eq!(run(&[head, Key::Cos, Key::D1]), vec![Op::Digit(Digit::D1)]);
             assert_eq!(
                 run(&[head, Key::Dot, Key::Tan, Key::D1]),
-                vec![Op::Digit(1)]
+                vec![Op::Digit(Digit::D1)]
             );
             assert_eq!(run(&[head, Key::Dot, Key::Dot]), vec![]);
-            assert_eq!(run(&[head, Key::F, Key::D1, Key::D2]), vec![Op::Digit(2)]);
-            assert_eq!(run(&[head, Key::F, Key::F, Key::D2]), vec![Op::Digit(2)]);
-            assert_eq!(run(&[head, Key::Dot, Key::F, Key::D2]), vec![Op::Digit(2)]);
+            assert_eq!(
+                run(&[head, Key::F, Key::D1, Key::D2]),
+                vec![Op::Digit(Digit::D2)]
+            );
+            assert_eq!(
+                run(&[head, Key::F, Key::F, Key::D2]),
+                vec![Op::Digit(Digit::D2)]
+            );
+            assert_eq!(
+                run(&[head, Key::Dot, Key::F, Key::D2]),
+                vec![Op::Digit(Digit::D2)]
+            );
         }
         // CHS nnn is only for GTO.
-        assert_eq!(run(&[Key::Gsb, Key::Chs, Key::D1]), vec![Op::Digit(1)]);
+        assert_eq!(
+            run(&[Key::Gsb, Key::Chs, Key::D1]),
+            vec![Op::Digit(Digit::D1)]
+        );
     }
 
     #[test]
@@ -908,16 +927,16 @@ mod tests {
         );
         assert_eq!(
             run(&[Key::Gto, Key::Chs, Key::D9, Key::D9, Key::D9, Key::D5]),
-            vec![Op::GotoLine(999), Op::Digit(5)]
+            vec![Op::GotoLine(999), Op::Digit(Digit::D5)]
         );
         // A non-digit cancels, and is ignored.
         assert_eq!(
             run(&[Key::Gto, Key::Chs, Key::D1, Key::Tan, Key::D2]),
-            vec![Op::Digit(2)]
+            vec![Op::Digit(Digit::D2)]
         );
         assert_eq!(
             run(&[Key::Gto, Key::Chs, Key::F, Key::D1, Key::D2]),
-            vec![Op::Digit(1), Op::Digit(2)]
+            vec![Op::Digit(Digit::D1), Op::Digit(Digit::D2)]
         );
     }
 
@@ -936,7 +955,7 @@ mod tests {
         // I is not a label.
         assert_eq!(
             run(&[Key::F, Key::Sst, Key::Tan, Key::D1]),
-            vec![Op::Digit(1)]
+            vec![Op::Digit(Digit::D1)]
         );
         assert_eq!(run(&[Key::F, Key::Sst, Key::F, Key::Tan]), vec![]);
         assert_eq!(run(&[Key::F, Key::Sst, Key::Dot, Key::Sqrt]), vec![]);
@@ -978,7 +997,7 @@ mod tests {
         }
         assert_eq!(
             run(&[Key::G, Key::Subtract, Key::Tan, Key::D1]),
-            vec![Op::Digit(1)]
+            vec![Op::Digit(Digit::D1)]
         );
         assert_eq!(run(&[Key::G, Key::Subtract, Key::F, Key::D1]), vec![]);
     }
@@ -991,14 +1010,23 @@ mod tests {
             (Key::D6, Op::TestFlag),
         ];
         for (key, make) in kinds {
-            assert_eq!(run(&[Key::G, key, Key::D3]), vec![make(FlagArg::Number(3))]);
+            assert_eq!(
+                run(&[Key::G, key, Key::D3]),
+                vec![make(FlagArg::Number(Digit::D3))]
+            );
             assert_eq!(run(&[Key::G, key, Key::Tan]), vec![make(FlagArg::Indirect)]);
             assert_eq!(
                 run(&[Key::G, key, Key::F, Key::Tan]),
                 vec![make(FlagArg::Indirect)]
             );
-            assert_eq!(run(&[Key::G, key, Key::Cos, Key::D1]), vec![Op::Digit(1)]);
-            assert_eq!(run(&[Key::G, key, Key::Dot, Key::D1]), vec![Op::Digit(1)]);
+            assert_eq!(
+                run(&[Key::G, key, Key::Cos, Key::D1]),
+                vec![Op::Digit(Digit::D1)]
+            );
+            assert_eq!(
+                run(&[Key::G, key, Key::Dot, Key::D1]),
+                vec![Op::Digit(Digit::D1)]
+            );
             assert_eq!(run(&[Key::G, key, Key::F, Key::D1]), vec![]);
         }
     }
@@ -1030,15 +1058,18 @@ mod tests {
                 vec![make(RegArg::Indirect)]
             );
             // Cancelled by an invalid key.
-            assert_eq!(run(&[Key::F, key, Key::Sin, Key::D1]), vec![Op::Digit(1)]);
+            assert_eq!(
+                run(&[Key::F, key, Key::Sin, Key::D1]),
+                vec![Op::Digit(Digit::D1)]
+            );
             assert_eq!(
                 run(&[Key::F, key, Key::Dot, Key::Tan, Key::D1]),
-                vec![Op::Digit(1)]
+                vec![Op::Digit(Digit::D1)]
             );
             assert_eq!(run(&[Key::F, key, Key::Dot, Key::Cos]), vec![]);
             assert_eq!(
                 run(&[Key::F, key, Key::F, Key::D1, Key::D2]),
-                vec![Op::Digit(2)]
+                vec![Op::Digit(Digit::D2)]
             );
         }
     }
@@ -1062,7 +1093,7 @@ mod tests {
         // Not after a dot.
         assert_eq!(
             run(&[Key::Sto, Key::Dot, Key::Cos, Key::D1]),
-            vec![Op::Digit(1)]
+            vec![Op::Digit(Digit::D1)]
         );
     }
 
@@ -1095,7 +1126,7 @@ mod tests {
         );
         assert_eq!(
             run(&[Key::F, Key::Sin, Key::D1, Key::D2]),
-            vec![Op::Digit(2)]
+            vec![Op::Digit(Digit::D2)]
         );
         assert_eq!(run(&[Key::F, Key::Sin, Key::Eex]), vec![]);
         assert_eq!(run(&[Key::Rcl, Key::Sin, Key::Cos]), vec![Op::RclDim]);
@@ -1109,7 +1140,7 @@ mod tests {
         );
         assert_eq!(
             run(&[Key::Rcl, Key::Sin, Key::Tan, Key::D1]),
-            vec![Op::RclDimIndex, Op::Digit(1)]
+            vec![Op::RclDimIndex, Op::Digit(Digit::D1)]
         );
         assert_eq!(run(&[Key::F, Key::Sin, Key::Tan]), vec![Op::DimIndex]);
         assert_eq!(
@@ -1141,7 +1172,11 @@ mod tests {
         // everywhere else the `f` cancels the instruction and the key is ignored.
         assert_eq!(
             run(&[Key::Gto, Key::F, Key::Chs, Key::D0, Key::D0, Key::D2]),
-            vec![Op::Digit(0), Op::Digit(0), Op::Digit(2)]
+            vec![
+                Op::Digit(Digit::D0),
+                Op::Digit(Digit::D0),
+                Op::Digit(Digit::D2)
+            ]
         );
         for head in [
             vec![Key::Gto],
@@ -1160,7 +1195,7 @@ mod tests {
             for key in [Key::Chs, Key::Eex] {
                 let mut keys = head.clone();
                 keys.extend([Key::F, key, Key::D1]);
-                assert_eq!(run(&keys), vec![Op::Digit(1)], "{keys:?}");
+                assert_eq!(run(&keys), vec![Op::Digit(Digit::D1)], "{keys:?}");
             }
         }
         use MatrixName::{A, B, C, D, E};
@@ -1209,30 +1244,33 @@ mod tests {
         assert_eq!(run(&[Key::Rcl, Key::F, Key::Eex]), vec![Op::RclResult]);
         // MATRIX 0 to 9, and nothing else after it. An `f` cancels it, as it does HYP.
         for n in 0..=9 {
-            let key = Key::ALL.into_iter().find(|k| k.digit() == Some(n)).unwrap();
+            let key = Key::ALL
+                .into_iter()
+                .find(|k| k.digit().map(Digit::get) == Some(n))
+                .unwrap();
             let f = MatrixFn::from_digit(n).unwrap();
             assert_eq!(run(&[Key::F, Key::Chs, key]), vec![Op::Matrix(f)]);
         }
         assert_eq!(
             run(&[Key::F, Key::Chs, Key::Sqrt, Key::D2]),
-            vec![Op::Digit(2)]
+            vec![Op::Digit(Digit::D2)]
         );
         assert_eq!(
             run(&[Key::F, Key::Chs, Key::F, Key::D1, Key::D2]),
-            vec![Op::Digit(1), Op::Digit(2)]
+            vec![Op::Digit(Digit::D1), Op::Digit(Digit::D2)]
         );
         // Invalid keys cancel the instruction and are ignored.
         assert_eq!(
             run(&[Key::Sto, Key::Chs, Key::D1, Key::D2]),
-            vec![Op::Digit(2)]
+            vec![Op::Digit(Digit::D2)]
         );
         assert_eq!(
             run(&[Key::Sto, Key::Chs, Key::Tan, Key::D2]),
-            vec![Op::Digit(2)]
+            vec![Op::Digit(Digit::D2)]
         );
         assert_eq!(
             run(&[Key::Rcl, Key::Sin, Key::Chs, Key::D2]),
-            vec![Op::Digit(2)]
+            vec![Op::Digit(Digit::D2)]
         );
         // No operator or dot between STO or RCL and MATRIX or RESULT.
         assert_eq!(
@@ -1293,7 +1331,10 @@ mod tests {
                 assert_eq!(run(&[Key::F, k, Key::F, key]), vec![make(m)]);
             }
             // Not after a dot.
-            assert_eq!(run(&[Key::Sto, Key::Dot, key, Key::D1]), vec![Op::Digit(1)]);
+            assert_eq!(
+                run(&[Key::Sto, Key::Dot, key, Key::D1]),
+                vec![Op::Digit(Digit::D1)]
+            );
         }
         assert_eq!(
             run(&[Key::Sto, Key::G, Key::Cos]),
@@ -1306,7 +1347,10 @@ mod tests {
         // After STO g only A to E and (i) are valid, and neither f nor an operator may
         // come between.
         for bad in [Key::Tan, Key::D1, Key::Sin, Key::F, Key::G, Key::RunStop] {
-            assert_eq!(run(&[Key::Sto, Key::G, bad, Key::D7]), vec![Op::Digit(7)]);
+            assert_eq!(
+                run(&[Key::Sto, Key::G, bad, Key::D7]),
+                vec![Op::Digit(Digit::D7)]
+            );
         }
         assert_eq!(
             run(&[Key::Sto, Key::Add, Key::G, Key::Sqrt]),
@@ -1370,7 +1414,7 @@ mod tests {
         );
         assert_eq!(
             run(&[Key::F, Key::D7, Key::Cos, Key::D1]),
-            vec![Op::Digit(1)]
+            vec![Op::Digit(Digit::D1)]
         );
         assert_eq!(run(&[Key::F, Key::D7, Key::F, Key::D1]), vec![]);
     }
@@ -1464,33 +1508,33 @@ mod tests {
         // I is not accepted; the key cancels SOLVE and is ignored.
         assert_eq!(
             run(&[Key::F, Key::Divide, Key::Tan, Key::D1]),
-            vec![Op::Digit(1)]
+            vec![Op::Digit(Digit::D1)]
         );
         assert_eq!(
             run(&[Key::F, Key::Divide, Key::Cos, Key::D1]),
-            vec![Op::Digit(1)]
+            vec![Op::Digit(Digit::D1)]
         );
         assert_eq!(
             run(&[Key::F, Key::Divide, Key::Chs, Key::D1]),
-            vec![Op::Digit(1)]
+            vec![Op::Digit(Digit::D1)]
         );
         assert_eq!(
             run(&[Key::F, Key::Divide, Key::F, Key::Tan, Key::D1]),
-            vec![Op::Digit(1)]
+            vec![Op::Digit(Digit::D1)]
         );
         assert_eq!(
             run(&[Key::F, Key::Divide, Key::F, Key::D1, Key::D2]),
-            vec![Op::Digit(2)]
+            vec![Op::Digit(Digit::D2)]
         );
         assert_eq!(
             run(&[Key::F, Key::Divide, Key::F, Key::F, Key::D2]),
-            vec![Op::Digit(2)]
+            vec![Op::Digit(Digit::D2)]
         );
         assert_eq!(run(&[Key::F, Key::Divide, Key::Dot, Key::Dot]), vec![]);
         assert_eq!(run(&[Key::F, Key::Divide, Key::Dot, Key::Sqrt]), vec![]);
         assert_eq!(
             run(&[Key::F, Key::Divide, Key::Dot, Key::F, Key::D2]),
-            vec![Op::Digit(2)]
+            vec![Op::Digit(Digit::D2)]
         );
         let mut p = Parser::default();
         p.feed(Key::F);
@@ -1541,21 +1585,21 @@ mod tests {
         for key in [Key::Tan, Key::Cos, Key::Chs] {
             assert_eq!(
                 run(&[Key::F, Key::Multiply, key, Key::D1]),
-                vec![Op::Digit(1)]
+                vec![Op::Digit(Digit::D1)]
             );
         }
         assert_eq!(
             run(&[Key::F, Key::Multiply, Key::F, Key::Tan, Key::D1]),
-            vec![Op::Digit(1)]
+            vec![Op::Digit(Digit::D1)]
         );
         assert_eq!(
             run(&[Key::F, Key::Multiply, Key::F, Key::D1, Key::D2]),
-            vec![Op::Digit(2)]
+            vec![Op::Digit(Digit::D2)]
         );
         assert_eq!(run(&[Key::F, Key::Multiply, Key::Dot, Key::Dot]), vec![]);
         assert_eq!(
             run(&[Key::F, Key::Multiply, Key::Dot, Key::F, Key::D2]),
-            vec![Op::Digit(2)]
+            vec![Op::Digit(Digit::D2)]
         );
         let mut p = Parser::default();
         p.feed(Key::F);
@@ -1589,7 +1633,10 @@ mod tests {
         p.feed(Key::On);
         assert!(!p.awaiting_gold_argument());
         assert!(p.is_idle());
-        assert_eq!(run(&[Key::Gto, Key::On, Key::D1]), vec![Op::Digit(1)]);
+        assert_eq!(
+            run(&[Key::Gto, Key::On, Key::D1]),
+            vec![Op::Digit(Digit::D1)]
+        );
     }
 
     #[cfg(feature = "serde")]

@@ -1,5 +1,6 @@
 //! The 39 physical keys of the HP-15C and their text mnemonics.
 
+use crate::digit::Digit;
 use thiserror::Error;
 
 macro_rules! define_keys {
@@ -127,18 +128,18 @@ impl Key {
     }
 
     /// The digit on a digit key (`D0` to `D9`), or `None` for any other key.
-    pub fn digit(self) -> Option<u8> {
+    pub fn digit(self) -> Option<Digit> {
         match self {
-            Key::D0 => Some(0),
-            Key::D1 => Some(1),
-            Key::D2 => Some(2),
-            Key::D3 => Some(3),
-            Key::D4 => Some(4),
-            Key::D5 => Some(5),
-            Key::D6 => Some(6),
-            Key::D7 => Some(7),
-            Key::D8 => Some(8),
-            Key::D9 => Some(9),
+            Key::D0 => Some(Digit::D0),
+            Key::D1 => Some(Digit::D1),
+            Key::D2 => Some(Digit::D2),
+            Key::D3 => Some(Digit::D3),
+            Key::D4 => Some(Digit::D4),
+            Key::D5 => Some(Digit::D5),
+            Key::D6 => Some(Digit::D6),
+            Key::D7 => Some(Digit::D7),
+            Key::D8 => Some(Digit::D8),
+            Key::D9 => Some(Digit::D9),
             _ => None,
         }
     }

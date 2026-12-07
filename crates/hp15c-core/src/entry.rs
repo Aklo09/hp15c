@@ -1,5 +1,6 @@
 //! Digit entry: the number being keyed in.
 
+use crate::digit::Digit;
 use crate::display::group_thousands;
 use crate::number::{Arith, Real};
 
@@ -65,13 +66,11 @@ impl TryFrom<EntryRepr> for Entry {
 }
 
 impl Entry {
-    /// Types a digit (0 to 9; larger values are ignored).
-    ///
-    /// A lone leading zero is replaced, so `0 5` reads as 5.
-    pub fn digit(&mut self, d: u8) {
-        if d > 9 {
-            return;
-        }
+    /// Adds a digit to the mantissa, or to the exponent after EEX, where the last two
+    /// digits typed are kept. A lone leading zero is replaced, so `0 5` reads as 5, and
+    /// digits past the tenth are ignored.
+    pub fn digit(&mut self, d: Digit) {
+        let d = d.get();
         if let Some(exp) = &mut self.exponent {
             exp.value = (exp.value % 10) * 10 + d;
         } else if self.digits == [0] && self.point.is_none() {
@@ -209,7 +208,9 @@ mod tests {
         let mut e = Entry::default();
         for c in script.chars() {
             match c {
-                '0'..='9' => e.digit(u8::try_from(c.to_digit(10).unwrap()).unwrap()),
+                '0'..='9' => {
+                    e.digit(Digit::new(u8::try_from(c.to_digit(10).unwrap()).unwrap()).unwrap())
+                }
                 '.' => e.point(),
                 'e' => e.eex(),
                 '~' => e.change_sign(),

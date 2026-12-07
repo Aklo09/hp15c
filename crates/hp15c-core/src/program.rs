@@ -35,17 +35,6 @@ struct ProgramRepr {
     current: usize,
 }
 
-/// Whether `op` can be stored as a program line, with every number in range.
-#[cfg(feature = "serde")]
-fn is_valid_line(op: Op) -> bool {
-    op.is_programmable()
-        && match op {
-            Op::Digit(d) => d <= 9,
-            Op::Fix(n) | Op::Sci(n) | Op::Eng(n) => n <= 9,
-            _ => true,
-        }
-}
-
 #[cfg(feature = "serde")]
 impl TryFrom<ProgramRepr> for Program {
     type Error = String;
@@ -58,7 +47,7 @@ impl TryFrom<ProgramRepr> for Program {
                 v.lines.len()
             ));
         }
-        if let Some(op) = v.lines.iter().find(|op| !is_valid_line(**op)) {
+        if let Some(op) = v.lines.iter().find(|op| !op.is_programmable()) {
             return Err(format!("{op:?} is not a valid program line"));
         }
         let program = Program {
@@ -207,10 +196,11 @@ impl Program {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Digit;
     use crate::op::{ArithOp, FormatKind, Label};
 
     fn digit(d: u8) -> Op {
-        Op::Digit(d)
+        Op::Digit(Digit::new(d).unwrap())
     }
 
     fn program(digits: &[u8]) -> Program {
@@ -321,7 +311,7 @@ mod tests {
         }
         assert_eq!((p.bytes(), p.registers()), (7, 1));
         assert_eq!(p.registers_with(1), 2);
-        p.insert(Op::Fix(2));
+        p.insert(Op::Fix(Digit::D2));
         assert_eq!((p.bytes(), p.registers()), (9, 2));
         p.insert(Op::Label(Label::from_index(0).unwrap()));
         p.insert(Op::Arith(ArithOp::Add));
