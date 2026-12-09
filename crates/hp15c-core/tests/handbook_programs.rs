@@ -95,10 +95,10 @@ fn future_value_problem_and_edit() {
     run_and_check(&mut c, "2 3 0 0 ENTER 4 GSB . 1", "3,071.58");
 
     // 1.075 becomes 1.08: delete the 5 and the 7, and insert an 8 after the 0.
-    assert_display(&mut c, "g R/S GTO CHS 0 0 7", "007-       5");
-    assert_display(&mut c, "BSP", "006-       7");
-    assert_display(&mut c, "BSP", "005-       0");
-    assert_display(&mut c, "8", "006-       8");
+    assert_display(&mut c, "g R/S GTO CHS 0 0 7", "007-     5");
+    assert_display(&mut c, "BSP", "006-     7");
+    assert_display(&mut c, "BSP", "005-     0");
+    assert_display(&mut c, "8", "006-     8");
     c.press_keys("g R/S").unwrap();
     run_and_check(&mut c, "5 0 0 ENTER 4 GSB . 1", "680.24");
     run_and_check(&mut c, "2 0 0 0 ENTER 1 0 GSB . 1", "4,317.85");
@@ -203,9 +203,9 @@ fn isotope_decay_program() {
 
     // The revision with a DSE loop counter in R2 and a line number in I (pp. 113-114).
     assert_display(&mut c, "g R/S GTO CHS 0 1 3", "013-43,30, 9");
-    assert_display(&mut c, "BSP BSP", "011-   42 31");
+    assert_display(&mut c, "BSP BSP", "011- 42 31");
     assert_display(&mut c, "f 5 2", "012-42, 5, 2");
-    assert_display(&mut c, "GTO TAN", "013-   22 25");
+    assert_display(&mut c, "GTO TAN", "013- 22 25");
     c.press_keys("g R/S").unwrap();
     assert_display(&mut c, "2 STO 0", "2.0000");
     assert_display(&mut c, "1 0 0 STO 1", "100.0000");

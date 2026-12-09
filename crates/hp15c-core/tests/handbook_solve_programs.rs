@@ -392,13 +392,13 @@ fn field_intensity_by_repeated_estimation_pp22_24() {
     let mut c = Calculator::new();
     key_in_program(&mut c, FIELD_APPROXIMATE_SLOPE);
     // P/R mode shows the last line, 034.
-    assert_display(&mut c, "g R/S", "034-   43 32");
+    assert_display(&mut c, "g R/S", "034- 43 32");
     for (key, shown) in [
         ("f SST 1", "035-42,21, 1"),
-        ("GSB ex", "036-   32 12"),
-        ("RCL 9", "037-   45  9"),
-        ("-", "038-      30"),
-        ("g GSB", "039-   43 32"),
+        ("GSB ex", "036- 32 12"),
+        ("RCL 9", "037- 45  9"),
+        ("-", "038-    30"),
+        ("g GSB", "039- 43 32"),
     ] {
         assert_display(&mut c, key, shown);
     }

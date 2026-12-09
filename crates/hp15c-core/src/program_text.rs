@@ -209,10 +209,18 @@ fn decode(fields_text: &str, user: bool) -> Result<Op, ProgramTextErrorKind> {
     if user {
         parser.toggle_user();
     }
-    let mut ops = keys.into_iter().filter_map(|key| parser.feed(key));
-    let (op, extra) = (ops.next(), ops.next());
-    let op = match (op, extra) {
-        (Some(op), None) if parser.is_idle() => op,
+    // A key that cancels a pending instruction would let the line read as the rest of its
+    // keys, so a cancellation makes the line more than one instruction.
+    let mut ops = Vec::new();
+    for key in keys {
+        let (op, cancelled) = parser.feed_checked(key);
+        if cancelled {
+            return Err(Kind::NotOneInstruction);
+        }
+        ops.extend(op);
+    }
+    let op = match ops[..] {
+        [op] if parser.is_idle() => op,
         _ => return Err(Kind::NotOneInstruction),
     };
     let listing = op.listing().ok_or(Kind::NotProgrammable)?;

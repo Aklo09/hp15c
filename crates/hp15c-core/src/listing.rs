@@ -50,6 +50,31 @@ impl Listing {
         }
         Listing { fields, len }
     }
+
+    /// The listing as the display shows it, in the power-up convention.
+    ///
+    /// Unlike the `Display` text, which is the format of program files, this follows the
+    /// 10 digit cells of the display. A field is two cells: a one-digit code is a blank and
+    /// the digit, and a dotted field is a blank cell carrying the point, then the digit.
+    /// Two fields are joined by one blank cell; three are joined by commas, which attach
+    /// to the cell before them, so the three fields take 6 cells. For example `42,21,11`,
+    /// `43 32`, ` 2`, `44  .3` and `42,21, .2`.
+    pub(crate) fn display_cells(&self) -> String {
+        let fields = self.fields[..self.len].iter().map(|f| f.cells());
+        let separator = if self.len == 2 { " " } else { "," };
+        fields.collect::<Vec<_>>().join(separator)
+    }
+}
+
+impl Field {
+    /// The two display cells of the field, with a `.` mark after the first where a dotted
+    /// field has one: `42`, ` 2` or ` .2`.
+    fn cells(self) -> String {
+        match self {
+            Field::Code(c) => format!("{c:>2}"),
+            Field::Dotted(n) => format!(" .{n}"),
+        }
+    }
 }
 
 impl fmt::Display for Listing {

@@ -2,21 +2,17 @@
 
 ## Emulator
 
-The first round of [hardware-checklist.md](hardware-checklist.md), run on an original HP-15C on 2026-12-09, found these differences. Each waits for its second-round check, which shows the rule to implement:
-- Imaginary LASTx after `f I` with Complex mode already on: the calculator showed 3 after `1 ENTER 2 f I`, `3 ENTER 4 f I`; the emulator leaves 0 (check 3b).
-- RCL Σ+ in Complex mode: the readings fit neither the emulator nor an obvious rule (check 4b).
-- CLEAR PREFIX ends digit entry on the calculator; whether the number is then lifted by the next digit is open (check 9b).
-- `STO g (i)` with a number in I stores without an error; where it stores, and what `RCL g (i)` does, are open (check 25b).
-- The zero-pivot replacement: the matrix of 2s gives the determinant 2E−10 on the calculator and 4E−10 here (check 26b).
-- An error inside SOLVE's function does not abandon the SOLVE: R/S goes on with it (check 28b).
-- The order of SOLVE's first two calls: from equal estimates the calculator calls 5.000001 before 5 (checks 29b and 29c).
-- A key that does not fit after a prefix: `f SOLVE` then TAN, and `f ∫` then TAN, record TAN on the calculator and nothing here. The rule may hold for every prefix (check 31b).
+Both rounds of [hardware-checklist.md](hardware-checklist.md), run on an original HP-15C on 2026-12-09 (results in [measurements.md](measurements.md)), are reflected in the code and in [decisions.md](decisions.md). These rules follow from the measured ones but were not measured themselves:
+- Program lines with a decimal field in two fields, such as `STO .3` (`003- 44  .3`), and in three fields, such as `STO + .3` (`003-44,40, .3`).
+- MEM with a one-digit `uu`, right-aligned like `dd` and `pp`.
+- `STO g (i)` and `RCL g (i)` with a number in I and a descriptor in Y, X or the stored value.
+- Zero pivots: whether the largest element of the column sets the power of ten (the measured matrices had all elements equal).
+- An error inside ∫'s function keeping the ∫, as it keeps a SOLVE.
+- A key that does not fit after the `f` inside a pending instruction (`GTO f SIN` gives SIN). Two consequences of the rule: in Run mode `GTO R/S` starts the program, and `5 STO . .` continues the entry as `5.`.
 
 Still to check against a real HP-15C or the Owner's Handbook (see [reference.md](reference.md)):
-- Program lines with a decimal digit while the separators are swapped: `LBL .2` shows `001-42.21.,2` here (check 6b).
-- Digit entry: whether digits typed after an ignored EEX join the number (check 8b), and what EEX shows with leading zeros after the point (`.0000012345 EEX` shows `0.000001 00` here).
-- MEM with a one-digit `dd`: whether it takes the first or the second digit cell (check 11b).
-- Whether GTO CHS nnn from the keyboard clears pending returns, as it does here (check 23b), and whether program edits do.
+- Digit entry: what EEX shows with leading zeros after the point (`.0000012345 EEX` shows `0.000001 00` here), and EEX with a zero mantissa.
+- Whether program edits clear pending returns, as they do here.
 - RCL Σ+ with a matrix descriptor in R3 or R5 (Error 11 here), and whether it leaves LASTx alone.
 - Matrices: the USER form of STO/RCL (i) with a number in I (no increment, no skip); pivot ties; Error 11 for 0×0 arguments; 0 ÷ matrix (a zero matrix here); A ÷ A; Error 0 for a 0 stored on the diagonal of an LU form. Compare a few determinants and inverses of ill-conditioned matrices digit by digit: the emulator sums exactly, which may be more precise than the calculator.
 - SOLVE: SST through a SOLVE; which x is left after Error 8 when several samples tie.
