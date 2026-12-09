@@ -249,6 +249,11 @@ Then `1 ENTER 1 RCL g A`, then `RCL 5`, then `1 ENTER 1 RCL g (i)`.
 Write down: the display after each of the three.
 Emulator: `Error 11` at `STO g (i)`, then `0.0000`, `0.0000` and `Error 11`.
 
+### 25c. Do the row and column matter for `STO g (i)` with a number in I?
+`2 ENTER 2 f DIM A`, `5 STO I`, `8 ENTER 2 ENTER 2 STO g (i)`, then `RCL 5`, then `2 ENTER 2 RCL g (i)`.
+Write down: the display after each of the three.
+Check 25b showed the 7 going to R5 with row 1, column 1. `8.0000` from `RCL 5` means the row and column are ignored.
+
 ### 26b. The zero-pivot replacement on a larger matrix
 `2 ENTER 2 f DIM A`, `50 STO MATRIX A`, `f RESULT B`, `RCL MATRIX A`, `f MATRIX 9`.
 Write down: the display, holding `f CLEAR PREFIX` for all ten digits.
