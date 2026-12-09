@@ -204,6 +204,76 @@ Emulator: `1.718281 05`, `1.000000 -04`, `6.300000 01` (63 samples).
 In P/R mode press each of these and write down the line shown: `RCL Σ+`, `RCL RESULT`, `STO g (i)`, `RCL g (i)`, `f DIM I`, `RCL DIM I`.
 Emulator: `45 49`, `45 26`, `44,43,24`, `45,43,24`, `42,23,25`, `45,23,25`.
 
+## Second round
+
+These follow up readings from the first round (results in [measurements.md](measurements.md)) that differed from the emulator or left the rule unclear. Start each from a Continuous Memory reset too.
+
+### 3b. Imaginary LASTx after each `f I`
+`1 ENTER 2 f I`, `g LSTx`. Write down the display and the display while you hold `f (i)`.
+Then `5 ENTER 6 f I`, `g LSTx`, and write down both again.
+Emulator: `0.0000` and `0.0000` both times. Check 3 showed `3.0000` in the imaginary part, the real part of the result of `f I`; `5.0000` the second time would confirm that.
+
+### 4b. RCL Σ+ in Complex mode, register by register
+`1 ENTER 2 Σ+`, `3 ENTER 4 Σ+`, `g SF 8`, `7 f Re⇄Im`, `RCL Σ+`.
+Write down the display and the display while you hold `f (i)`. Then press `R↓` and write down both, and press `R↓` again and write down both.
+Emulator: `6.0000` with `(i)` 0, then `4.0000` with `(i)` 0, then `0.0000` with `(i)` `7.0000`.
+
+### 6b. A decimal label with the separators swapped
+Do ON/. once (hold ON, hold `.`, release ON, release `.`). In P/R mode key `f LBL . 2` and write down the line shown. Leave P/R mode and do ON/. again to swap back.
+Emulator: `001-42,21,.2`. Check 6 showed the commas turn into points (`001-42.21.11`); this asks what happens to the point before the 2.
+
+### 8b. Digit entry after an ignored EEX
+`12345678 EEX 9`.
+Write down: the display.
+Emulator: `12,345,678. 09`. Check 8 showed that EEX does nothing here; `123,456,789` would mean the 9 joins the number.
+
+### 9b. Stack lift after `f CLEAR PREFIX`
+`1 2 f CLEAR PREFIX 3 +`.
+Write down: the display.
+Emulator: `123.0000`. `15.0000` means `f CLEAR PREFIX` ended the entry and the 3 lifted the 12 into Y; `3.0000` means the 3 replaced the 12.
+
+### 11b. MEM with a one-digit register number
+`1 f DIM (i)`, then hold `g MEM`.
+Write down: the display, and whether the `1` is in the first or the second digit position.
+Emulator: `1 64 0-0`.
+
+### 23b. Does `GTO CHS nnn` from the keyboard clear pending returns?
+In P/R mode: `f LBL A`, `GSB 1`, `9`, `g RTN`, `f LBL 1`, `1`, `R/S`, `2`, `g RTN` (the `2` is line 008).
+Then `f A`; it stops showing `1.0000`. Press `GTO CHS 008`, `R/S`.
+Write down: the display.
+Emulator: `2.0000` (GTO CHS cleared the return to label A). `9.0000` would mean the return was kept.
+
+### 25b. Where `STO g (i)` with a number in I stores
+`2 ENTER 2 f DIM A`, `5 STO I`, `7 ENTER 1 ENTER 1 STO g (i)` (check 25 showed `7.0000`).
+Then `1 ENTER 1 RCL g A`, then `RCL 5`, then `1 ENTER 1 RCL g (i)`.
+Write down: the display after each of the three.
+Emulator: `Error 11` at `STO g (i)`, then `0.0000`, `0.0000` and `Error 11`.
+
+### 26b. The zero-pivot replacement on a larger matrix
+`2 ENTER 2 f DIM A`, `50 STO MATRIX A`, `f RESULT B`, `RCL MATRIX A`, `f MATRIX 9`.
+Write down: the display, holding `f CLEAR PREFIX` for all ten digits.
+Emulator: `2.5000  -07` (mantissa `2500000000`). Check 26 suggests a pivot of 10⁻¹⁰ for the matrix of 2s. `5.0000  -09` would mean 10⁻¹⁰ always, and `5.0000  -08` would mean 10⁻¹⁰ scaled by the power of ten of the elements.
+
+### 28b. Does R/S resume a SOLVE after an error?
+In P/R mode: `f LBL 0`, `√x`, `2`, `−`, `g RTN`. Then `1 CHS ENTER 9 f SOLVE 0`.
+Write down the display. Then press `←`, `1`, `R/S` and write down the display.
+Emulator: `Error 0`, then `-1.0000` (the error abandoned the SOLVE). `4.0000` would mean R/S resumed it and it found the root.
+
+### 29b. The order of the first two calls
+In P/R mode: `f LBL 0`, `R/S`, `2`, `−`, `g RTN`. Then `f FIX 9`, `1 ENTER 3 f SOLVE 0`.
+Write down: the display at the first two stops, pressing `R/S` after the first.
+Emulator: `1.000000000`, then `3.000000000`. Check 29 showed `5.000001000` before `5.000000000`.
+
+### 29c. Two equal negative estimates
+The program of 29b, from a reset. Then `f FIX 9`, `5 CHS ENTER f SOLVE 0`.
+Write down: the display at the first two stops, pressing `R/S` after the first.
+Emulator: `-5.000000000`, then `-5.000001000`.
+
+### 31b. A key that does not fit after a prefix
+In P/R mode press `RCL . SIN`, then `GTO SIN`, then `f FIX SIN`.
+Write down: the line shown after each.
+Emulator: `000-` each time (the SIN is ignored). Check 31 showed `f SOLVE` followed by TAN recording TAN; `001-    23`, `002-    23`, `003-    23` would mean every such key runs as if no prefix were pending.
+
 ## Not covered
 
 These open questions need a long program or an outcome the display does not show, so they have no check here: SOLVE on the sunrise polynomial (AFH pp. 14–16, a 15-line program from 1000 and 1100) and the annuity program with i = 0 (AFH pp. 26–28, 108 lines); which x SOLVE leaves when several samples tie; SST through a SOLVE; ∫ after very many samples; whether the return stack survives GTO CHS nnn and program edits; whether digit entry ends at MEM and P/R; the two-byte instruction sizes (Appendix C); and determinants of ill-conditioned matrices digit by digit.
