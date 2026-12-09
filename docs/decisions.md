@@ -1,6 +1,6 @@
 # Design decisions and HP-15C behavior choices
 
-Read this before changing number handling, stack behavior or display formatting. Entries marked *unverified* are best guesses that should be checked against a real HP-15C or the Owner's Handbook.
+Read this before changing number handling, stack behavior or display formatting. Entries marked *unverified* are best guesses that should be checked against a real HP-15C or the Owner's Handbook. "Check n" refers to the numbered checks in [measurements.md](measurements.md), each with its keystrokes and result.
 
 ## Numbers
 

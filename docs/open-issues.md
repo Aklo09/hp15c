@@ -2,7 +2,7 @@
 
 ## Emulator
 
-Both rounds of [hardware-checklist.md](hardware-checklist.md), run on an original HP-15C on 2026-12-09 (results in [measurements.md](measurements.md)), are reflected in the code and in [decisions.md](decisions.md). These rules follow from the measured ones but were not measured themselves:
+Both rounds of checks in [measurements.md](measurements.md), run on an original HP-15C on 2026-12-09, are reflected in the code and in [decisions.md](decisions.md). These rules follow from the measured ones but were not measured themselves:
 - Program lines with a decimal field in two fields, such as `STO .3` (`003- 44  .3`), and in three fields, such as `STO + .3` (`003-44,40, .3`).
 - MEM with a one-digit `uu`, right-aligned like `dd` and `pp`.
 - `STO g (i)` and `RCL g (i)` with a number in I and a descriptor in Y, X or the stored value.
