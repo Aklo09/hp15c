@@ -195,7 +195,8 @@ Results for the tests in `docs\hardware-checklist.md`
 
 3b. `0.0000`
     `0.0000`
-    `5.0000`
+    `0.0000`
+    `0.0000`
 
 4b. `6.0000` / `0.0000`
     `4.0000` / `0.0000`
