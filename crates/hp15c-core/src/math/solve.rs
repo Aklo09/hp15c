@@ -38,6 +38,7 @@
 //! Internal arithmetic is `f64`; every x handed out is a [`Real`], and no x is handed out
 //! twice in a row.
 
+use crate::invariant::Invariant;
 use crate::number::Real;
 
 /// The most evaluations of the function before a sign change is found. Beyond it the
@@ -564,7 +565,7 @@ fn search_step(mut s: Search, p: Point, count: u16) -> (Stage, Step) {
         .checked_sub(2)
         .and_then(|i| s.points.get(i))
         .map_or(last.x, |q| q.x);
-    let low = lowest(&s.points).unwrap_or(last.f.abs());
+    let low = lowest(&s.points).or_invariant(last.f.abs());
     let improved = p.f.abs() < low;
     let same_way = direction(last.x, p.x) == direction(before_last, last.x);
     let slow = val(p.f.abs()) > SLOW_RATIO * val(low);

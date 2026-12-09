@@ -35,6 +35,7 @@
 use super::conv;
 use super::sci;
 use crate::error::Error;
+use crate::invariant::Invariant;
 use crate::number::{Arith, Real};
 use crate::op::{AngleMode, ArithOp, DyadicFn, MonadicFn};
 use std::f64::consts::{FRAC_PI_2, LN_10, PI};
@@ -448,18 +449,18 @@ fn sin_cos_quarter_turns(x: Real, k: u32) -> (f64, f64) {
         // Far below a quadrant: no reduction is needed.
         return sign((x.abs().to_f64() * f64::from(k) * FRAC_PI_2).sin_cos());
     } else {
-        let unit = 10u128.pow(u32::try_from(9 - e).unwrap_or(0));
+        let unit = 10u128.pow(u32::try_from(9 - e).or_invariant(0));
         let r = m % (4 * unit);
         (r / unit, r % unit, 9 - e)
     };
-    let unit = 10u128.pow(u32::try_from(decimals).unwrap_or(0));
+    let unit = 10u128.pow(u32::try_from(decimals).or_invariant(0));
     // Above 45° use the complement, which is exact.
     let flipped = rest * 2 > unit;
     let kept = if flipped { unit - rest } else { rest };
     let (s0, c0) = if kept == 0 {
         (0.0, 1.0)
     } else {
-        let fraction: f64 = format!("{kept}e-{decimals}").parse().unwrap_or(0.0);
+        let fraction: f64 = format!("{kept}e-{decimals}").parse().or_invariant(0.0);
         let (s, c) = (fraction * FRAC_PI_2).sin_cos();
         if flipped { (c, s) } else { (s, c) }
     };
@@ -485,7 +486,7 @@ fn sin_cos_ln10(y: Real) -> (f64, f64) {
         (a.to_f64() * LN_10).sin_cos()
     } else {
         // a = m·10^−d with d = 9 − e from 2 to 9, so a·ln 10 = P·10^−(27 + d).
-        let d = u32::try_from(9 - i32::from(a.exponent())).unwrap_or(9);
+        let d = u32::try_from(9 - i32::from(a.exponent())).or_invariant(9);
         let product = u128::from(a.mantissa()) * LN_10_E27;
         // π/2 at the same scale: 10^−(27 + d) units.
         let half_pi = HALF_PI_E36 / 10u128.pow(9 - d);
@@ -495,7 +496,7 @@ fn sin_cos_ln10(y: Real) -> (f64, f64) {
         } else {
             (true, k * half_pi - product)
         };
-        let r: f64 = format!("{magnitude}e-{}", 27 + d).parse().unwrap_or(0.0);
+        let r: f64 = format!("{magnitude}e-{}", 27 + d).parse().or_invariant(0.0);
         rotate_quadrants(k, (if negative { -r } else { r }).sin_cos())
     };
     (if y.is_negative() { -s } else { s }, c)

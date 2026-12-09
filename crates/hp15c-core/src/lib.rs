@@ -105,6 +105,7 @@ mod entry;
 mod error;
 mod exec;
 mod flags;
+mod invariant;
 mod keys;
 mod listing;
 pub mod math;
@@ -140,6 +141,7 @@ use entry::Entry;
 use exec::Return;
 use exec::{IntegratorRun, ReturnStack, SolverRun};
 use flags::Flags;
+use invariant::Invariant;
 use math::integrate::{MAX_DIGITS, MIN_DIGITS};
 use math::prob::Rng;
 use math::stats::Sums;
@@ -801,10 +803,10 @@ impl Calculator {
             .unwrap_or(0);
         MemoryStatus {
             highest_data_register: dd,
-            uncommitted_registers: u8::try_from(free).unwrap_or(u8::MAX),
-            program_registers: u8::try_from(pp).unwrap_or(u8::MAX),
+            uncommitted_registers: u8::try_from(free).or_invariant(u8::MAX),
+            program_registers: u8::try_from(pp).or_invariant(u8::MAX),
             spare_bytes: u8::try_from(pp * program::BYTES_PER_REGISTER - self.program.bytes())
-                .unwrap_or(0),
+                .or_invariant(0),
         }
     }
 
@@ -951,7 +953,7 @@ impl Calculator {
     /// as its digit count too.
     fn set_notation(&mut self, notation: Notation) {
         let (Notation::Fix(n) | Notation::Sci(n) | Notation::Eng(n)) = notation;
-        self.digits = DigitCount::new(i8::try_from(n.get()).unwrap_or(MAX_DIGITS));
+        self.digits = DigitCount::new(i8::try_from(n.get()).or_invariant(MAX_DIGITS));
         self.notation = notation;
     }
 
@@ -1165,7 +1167,7 @@ impl Calculator {
                         .unwrap_or(MAX_DIGITS)
                 };
                 self.digits = DigitCount::new(signed);
-                let digits = Digit::new(u8::try_from(signed).unwrap_or(0)).unwrap_or(Digit::D9);
+                let digits = Digit::new(u8::try_from(signed).unwrap_or(0)).or_invariant(Digit::D9);
                 self.notation = match kind {
                     FormatKind::Fix => Notation::Fix(digits),
                     FormatKind::Sci => Notation::Sci(digits),
@@ -1833,7 +1835,7 @@ fn dimension_count(x: Real) -> usize {
 
 /// A row or column count as a number.
 fn count_to_real(n: usize) -> Real {
-    Real::from_scaled(false, u64::try_from(n).unwrap_or(u64::MAX), 0)
+    Real::from_scaled(false, u64::try_from(n).or_invariant(u64::MAX), 0)
 }
 
 #[cfg(test)]
