@@ -261,8 +261,9 @@ impl Calculator {
                 let to = self.resolve_target(target, self.program.current())?;
                 self.execute(op)?;
                 self.program.go_to(to)?;
+                // From the keyboard both GTO and GSB clear the pending returns.
+                self.clear_returns();
                 if matches!(op, Op::Gsb(_)) {
-                    self.clear_returns();
                     self.run = RunState::Running;
                 }
             }
@@ -464,8 +465,8 @@ impl Calculator {
 
     /// Empties the return stack and drops the SOLVE and the ∫ in progress, if any: no
     /// marker is left for them to return to. Every operation that clears the pending
-    /// returns (RTN, GSB and CLEAR PRGM from the keyboard, GTO CHS nnn, an edit or a load
-    /// of the program) goes through here.
+    /// returns (RTN, GSB, GTO label, GTO I and CLEAR PRGM from the keyboard, GTO CHS nnn,
+    /// an edit or a load of the program) goes through here.
     pub(crate) fn clear_returns(&mut self) {
         self.returns.clear();
         self.solver = None;
@@ -881,6 +882,69 @@ mod tests {
     /// A program with label 1 computing 1/x and, at label A, a SOLVE of it from 0 and 1.
     fn solving_program() -> Calculator {
         with_program("f SST sqrt 0 ENTER 1 f / 1 STO 1 g GSB f SST 1 1/x")
+    }
+
+    /// Measured on an original HP-15C (2026-12-09): `LBL A, GSB 1, 9, RTN, LBL 1, 1, R/S,
+    /// 2, RTN`. After `f A` stops at 1, `GTO 1` from the keyboard drops the pending return,
+    /// so the final RTN does not go back to the 9.
+    #[test]
+    fn keyboard_gto_clears_the_pending_returns() {
+        let mut c = with_program("f SST sqrt GSB 1 9 g GSB f SST 1 1 R/S 2 g GSB");
+        c.press_keys("f sqrt").unwrap();
+        while c.step(100) != RunState::Stopped {}
+        assert_eq!(c.display().text, "1.0000");
+        assert!(c.returns.len() > 0);
+        c.press_keys("GTO 1").unwrap();
+        assert_eq!(c.returns.len(), 0);
+        c.press_keys("R/S").unwrap();
+        while c.step(100) != RunState::Stopped {}
+        assert_eq!(c.display().text, "1.0000");
+        c.press_keys("R/S").unwrap();
+        while c.step(100) != RunState::Stopped {}
+        assert_eq!(c.display().text, "2.0000");
+    }
+
+    #[test]
+    fn keyboard_gto_indirect_clears_the_pending_returns() {
+        let mut c = with_program("f SST sqrt GSB 1 9 g GSB f SST 1 1 R/S 2 g GSB");
+        c.press_keys("f sqrt").unwrap();
+        while c.step(100) != RunState::Stopped {}
+        assert!(c.returns.len() > 0);
+        c.press_keys("1 STO TAN GTO TAN").unwrap();
+        assert_eq!(c.returns.len(), 0);
+    }
+
+    #[test]
+    fn keyboard_gto_to_a_missing_label_keeps_the_returns() {
+        let mut c = with_program("f SST sqrt GSB 1 9 g GSB f SST 1 1 R/S 2 g GSB");
+        c.press_keys("f sqrt").unwrap();
+        while c.step(100) != RunState::Stopped {}
+        let pending = c.returns.clone();
+        c.press_keys("GTO 5").unwrap();
+        assert_eq!(c.display().text, "Error 4");
+        assert_eq!(c.returns, pending);
+    }
+
+    #[test]
+    fn keyboard_gto_drops_a_pending_solve() {
+        let mut c = with_program("f SST sqrt 0 ENTER 1 f / 1 g GSB f SST 1 R/S 1/x");
+        c.press_keys("f sqrt").unwrap();
+        while c.step(100) != RunState::Stopped {}
+        assert!(c.solver.is_some());
+        c.press_keys("GTO 1").unwrap();
+        assert!(c.solver.is_none());
+        assert_eq!(c.returns, ReturnStack::default());
+    }
+
+    #[test]
+    fn keyboard_gto_drops_a_pending_integral() {
+        let mut c = with_program("f SST sqrt 0 ENTER 1 f * 1 g GSB f SST 1 R/S g GSB");
+        c.press_keys("f sqrt").unwrap();
+        while c.step(100) != RunState::Stopped {}
+        assert!(c.integrator.is_some());
+        c.press_keys("GTO 1").unwrap();
+        assert!(c.integrator.is_none());
+        assert_eq!(c.returns, ReturnStack::default());
     }
 
     #[test]

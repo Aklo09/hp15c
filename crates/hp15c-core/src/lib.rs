@@ -453,7 +453,7 @@ impl Calculator {
             mark.apply(display::format_real(i.x(), self.notation))
         } else if self.program_mode {
             let line = self.program.current();
-            display::program_line_text(line, self.program.current_op())
+            mark.apply(display::program_line_text(line, self.program.current_op()))
         } else if let Some(entry) = &self.entry {
             mark.apply(entry.text())
         } else {
@@ -792,7 +792,7 @@ impl Calculator {
     /// assert_eq!(calc.display().text, "004-      40");
     ///
     /// // Four bytes take one of the 46 free registers, leaving 3 bytes in it.
-    /// assert_eq!(calc.memory_status().to_string(), "19 45 1-3");
+    /// assert_eq!(calc.memory_status().to_string(), "19 45  1-3");
     /// ```
     pub fn memory_status(&self) -> MemoryStatus {
         let (dd, pp) = (self.memory.highest(), self.program.registers());
@@ -833,9 +833,9 @@ impl Calculator {
     /// else changes: the stack, registers, flags and program stay as they are.
     ///
     /// The setting is part of the saved state. It changes every displayed number (FIX,
-    /// SCI, ENG, digit entry, imaginary X), and nothing else: program lines, the MEM
-    /// display, matrix descriptors, error messages and the
-    /// [program text](crate#program-text) are the same in both conventions.
+    /// SCI, ENG, digit entry, imaginary X) and the keycodes of a program line in P/R mode
+    /// (`001-42.21.11` for `LBL A`). The MEM display, matrix descriptors, error messages
+    /// and the [program text](crate#program-text) are the same in both conventions.
     ///
     /// # Examples
     ///
@@ -1835,6 +1835,23 @@ mod tests {
 
     fn slot(n: u8) -> RegArg {
         RegArg::Direct(Reg::numbered(n).unwrap())
+    }
+
+    #[test]
+    fn program_lines_follow_the_digit_separators() {
+        let mut c = Calculator::new();
+        c.press_keys("g R/S f SST sqrt").unwrap();
+        assert_eq!(c.display().text, "001-42,21,11");
+        c.swap_digit_separators();
+        assert_eq!(c.display().text, "001-42.21.11");
+        // Unverified: a decimal label.
+        c.press_keys("f SST . 2").unwrap();
+        assert_eq!(c.display().text, "002-42.21.,2");
+        // The program text does not depend on the convention.
+        let swapped = c.save_program();
+        c.swap_digit_separators();
+        assert_eq!(c.save_program(), swapped);
+        assert!(swapped.contains("001-42,21,11"));
     }
 
     #[test]

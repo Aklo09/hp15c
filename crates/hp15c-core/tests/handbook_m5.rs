@@ -318,7 +318,7 @@ fn matrix_0_and_matrix_1() {
     }
     // The stack and the result matrix are unchanged, and the pool is free again.
     assert_eq!(calc.result_matrix(), MatrixName::C);
-    assert_display(&mut calc, "g RCL", "19 46 0-0");
+    assert_display(&mut calc, "g RCL", "19 46  0-0");
 
     // MATRIX 1: R0 = R1 = 1; the stack and the other registers are unchanged.
     calc.press_keys("7 STO 0 8 STO 1 9 STO 2").unwrap();
@@ -821,9 +821,9 @@ fn errors_in_running_programs() {
 #[test]
 fn mem_counts_matrix_elements() {
     let mut calc = Calculator::new();
-    assert_display(&mut calc, "g RCL", "19 46 0-0");
+    assert_display(&mut calc, "g RCL", "19 46  0-0");
     calc.press_keys("2 ENTER 3 f SIN sqrt").unwrap();
-    assert_display(&mut calc, "g RCL", "19 40 0-0");
+    assert_display(&mut calc, "g RCL", "19 40  0-0");
     let status = calc.memory_status();
     assert_eq!(
         (status.highest_data_register, status.uncommitted_registers),
@@ -831,19 +831,19 @@ fn mem_counts_matrix_elements() {
     );
     // Another matrix, and a program line next to them.
     calc.press_keys("4 ENTER 4 f SIN ex").unwrap();
-    assert_display(&mut calc, "g RCL", "19 24 0-0");
+    assert_display(&mut calc, "g RCL", "19 24  0-0");
     calc.press_keys("g R/S 1").unwrap();
-    assert_display(&mut calc, "g RCL", "19 23 1-6");
+    assert_display(&mut calc, "g RCL", "19 23  1-6");
     calc.press_keys("g R/S").unwrap();
     // MATRIX 0 gives the registers back.
     calc.press_keys("f CHS 0").unwrap();
-    assert_display(&mut calc, "g RCL", "19 45 1-6");
+    assert_display(&mut calc, "g RCL", "19 45  1-6");
     // 64 elements need dd = 1.
     let mut calc = Calculator::new();
     calc.press_keys("1 f SIN COS").unwrap();
-    assert_display(&mut calc, "g RCL", "1 64 0-0");
+    assert_display(&mut calc, "g RCL", "1 64  0-0");
     calc.press_keys("8 ENTER 8 f SIN sqrt").unwrap();
-    assert_display(&mut calc, "g RCL", "1 0 0-0");
+    assert_display(&mut calc, "g RCL", "1 0  0-0");
 }
 
 /// Error 10 when the elements do not fit in the pool, pp. 141 and 148: DIM changes
@@ -889,10 +889,10 @@ fn dim_error_10_next_to_a_program_and_the_complex_stack() {
     // dd = 1 leaves 64 registers; one program line takes one of them.
     let mut calc = Calculator::new();
     calc.press_keys("1 f SIN COS g R/S 1 g R/S").unwrap();
-    assert_display(&mut calc, "g RCL", "1 63 1-6");
+    assert_display(&mut calc, "g RCL", "1 63  1-6");
     assert_dim_fails(&mut calc, 8, 8, "sqrt");
     calc.press_keys(&dim_keys(63, 1, "sqrt")).unwrap();
-    assert_display(&mut calc, "g RCL", "1 0 1-6");
+    assert_display(&mut calc, "g RCL", "1 0  1-6");
     // Seven more bytes would need another register: the line does not fit (Error 4, p. 87).
     calc.press_keys("g R/S").unwrap();
     for _ in 0..6 {
@@ -914,7 +914,7 @@ fn dim_error_10_next_to_a_program_and_the_complex_stack() {
     assert!(calc.is_complex_mode());
     assert_dim_fails(&mut calc, 60, 1, "sqrt");
     calc.press_keys(&dim_keys(59, 1, "sqrt")).unwrap();
-    assert_display(&mut calc, "g RCL", "1 0 0-0");
+    assert_display(&mut calc, "g RCL", "1 0  0-0");
 
     // The same, the other way round: matrices first, then complex mode needs 5 free.
     let mut calc = Calculator::new();
@@ -951,7 +951,7 @@ fn dim_registers_next_to_matrices() {
     calc.press_keys("2 9").unwrap();
     assert_display(&mut calc, "f SIN COS", "29.0000");
     assert_eq!(calc.highest_register(), 29);
-    assert_display(&mut calc, "g RCL", "29 0 0-0");
+    assert_display(&mut calc, "g RCL", "29 0  0-0");
     calc.press_keys("3 0").unwrap();
     assert_fails(&mut calc, "f SIN COS", 10);
     assert_eq!(calc.highest_register(), 29);
@@ -983,7 +983,7 @@ fn matrix_instructions_in_programs() {
         ],
     );
     // 14 bytes take 2 registers exactly.
-    assert_display(&mut calc, "g RCL", "19 44 2-0");
+    assert_display(&mut calc, "g RCL", "19 44  2-0");
     let text = calc.save_program();
     for line in [
         "001-42,23,11  # DIM A",

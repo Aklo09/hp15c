@@ -232,19 +232,19 @@ fn fix_sci_eng() {
         ("f 7 0 2 CHS 5 EEX 1 CHS ENTER", "-3."),
         ("f 7 9 1 ENTER 3 /", "0.333333333"),
         ("1 2 3 4 5 ENTER", "12,345.0000"),
-        ("1 2 3 4 5 6 ENTER f 8 4", "1.2346 05"),
-        ("1 2 3 4 5 6 CHS ENTER f 8 4", "-1.2346 05"),
-        ("1 2 3 4 5 6 EEX 1 5 CHS ENTER f 8 4", "1.2346 -10"),
-        ("2 ENTER 3 / f 8 4", "6.6667 -01"),
-        ("f 8 4 0 ENTER", "0.0000 00"),
-        ("f 8 0 5 ENTER", "5. 00"),
+        ("1 2 3 4 5 6 ENTER f 8 4", "1.2346   05"),
+        ("1 2 3 4 5 6 CHS ENTER f 8 4", "-1.2346   05"),
+        ("1 2 3 4 5 6 EEX 1 5 CHS ENTER f 8 4", "1.2346  -10"),
+        ("2 ENTER 3 / f 8 4", "6.6667  -01"),
+        ("f 8 4 0 ENTER", "0.0000   00"),
+        ("f 8 0 5 ENTER", "5.       00"),
         // SCI 9 rounds to 10 digits but only 6 decimals fit beside the exponent.
-        ("f 8 9 2 ENTER 3 /", "6.666666 -01"),
-        ("f 9 2 1 2 3 4 5 ENTER", "12.3 03"),
-        ("f 9 2 1 2 3 4 5 EEX 4 CHS ENTER", "1.23 00"),
-        ("f 9 2 1 2 3 4 5 EEX 9 CHS ENTER", "12.3 -06"),
-        ("f 9 2 0 ENTER", "0.00 00"),
-        ("f 9 4 1 EEX 5 ENTER", "100.00 03"),
+        ("f 8 9 2 ENTER 3 /", "6.666666-01"),
+        ("f 9 2 1 2 3 4 5 ENTER", "12.3     03"),
+        ("f 9 2 1 2 3 4 5 EEX 4 CHS ENTER", "1.23     00"),
+        ("f 9 2 1 2 3 4 5 EEX 9 CHS ENTER", "12.3    -06"),
+        ("f 9 2 0 ENTER", "0.00     00"),
+        ("f 9 4 1 EEX 5 ENTER", "100.00   03"),
     ]);
 }
 
@@ -252,16 +252,16 @@ fn fix_sci_eng() {
 fn fix_switches_to_sci_when_out_of_range() {
     run_table(&[
         // Too small: would round to all zeros.
-        ("1 EEX 5 CHS ENTER", "1.0000 -05"),
-        ("4 . 9 EEX 5 CHS ENTER", "4.9000 -05"),
+        ("1 EEX 5 CHS ENTER", "1.0000  -05"),
+        ("4 . 9 EEX 5 CHS ENTER", "4.9000  -05"),
         // Smallest value that still shows in FIX 4.
         ("5 EEX 5 CHS ENTER", "0.0001"),
         // More than 10 integer digits.
-        ("1 EEX 1 0 ENTER", "1.0000 10"),
+        ("1 EEX 1 0 ENTER", "1.0000   10"),
         ("1 0 0 0 0 0 0 0 0 0 ENTER", "1,000,000,000."),
         ("9 9 9 9 9 9 9 9 9 9 ENTER", "9,999,999,999."),
-        ("1 EEX 9 9 ENTER", "1.0000 99"),
-        ("f 7 2 1 EEX 4 CHS ENTER", "1.00 -04"),
+        ("1 EEX 9 9 ENTER", "1.0000   99"),
+        ("f 7 2 1 EEX 4 CHS ENTER", "1.00    -04"),
     ]);
 }
 
@@ -295,24 +295,24 @@ fn digit_entry_display() {
         (". 5", "0.5"),
         ("0", "0."),
         ("0 0 5", "5."),
-        ("1 . 2 3 EEX 5", "1.23 05"),
-        ("1 . 2 3 EEX 5 CHS", "1.23 -05"),
-        ("1 . 2 3 EEX", "1.23 00"),
-        ("EEX", "1. 00"),
-        ("EEX 3", "1. 03"),
-        ("1 EEX 1 2 3", "1. 23"),
+        ("1 . 2 3 EEX 5", "1.23     05"),
+        ("1 . 2 3 EEX 5 CHS", "1.23    -05"),
+        ("1 . 2 3 EEX", "1.23     00"),
+        ("EEX", "1.       00"),
+        ("EEX 3", "1.       03"),
+        ("1 EEX 1 2 3", "1.       23"),
         ("1 2 CHS", "-12."),
         ("1 2 CHS CHS", "12."),
         ("1 2 3 BSP", "12."),
         ("1 . 5 BSP BSP", "1."),
         ("1 2 . BSP", "12."),
-        ("1 EEX 5 BSP", "1. 00"),
+        ("1 EEX 5 BSP", "1.       00"),
         ("1 EEX 5 BSP BSP", "1."),
         ("1 2 3 4 5 6 7 8 9 0", "1,234,567,890."),
         ("1 2 3 4 5 6 7 8 9 0 1 2", "1,234,567,890."),
         ("1 2 . 3 . 4", "12.34"),
-        ("1 EEX . 5", "1. 05"),
-        ("1 EEX 5 EEX 6", "1. 56"),
+        ("1 EEX . 5", "1.       05"),
+        ("1 EEX 5 EEX 6", "1.       56"),
         ("1 2 EEX 3 CHS ENTER", "0.0120"),
     ]);
 }
@@ -540,10 +540,10 @@ fn index_register() {
 #[test]
 fn eng_negative_and_carry() {
     run_table(&[
-        ("f 9 2 1 2 3 4 5 CHS ENTER", "-12.3 03"),
-        ("f 9 2 1 2 3 4 5 CHS EEX 9 CHS ENTER", "-12.3 -06"),
-        ("f 9 2 9 9 9 . 9 6 ENTER", "1.00 03"),
-        ("f 9 2 9 9 9 . 9 6 CHS ENTER", "-1.00 03"),
+        ("f 9 2 1 2 3 4 5 CHS ENTER", "-12.3     03"),
+        ("f 9 2 1 2 3 4 5 CHS EEX 9 CHS ENTER", "-12.3    -06"),
+        ("f 9 2 9 9 9 . 9 6 ENTER", "1.00     03"),
+        ("f 9 2 9 9 9 . 9 6 CHS ENTER", "-1.00     03"),
     ]);
 }
 
@@ -553,7 +553,7 @@ fn eng_negative_and_carry() {
 fn exponent_entry_shows_seven_mantissa_digits() {
     let mut calc = Calculator::new();
     assert_display(&mut calc, "1 . 2 3 4 5 6 7 8 9 1", "1.234567891");
-    assert_display(&mut calc, "EEX CHS 2", "1.234567 -02");
+    assert_display(&mut calc, "EEX CHS 2", "1.234567-02");
     calc.press_keys("ENTER").unwrap();
     assert_eq!(calc.x().mantissa(), 1_234_567_891);
     assert_eq!(calc.x().exponent(), -2);
@@ -584,18 +584,18 @@ fn digit_separators_in_every_display() {
     assert_display(&mut calc, "1 2 3 .", "12.345.123,");
     assert_display(&mut calc, "CHS", "-12.345.123,");
     calc.press_keys("ENTER g BSP").unwrap();
-    assert_display(&mut calc, "1 . 2 3 EEX 5", "1,23 05");
-    assert_display(&mut calc, "CHS", "1,23 -05");
+    assert_display(&mut calc, "1 . 2 3 EEX 5", "1,23     05");
+    assert_display(&mut calc, "CHS", "1,23    -05");
     // FIX, with and without grouping and a sign.
     assert_display(&mut calc, "g BSP", "0,0000");
     assert_display(&mut calc, "1 2 3 4 5 6 7 . 8 9 CHS ENTER", "-1.234.567,890");
     assert_display(&mut calc, "f 7 2", "-1.234.567,89");
     assert_display(&mut calc, "f 7 0", "-1.234.568,");
     // SCI and ENG, with exponents.
-    assert_display(&mut calc, "f 8 3", "-1,235 06");
-    assert_display(&mut calc, "f 9 2", "-1,23 06");
-    assert_display(&mut calc, "1 2 3 4 5 EEX 7 CHS ENTER", "1,23 -03");
-    assert_display(&mut calc, "f 8 4", "1,2345 -03");
+    assert_display(&mut calc, "f 8 3", "-1,235    06");
+    assert_display(&mut calc, "f 9 2", "-1,23     06");
+    assert_display(&mut calc, "1 2 3 4 5 EEX 7 CHS ENTER", "1,23    -03");
+    assert_display(&mut calc, "f 8 4", "1,2345  -03");
     // The ten mantissa digits shown by f CLEAR PREFIX have no separator in either convention.
     assert_eq!(calc.mantissa_digits(), "1234500000");
 }

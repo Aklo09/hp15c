@@ -2,32 +2,27 @@
 
 ## Emulator
 
-Check these against a real HP-15C or the Owner's Handbook (see [reference.md](reference.md)). [hardware-checklist.md](hardware-checklist.md) gives the keystrokes for each check on the calculator:
-- Rounding past E99 in SCI and ENG: whether the display and RND behave as in FIX 4.
-- tan at the poles other than ±90°: ±270° and ±100 grad.
-- →H.MS for negative x, x below 1 and very large x.
-- Imaginary LASTx after `f I` when complex mode was already on.
-- Digit entry: what EEX shows with two or more digits before the decimal point (`123.4567891 EEX`, `12345678 EEX`) and with leading zeros after it (`.00000001 EEX`).
-- Digit entry: whether f CLEAR PREFIX ends it.
-- Whether the HYP prefix lights an annunciator.
-- ISG and DSE on a negative control number with a zero integer part, such as −0.00501.
-- Whether x̄, s, L.R., ŷ,r and RCL Σ+ give Error 3 when R7 is not allocated (`dd` below 7), whether RCL Σ+ in Complex mode pushes zero imaginary parts as x̄ does, and whether it recalls a matrix descriptor in R3 or R5 (Error 11 here) and leaves LASTx alone.
-- Whether registers added by DIM (i) hold zero.
-- Whether BST wraps from line 000 to the last line.
-- The spacing of the MEM display (`19 46 0-0`).
-- What a key pressed during a running program does besides stopping it.
-- Where R/S in a program leaves the current line, and whether GSB I with a negative I goes to a line.
-- Whether `f A` in P/R mode records GSB A, and whether the return stack survives GTO CHS nnn and program edits.
-- Whether GTO from the keyboard clears pending returns. Here it keeps them, so R/S after a keyboard GTO can still return to an earlier caller.
-- Matrices: Error 1 when a descriptor is stored into an element; Error 11 for `STO g (i)` and `RCL g (i)` with a number in I; the USER form of STO/RCL (i) with a number in I (no increment, no skip); whether storing one element keeps the LU flag; the spacing of the descriptor display and the `d` for matrix D.
-- Matrix operations: the zero-pivot replacement (10⁻¹⁰ × the column's largest |element|), pivot ties, Error 11 for 0×0 arguments, number ÷ matrix (X unchanged, 0 ÷ matrix a zero matrix), A ÷ A, and Error 0 for a 0 stored on the diagonal of an LU form. Compare a few determinants and inverses of ill-conditioned matrices digit by digit: the emulator sums exactly, which may be more precise than the calculator.
-- SOLVE: whether `SOLVE I` exists; whether an error inside the function abandons the SOLVE; the direction of the second single estimate (away from zero here); LASTx after SOLVE; SST through a SOLVE; the line a keyboard SOLVE ends at (000 here); which x is left after Error 8 when several samples tie.
-- ∫: whether `∫ I` exists; LASTx during and after ∫; equal limits and b < a; the stopping floor for integrals outside 1 to 10; what happens after very many samples.
-- SOLVE and ∫ in Complex mode set the imaginary X, Y, Z and T to zero before each call. A run that halts at each call showed this for ∫ (`docs/measurements.md`). Still to check: the same for SOLVE, and the first ∫ run, `LBL 1, Re⇄Im, RTN` over 0 to 1 in FIX 4 without halts, which showed `0.5000` where zeroing gives `0.0000`. Repeat it with program memory cleared, to see whether a function that does not halt sees the same.
+The first round of [hardware-checklist.md](hardware-checklist.md), run on an original HP-15C on 2026-12-09, found these differences. Each waits for its second-round check, which shows the rule to implement:
+- Imaginary LASTx after `f I` with Complex mode already on: the calculator showed 3 after `1 ENTER 2 f I`, `3 ENTER 4 f I`; the emulator leaves 0 (check 3b).
+- RCL Σ+ in Complex mode: the readings fit neither the emulator nor an obvious rule (check 4b).
+- CLEAR PREFIX ends digit entry on the calculator; whether the number is then lifted by the next digit is open (check 9b).
+- `STO g (i)` with a number in I stores without an error; where it stores, and what `RCL g (i)` does, are open (check 25b).
+- The zero-pivot replacement: the matrix of 2s gives the determinant 2E−10 on the calculator and 4E−10 here (check 26b).
+- An error inside SOLVE's function does not abandon the SOLVE: R/S goes on with it (check 28b).
+- The order of SOLVE's first two calls: from equal estimates the calculator calls 5.000001 before 5 (checks 29b and 29c).
+- A key that does not fit after a prefix: `f SOLVE` then TAN, and `f ∫` then TAN, record TAN on the calculator and nothing here. The rule may hold for every prefix (check 31b).
+
+Still to check against a real HP-15C or the Owner's Handbook (see [reference.md](reference.md)):
+- Program lines with a decimal digit while the separators are swapped: `LBL .2` shows `001-42.21.,2` here (check 6b).
+- Digit entry: whether digits typed after an ignored EEX join the number (check 8b), and what EEX shows with leading zeros after the point (`.0000012345 EEX` shows `0.000001 00` here).
+- MEM with a one-digit `dd`: whether it takes the first or the second digit cell (check 11b).
+- Whether GTO CHS nnn from the keyboard clears pending returns, as it does here (check 23b), and whether program edits do.
+- RCL Σ+ with a matrix descriptor in R3 or R5 (Error 11 here), and whether it leaves LASTx alone.
+- Matrices: the USER form of STO/RCL (i) with a number in I (no increment, no skip); pivot ties; Error 11 for 0×0 arguments; 0 ÷ matrix (a zero matrix here); A ÷ A; Error 0 for a 0 stored on the diagonal of an LU form. Compare a few determinants and inverses of ill-conditioned matrices digit by digit: the emulator sums exactly, which may be more precise than the calculator.
+- SOLVE: SST through a SOLVE; which x is left after Error 8 when several samples tie.
+- ∫: the stopping floor for integrals far from 1 to 10 (checked at 1.7E5); what happens after very many samples.
 - SOLVE on the sunrise polynomial (AFH pp. 15–16) from 1000 and 1100: the Handbook shows Error 8 at x = 278.4497 with Z = 7.8948. Here a secant step crosses the hill and the search ends at the root 7.5137 instead.
 - The annuity program (AFH pp. 26–27) with i = 0: p. 27 says Error 0 (Error 4 for PMT), but by the listing, lines 095–096 jump to the missing label 0 first, which is Error 4 for every variable. Here it is Error 4.
-- The keycode of RCL Σ+ in a listing (`45 49` here).
-- Matrix keycodes not shown in any Handbook listing: RCL RESULT (`45 26`), `STO g (i)` (`44,43,24`), `RCL g (i)` (`45,43,24`), DIM I (`42,23,25`) and RCL DIM I (`45,23,25`).
 
 Known limits:
 - RAD trig for |x| ≥ 10⁸ uses plain `f64`, so the last digits can be wrong there. Documented in `math/sci.rs` (`sin_cos`).

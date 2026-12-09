@@ -289,12 +289,12 @@ fn indirect_format_clamps() {
         c.display().text
     };
     assert_eq!(show("2 . 9", "f 7"), "0.33");
-    assert_eq!(show("2 . 9", "f 8"), "3.33 -01");
-    assert_eq!(show("2 . 9", "f 9"), "333. -03");
-    assert_eq!(show("0", "f 7"), "3. -01");
+    assert_eq!(show("2 . 9", "f 8"), "3.33    -01");
+    assert_eq!(show("2 . 9", "f 9"), "333.    -03");
+    assert_eq!(show("0", "f 7"), "3.      -01");
     // Below zero acts as 0 (FIX 0) and above 9 acts as 9.
-    assert_eq!(show("5 CHS", "f 7"), "3. -01");
-    assert_eq!(show("0 . 5 CHS", "f 7"), "3. -01");
+    assert_eq!(show("5 CHS", "f 7"), "3.      -01");
+    assert_eq!(show("0 . 5 CHS", "f 7"), "3.      -01");
     assert_eq!(show("9", "f 7"), "0.333333333");
     assert_eq!(show("1 5", "f 7"), "0.333333333");
     assert_eq!(show("1 EEX 1 2", "f 7"), "0.333333333");
@@ -572,14 +572,14 @@ fn program_mode_errors_clear_on_next_key() {
 #[test]
 fn mem_examples() {
     let mut c = Calculator::new();
-    assert_display(&mut c, "g RCL", "19 46 0-0");
+    assert_display(&mut c, "g RCL", "19 46  0-0");
     // The next key runs normally and is not swallowed.
     assert_display(&mut c, "5", "5.");
     assert_display(&mut c, "ENTER 1 f SIN COS", "1.0000");
-    assert_display(&mut c, "g RCL", "1 64 0-0");
+    assert_display(&mut c, "g RCL", "1 64  0-0");
     assert_display(&mut c, "1 9 f SIN COS", "19.0000");
     assert_display(&mut c, "RCL SIN COS", "19.0000");
-    assert_display(&mut c, "g RCL", "19 46 0-0");
+    assert_display(&mut c, "g RCL", "19 46  0-0");
     let status = c.memory_status();
     assert_eq!(
         (
@@ -592,15 +592,15 @@ fn mem_examples() {
     );
     // One line takes a register and leaves 6 bytes in it.
     c.press_keys("g R/S 1").unwrap();
-    assert_display(&mut c, "g RCL", "19 45 1-6");
+    assert_display(&mut c, "g RCL", "19 45  1-6");
     // Seven bytes still fit in that register; the eighth takes another.
     c.press_keys("1 1 1 1 1 1").unwrap();
-    assert_display(&mut c, "g RCL", "19 45 1-0");
+    assert_display(&mut c, "g RCL", "19 45  1-0");
     c.press_keys("1").unwrap();
-    assert_display(&mut c, "g RCL", "19 44 2-6");
+    assert_display(&mut c, "g RCL", "19 44  2-6");
     // MEM works in P/R mode too; the program line shows again afterwards.
     c.press_keys("f SST 1").unwrap();
-    assert_display(&mut c, "g RCL", "19 44 2-5");
+    assert_display(&mut c, "g RCL", "19 44  2-5");
 }
 
 /// Memory full is Error 4 and the program is unchanged, p. 87 and p. 216.
@@ -661,7 +661,7 @@ fn dim_against_program_is_error_10() {
     assert_eq!(c.highest_register(), 19);
     assert_display(&mut c, "6 3 f SIN COS", "63.0000");
     assert_eq!(c.highest_register(), 63);
-    assert_eq!(c.memory_status().to_string(), "63 0 2-6");
+    assert_eq!(c.memory_status().to_string(), "63 0  2-6");
     // A register above the program's share can not be reclaimed.
     assert_error(&mut c, "1 EEX 1 0 f SIN COS", 10);
 }

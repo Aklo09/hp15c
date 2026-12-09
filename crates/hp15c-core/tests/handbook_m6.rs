@@ -1162,7 +1162,7 @@ fn uncertainty_follows_the_display_format_pp201_203() {
     c.press_keys(ZERO_TO_PI_RADIANS).unwrap();
     c.press_keys("f 8 2").unwrap();
     // Page 201: 1.38 00.
-    assert_eq!(run(&mut c, "f * 1"), "1.38 00");
+    assert_eq!(run(&mut c, "f * 1"), "1.38     00");
     let (i2, u2) = (c.x().to_f64(), c.y().to_f64());
     // Z holds the upper limit π (to 10 digits) and T the lower limit 0.
     assert_close(c.z().to_f64(), std::f64::consts::PI, 1e-9, "Z");
@@ -1182,7 +1182,7 @@ fn uncertainty_follows_the_display_format_pp201_203() {
     );
     assert_eq!(c.y().to_f64(), 0.0);
     assert_eq!([c.z().to_f64(), c.t().to_f64()], [i2, u2]);
-    assert_eq!(run(&mut c, "f * 1"), "1.3825 00");
+    assert_eq!(run(&mut c, "f * 1"), "1.3825   00");
     let (i4, u4) = (c.x().to_f64(), c.y().to_f64());
     // The Handbook prints 1.7091E-05.
     assert!(u4 > 1.7091e-5 / 3.0 && u4 < 1.7091e-5 * 3.0, "{u4}");
@@ -1200,7 +1200,7 @@ fn j4_integral_pp242_245() {
     c.press_keys(ZERO_TO_PI_RADIANS).unwrap();
     c.press_keys("f 8 2").unwrap();
     let (i2, u2) = integral(&mut c, "f * 0");
-    assert_eq!(c.display().text, "7.79 -03");
+    assert_eq!(c.display().text, "7.79    -03");
     // The ten digits of the Handbook, to 4E-10.
     assert_close(i2, 7.785_820_888e-3, 1e-9, "I in SCI 2");
     assert!((i2 - J4_TIMES_PI).abs() < u2, "{i2} ± {u2}");
@@ -1227,7 +1227,7 @@ fn j4_integral_pp242_245() {
 
     c.press_keys("f 8 4 RDN RDN").unwrap();
     let (i4, u4) = integral(&mut c, "f * 0");
-    assert_eq!(c.display().text, "7.7807 -03");
+    assert_eq!(c.display().text, "7.7807  -03");
     assert!((i4 - J4_TIMES_PI).abs() < u4, "{i4} ± {u4}");
     // The error is smaller than in SCI 2, as the Handbook shows (5.3E-6 and 2E-7).
     assert!((i4 - J4_TIMES_PI).abs() < (i2 - J4_TIMES_PI).abs());
@@ -2078,18 +2078,18 @@ type MeasuredRun = (u8, char, &'static str, &'static str, usize, i64, i64, i64);
 const MEASURED_TEXTS: [(&str, &str); 16] = [
     ("1.0000", "0.0001"),
     ("2.4040", "0.0002"),
-    ("2.40 00", "1.57 -03"),
-    ("2.403939 00", "1.575796 -07"),
-    ("1.72 00", "5.00 -03"),
-    ("1.71828 00", "5.00050 -06"),
-    ("1.718281 00", "1.000000 -09"),
-    ("1.38 00", "1.88 -03"),
-    ("1.3825 00", "1.7091 -05"),
+    ("2.40     00", "1.57    -03"),
+    ("2.403939 00", "1.575796-07"),
+    ("1.72     00", "5.00    -03"),
+    ("1.71828  00", "5.00050 -06"),
+    ("1.718281 00", "1.000000-09"),
+    ("1.38     00", "1.88    -03"),
+    ("1.3825   00", "1.7091  -05"),
     ("2.404", "0.002"),
     ("2.40394", "0.00002"),
-    ("2.404 00", "1.571 -04"),
-    ("2.4039 00", "1.5708 -05"),
-    ("2.40394 00", "1.57130 -06"),
+    ("2.404    00", "1.571   -04"),
+    ("2.4039   00", "1.5708  -05"),
+    ("2.40394  00", "1.57130 -06"),
     ("1.7183", "0.0001"),
     ("1.3825", "0.0002"),
 ];

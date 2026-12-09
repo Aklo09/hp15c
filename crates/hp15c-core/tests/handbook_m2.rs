@@ -54,7 +54,7 @@ fn trigonometry_in_each_angle_mode() {
         ("g 9 1 0 0 SIN", "1.0000"),
         ("g 9 1 g TAN", "50.0000"),
         // π SIN in RAD: π is held as 3.141592654, so the sine is not zero.
-        ("g 8 g EEX SIN", "-4.1021 -10"),
+        ("g 8 g EEX SIN", "-4.1021  -10"),
     ]);
 }
 
@@ -190,14 +190,8 @@ fn logs_and_trig_are_accurate_near_ill_conditioned_points() {
     assert_eq!(digits("1 . 0 0 0 0 0 0 0 0 1 g 10x"), "4342944817E-10");
     assert_eq!(digits("8 9 . 9 9 9 9 9 9 9 COS"), "1745329252E-9");
     assert_eq!(digits("1 7 9 . 9 9 9 9 9 9 9 SIN"), "1745329252E-9");
-    assert_eq!(
-        digits("g 8 9 9 9 9 9 9 9 9 9 9 EEX 1 0 CHS g COS"),
-        "1414213562E-5"
-    );
-    assert_eq!(
-        digits("9 9 9 9 9 9 9 9 9 9 EEX 1 0 CHS g GTO TAN"),
-        "1185949906E1"
-    );
+    assert_eq!(digits("g 8 1 ENTER 1 EEX 1 0 CHS - g COS"), "1414213562E-5");
+    assert_eq!(digits("1 ENTER 1 EEX 1 0 CHS - g GTO TAN"), "1185949906E1");
 }
 
 #[test]
@@ -417,20 +411,20 @@ fn rnd_rounds_to_the_displayed_digits() {
     assert_display(&mut calc, "f 7 4 2 ENTER 3 / g x<>y 3 *", "2.0001");
     // SCI 3: four significant digits.
     let mut calc = Calculator::new();
-    assert_display(&mut calc, "f 8 3 1 2 3 4 5 g x<>y", "1.235 04");
+    assert_display(&mut calc, "f 8 3 1 2 3 4 5 g x<>y", "1.235    04");
     assert_display(&mut calc, "f 7 4", "12,350.0000");
     assert_display(&mut calc, "f 8 0 1 2 3 g x<>y f 7 0", "100.");
     // ENG 2: three significant digits.
     let mut calc = Calculator::new();
-    assert_display(&mut calc, "f 9 2 1 2 3 4 5 g x<>y", "12.3 03");
+    assert_display(&mut calc, "f 9 2 1 2 3 4 5 g x<>y", "12.3     03");
     assert_display(&mut calc, "f 7 4", "12,300.0000");
     // A carry changes the exponent.
     let mut calc = Calculator::new();
-    assert_display(&mut calc, "f 8 2 9 . 9 9 9 g x<>y", "1.00 01");
+    assert_display(&mut calc, "f 8 2 9 . 9 9 9 g x<>y", "1.00     01");
     // Zero stays zero, and a number below the FIX range rounds as SCI.
     let mut calc = Calculator::new();
     assert_display(&mut calc, "0 g x<>y", "0.0000");
-    assert_display(&mut calc, "1 . 2 3 4 5 6 EEX 7 CHS g x<>y", "1.2346 -07");
+    assert_display(&mut calc, "1 . 2 3 4 5 6 EEX 7 CHS g x<>y", "1.2346  -07");
     assert_eq!(calc.x().to_f64(), 1.2346e-7);
 }
 
@@ -796,7 +790,7 @@ fn rounding_carry_past_e99_is_not_rounded() {
     assert_display(&mut calc, "1 EEX 9 9 ENTER 1 0 *", "9.999999 99");
     assert!(calc.display().blinking);
     let mut calc = Calculator::new();
-    assert_display(&mut calc, "9 . 9 9 9 9 6 EEX 9 9", "9.99996 99");
+    assert_display(&mut calc, "9 . 9 9 9 9 6 EEX 9 9", "9.99996  99");
     assert!(!calc.display().blinking);
     assert_display(&mut calc, "g x<>y", "9.999960 99");
     assert_display(&mut calc, "ENTER", "9.999960 99");
