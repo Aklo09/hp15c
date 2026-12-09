@@ -6,6 +6,7 @@
 //! not a calculator, so other code can call them directly.
 
 use crate::error::Error;
+use crate::invariant::Invariant;
 use crate::number::{Arith, Real};
 use crate::op::AngleMode;
 use std::f64::consts::PI;
@@ -209,15 +210,15 @@ fn reduce(x: Real, period: u64) -> Real {
             pow = pow * 10 % period;
         }
         let r = (m % period) * pow % period;
-        return Real::from_scaled(false, u64::try_from(r).unwrap_or(0), 0);
+        return Real::from_scaled(false, u64::try_from(r).or_invariant(0), 0);
     }
     let decimals = 9 - e;
     if decimals >= 8 {
         // Below 100, so already reduced.
         return x;
     }
-    let modulus = period * 10u128.pow(u32::try_from(decimals).unwrap_or(0));
-    Real::from_scaled(false, u64::try_from(m % modulus).unwrap_or(0), -decimals)
+    let modulus = period * 10u128.pow(u32::try_from(decimals).or_invariant(0));
+    Real::from_scaled(false, u64::try_from(m % modulus).or_invariant(0), -decimals)
 }
 
 /// The sine and cosine of `x` in the given angle mode, as `f64`.

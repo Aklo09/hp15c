@@ -26,7 +26,7 @@ Done:
 - **SOLVE and ∫:** finding a root of a function that a program computes, and integrating one with an uncertainty for the result. Each can run inside the other's function.
 
 That covers every function on the keyboard. Left to do:
-- **Checks on a real HP-15C.** Where the Handbooks leave a behavior open, the emulator makes a choice; [docs/hardware-checklist.md](docs/hardware-checklist.md) lists the keystrokes that settle each one, and [docs/open-issues.md](docs/open-issues.md) the questions themselves.
+- **A few checks on a real HP-15C.** Two rounds of keystroke checks on an original HP-15C ([docs/hardware-checklist.md](docs/hardware-checklist.md), results in [docs/measurements.md](docs/measurements.md)) settled most of the behaviors the Handbooks leave open. [docs/open-issues.md](docs/open-issues.md) lists what is still inferred or unchecked.
 - **A front end.** This repository has only the core library.
 
 The milestone plan is in [docs/plan.md](docs/plan.md).

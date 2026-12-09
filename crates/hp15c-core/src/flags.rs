@@ -1,6 +1,7 @@
 //! Status flags 0 to 9.
 
 use crate::error::Error;
+use crate::invariant::Invariant;
 
 /// Number of flags (0 to 9).
 const FLAG_COUNT: usize = 10;
@@ -53,12 +54,12 @@ impl Flags {
 
     /// Whether the complex-mode flag (flag 8) is set.
     pub fn complex(&self) -> bool {
-        self.get(COMPLEX).unwrap_or(false)
+        self.get(COMPLEX).or_invariant(false)
     }
 
     /// Whether the overflow flag (flag 9) is set.
     pub fn overflow(&self) -> bool {
-        self.get(OVERFLOW).unwrap_or(false)
+        self.get(OVERFLOW).or_invariant(false)
     }
 
     /// Sets or clears the overflow flag (flag 9).

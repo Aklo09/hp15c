@@ -1,6 +1,7 @@
 //! What the calculator's display shows: text, blinking and annunciators.
 
 use crate::digit::Digit;
+use crate::invariant::Invariant;
 use crate::math::integrate::{MAX_DIGITS, MIN_DIGITS};
 use crate::matrix::MatrixName;
 use crate::number::Real;
@@ -123,7 +124,7 @@ impl DigitCount {
     #[cfg(feature = "serde")]
     pub(crate) fn matches(self, notation: Notation) -> bool {
         let (Notation::Fix(n) | Notation::Sci(n) | Notation::Eng(n)) = notation;
-        self.0.max(0) == i8::try_from(n.get()).unwrap_or(i8::MAX)
+        self.0.max(0) == i8::try_from(n.get()).or_invariant(i8::MAX)
     }
 }
 
@@ -272,7 +273,7 @@ pub(crate) fn round_to_notation(x: Real, notation: Notation) -> Real {
     let rounded = match notation {
         Notation::Fix(n) => match fix_scaled(x, n) {
             Some((decimals, scaled)) => u64::try_from(scaled).ok().map(|m| {
-                Real::from_scaled(x.is_negative(), m, -i32::try_from(decimals).unwrap_or(0))
+                Real::from_scaled(x.is_negative(), m, -i32::try_from(decimals).or_invariant(0))
             }),
             None => round_significant(x, n),
         },
@@ -314,7 +315,7 @@ fn unrounded_text(x: Real) -> String {
 
 fn sci(x: Real, n: Digit) -> String {
     let n = usize::from(n.get());
-    let Some((q, e)) = x.round_sig(u32::try_from(n + 1).unwrap_or(10)) else {
+    let Some((q, e)) = x.round_sig(u32::try_from(n + 1).or_invariant(10)) else {
         return unrounded_text(x);
     };
     let digits = mantissa_text(if x.is_zero() { 0 } else { q }, n + 1);
@@ -326,11 +327,11 @@ fn sci(x: Real, n: Digit) -> String {
 
 fn eng(x: Real, n: Digit) -> String {
     let n = usize::from(n.get());
-    let Some((q, e)) = x.round_sig(u32::try_from(n + 1).unwrap_or(10)) else {
+    let Some((q, e)) = x.round_sig(u32::try_from(n + 1).or_invariant(10)) else {
         return unrounded_text(x);
     };
     let eng_exp = 3 * e.div_euclid(3);
-    let int_len = usize::try_from(e - eng_exp + 1).unwrap_or(1);
+    let int_len = usize::try_from(e - eng_exp + 1).or_invariant(1);
     let digits = mantissa_text(if x.is_zero() { 0 } else { q }, (n + 1).max(int_len));
     let int_part: String = digits.chars().take(int_len).collect();
     let frac_part: String = digits.chars().skip(int_len).take(6).collect();

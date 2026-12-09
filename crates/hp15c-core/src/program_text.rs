@@ -3,6 +3,7 @@
 //! The text format is described in the crate documentation, under "Program text".
 
 use crate::digit::Digit;
+use crate::invariant::Invariant;
 use crate::keys::Key;
 use crate::listing::{Field, Listing};
 use crate::memory::{self, RegKind};
@@ -79,7 +80,10 @@ pub(crate) fn save(lines: &[Op]) -> String {
     let bytes: usize = lines.iter().map(|op| usize::from(op.bytes())).sum();
     let mut text = format!("# HP-15C program: {} lines, {bytes} bytes\n", lines.len());
     for (i, &op) in lines.iter().enumerate() {
-        let listing = op.listing().map(|l| l.to_string()).unwrap_or_default();
+        let listing = op
+            .listing()
+            .map(|l| l.to_string())
+            .or_invariant(String::new());
         let mark = if op.is_user_form() { 'u' } else { '-' };
         text.push_str(&format!(
             "{:03}{mark}{listing:>8}  # {}\n",
@@ -106,7 +110,7 @@ pub(crate) fn load(
     for (index, raw) in text.lines().enumerate() {
         let line = index + 1;
         let fail = |kind| ProgramTextError { line, kind };
-        let code = raw.split('#').next().unwrap_or_default().trim();
+        let code = raw.split('#').next().or_invariant("").trim();
         if code.is_empty() {
             continue;
         }

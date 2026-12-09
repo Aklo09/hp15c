@@ -17,6 +17,7 @@
 //! [`Arith::overflow`], like any other function. A result below `1E-99` becomes 0.
 
 use crate::error::Error;
+use crate::invariant::Invariant;
 use crate::number::{Arith, Real};
 
 /// Decimal limbs of the accumulator: base 10^18.
@@ -45,7 +46,7 @@ fn add_at(limbs: &mut Limbs, at: usize, v: u128) {
         let Some(limb) = limbs.get_mut(i) else { return };
         let sum = u128::from(*limb) + carry % base;
         carry = carry / base + sum / base;
-        *limb = u64::try_from(sum % base).unwrap_or(0);
+        *limb = u64::try_from(sum % base).or_invariant(0);
         i += 1;
     }
 }
@@ -121,7 +122,7 @@ impl Accumulator {
             return;
         };
         let shifted =
-            magnitude.saturating_mul(pow10(u32::try_from(offset % BASE_DIGITS).unwrap_or(0)));
+            magnitude.saturating_mul(pow10(u32::try_from(offset % BASE_DIGITS).or_invariant(0)));
         let limbs = if negative {
             &mut self.negative
         } else {
@@ -526,7 +527,8 @@ pub fn lu_decompose(a: &[Real], n: usize) -> Arith<Lu> {
     for j in 0..n {
         // The unrounded candidate sums of the rows from `j` down.
         let mut candidates: Vec<Accumulator> = vec![Accumulator::new(); n];
-        let at = |w: &[Real], r: usize, c: usize| w.get(r * n + c).copied().unwrap_or(Real::ZERO);
+        let at =
+            |w: &[Real], r: usize, c: usize| w.get(r * n + c).copied().or_invariant(Real::ZERO);
         // The elements of U above the diagonal, then the candidate pivots from the
         // diagonal down: both are `a` minus the products of the columns to the left.
         for i in 0..n {
@@ -560,7 +562,7 @@ pub fn lu_decompose(a: &[Real], n: usize) -> Arith<Lu> {
         if at(&w, j, j).is_zero()
             && let Some(e) = w.get_mut(j * n + j)
         {
-            *e = zero_pivot_replacement(column_max.get(j).copied().unwrap_or(Real::ZERO));
+            *e = zero_pivot_replacement(column_max.get(j).copied().or_invariant(Real::ZERO));
         }
         let pivot = at(&w, j, j);
         for i in j + 1..n {
@@ -604,11 +606,11 @@ pub fn determinant(lu: &[Real], pivots: &[usize], n: usize) -> Arith {
         let mut carry: u128 = 0;
         for limb in &mut limbs {
             let v = u128::from(*limb) * u128::from(p.mantissa()) + carry;
-            *limb = u64::try_from(v % u128::from(BASE)).unwrap_or(0);
+            *limb = u64::try_from(v % u128::from(BASE)).or_invariant(0);
             carry = v / u128::from(BASE);
         }
         while carry > 0 {
-            limbs.push(u64::try_from(carry % u128::from(BASE)).unwrap_or(0));
+            limbs.push(u64::try_from(carry % u128::from(BASE)).or_invariant(0));
             carry /= u128::from(BASE);
         }
     }
@@ -621,8 +623,11 @@ pub fn determinant(lu: &[Real], pivots: &[usize], n: usize) -> Arith {
         }
     }
     let kept = digits.len().min(KEPT_DIGITS);
-    let leading: u128 = digits.get(..kept).and_then(|d| d.parse().ok()).unwrap_or(0);
-    let dropped = i32::try_from(digits.len() - kept).unwrap_or(0);
+    let leading: u128 = digits
+        .get(..kept)
+        .and_then(|d| d.parse().ok())
+        .or_invariant(0);
+    let dropped = i32::try_from(digits.len() - kept).or_invariant(0);
     Real::from_wide(negative, leading, exp10 + dropped)
 }
 
@@ -659,7 +664,7 @@ pub fn solve(
         }
     }
     let mut overflow = false;
-    let at = |x: &[Real], r: usize, c: usize| x.get(r * cols + c).copied().unwrap_or(Real::ZERO);
+    let at = |x: &[Real], r: usize, c: usize| x.get(r * cols + c).copied().or_invariant(Real::ZERO);
     for c in 0..cols {
         for i in 0..n {
             let mut sum = Accumulator::new();

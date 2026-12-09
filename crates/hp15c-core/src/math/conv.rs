@@ -2,6 +2,7 @@
 
 use super::sci::{from_radians, sin_cos};
 use crate::error::Error;
+use crate::invariant::Invariant;
 use crate::number::{Arith, Real};
 use crate::op::AngleMode;
 
@@ -148,7 +149,7 @@ pub fn to_hours(x: Real) -> Arith {
     let rest = numerator % 3600;
     let extra = 1_000_000_000_000u128;
     let mantissa = whole * extra + rest * extra / 3600;
-    let exp10 = -(i32::try_from(decimals).unwrap_or(0) + 12);
+    let exp10 = -(i32::try_from(decimals).or_invariant(0) + 12);
     Real::from_wide(x.is_negative(), mantissa, exp10)
 }
 

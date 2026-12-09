@@ -1,6 +1,7 @@
 //! The calculator's 10-significant-digit decimal number.
 
 use crate::error::Error;
+use crate::invariant::Invariant;
 use std::cmp::Ordering;
 use std::fmt;
 
@@ -138,7 +139,7 @@ fn product_sum(a: Real, b: Real, c: Real, d: Real) -> (bool, u128, i32) {
         return p;
     }
     let (hi, lo) = if p.2 >= q.2 { (p, q) } else { (q, p) };
-    let shift = u32::try_from(hi.2 - lo.2).unwrap_or(u32::MAX);
+    let shift = u32::try_from(hi.2 - lo.2).or_invariant(u32::MAX);
     let opposite = hi.0 != lo.0;
     let (base, hi_mag, lo_mag) = if shift <= 18 {
         (lo.2, hi.1 * pow10(shift), lo.1)
@@ -205,8 +206,8 @@ fn normalize(negative: bool, mag: u128, exp10: i32) -> Arith {
     }
     ok(Real {
         negative,
-        mantissa: u64::try_from(q).unwrap_or(MANTISSA_MAX),
-        exponent: i16::try_from(e).unwrap_or(0),
+        mantissa: u64::try_from(q).or_invariant(MANTISSA_MAX),
+        exponent: i16::try_from(e).or_invariant(0),
     })
 }
 
@@ -286,7 +287,7 @@ impl Real {
             self.mantissa,
             i32::from(self.exponent) - 9
         );
-        text.parse().unwrap_or(0.0)
+        text.parse().or_invariant(0.0)
     }
 
     /// `true` for zero.
@@ -331,7 +332,7 @@ impl Real {
         if e < 0 {
             return Real::ZERO;
         }
-        let q = self.mantissa / 10u64.saturating_pow(u32::try_from(9 - e).unwrap_or(0));
+        let q = self.mantissa / 10u64.saturating_pow(u32::try_from(9 - e).or_invariant(0));
         Real::from_scaled(self.negative, q, 0)
     }
 
@@ -468,8 +469,8 @@ impl Real {
         } else {
             (other, self)
         };
-        let diff =
-            u32::try_from(i32::from(big.exponent) - i32::from(small.exponent)).unwrap_or(u32::MAX);
+        let diff = u32::try_from(i32::from(big.exponent) - i32::from(small.exponent))
+            .or_invariant(u32::MAX);
         if diff > 25 {
             // `small` is far below half a unit in the last place of `big`.
             return done(big);
@@ -532,7 +533,7 @@ impl Real {
     /// magnitudes and numerators.
     pub fn sum_of_products_f64(a: Real, b: Real, c: Real, d: Real) -> f64 {
         let (negative, magnitude, exp10) = product_sum(a, b, c, d);
-        let value: f64 = format!("{magnitude}e{exp10}").parse().unwrap_or(0.0);
+        let value: f64 = format!("{magnitude}e{exp10}").parse().or_invariant(0.0);
         if negative { -value } else { value }
     }
 

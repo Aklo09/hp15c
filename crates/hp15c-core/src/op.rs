@@ -1,6 +1,7 @@
 //! Fully decoded calculator instructions.
 
 use crate::digit::Digit;
+use crate::invariant::Invariant;
 use crate::listing::{Field, Listing};
 use crate::matrix::MatrixName;
 use crate::memory::{Reg, RegKind};
@@ -846,7 +847,7 @@ fn element_field(arg: ElementArg) -> Field {
 
 /// The keycode of the letter key that names a matrix: 11 for A to 15 for E.
 fn matrix_field(name: MatrixName) -> Field {
-    let n = u8::try_from(name.index()).unwrap_or(0);
+    let n = u8::try_from(name.index()).or_invariant(0);
     Field::Code(11 + n)
 }
 

@@ -2,6 +2,7 @@
 
 use crate::digit::Digit;
 use crate::display::group_thousands;
+use crate::invariant::Invariant;
 use crate::number::{Arith, Real};
 
 /// Most mantissa digits that can be keyed in; further digits are ignored.
@@ -160,7 +161,7 @@ impl Entry {
             .digits
             .len()
             .saturating_sub(self.point.unwrap_or(self.digits.len()));
-        let mut exp10 = -i32::try_from(fraction).unwrap_or(0);
+        let mut exp10 = -i32::try_from(fraction).or_invariant(0);
         if let Some(exp) = self.exponent {
             let e = i32::from(exp.value);
             exp10 += if exp.negative { -e } else { e };
