@@ -17,7 +17,7 @@ Milestone 7 steps, one at a time because each touches many files:
 2. **Issue #9:** a `Digit` type for the 0–9 values in `Op`, `Notation` and `FlagArg`, so that a saved state with an impossible display format is rejected on load. Done.
 3. **Issue #8:** narrow the public API to what a front end needs. Done: the crate-root re-exports and `math` are the public API; `Op` and `ProgramTextErrorKind` are `#[non_exhaustive]`. A front end has no public way to format a number other than X as the display does; add a `Calculator` method for it when a front end needs one.
 4. **Issue #7:** debug assertions beside the silent fallbacks on conversions that cannot fail. Done: `.or_invariant(fallback)` (`invariant.rs`) asserts in debug builds and returns the fallback in release.
-5. **Hardware checklist** (`docs/hardware-checklist.md`), written: one test per open question in `docs/open-issues.md` and per *unverified* choice in `docs/decisions.md`, each with exact keystrokes from a cleared calculator and what to write down. The user runs them one at a time; each result goes into `docs/measurements.md` and then into the code.
+5. **Hardware checklist:** one check per open question in `docs/open-issues.md` and per *unverified* choice in `docs/decisions.md`, each with exact keystrokes from a cleared calculator. `docs/measurements.md` holds each check with the emulator's reading before it, the user's reading and the outcome.
 6. **Issues #20–#22,** from the review of 2026-12-09. Done:
    - #20: the status in the README and in this file, and the "Format stability" entry in `docs/decisions.md`.
    - #21: a ∫ in progress saves its running sums as bit patterns, so it reloads exactly with any JSON parser, and the tests no longer need serde_json's `float_roundtrip` feature.
@@ -28,7 +28,7 @@ Milestone 7 steps, one at a time because each touches many files:
    - EEX is ignored after more than seven integer digits or with a mantissa below 0.000001;
    - GTO from the keyboard clears pending returns.
 
-   The other differences are listed in `docs/open-issues.md`; the "Second round" section of the checklist pins down their rules.
+   The other differences went to a second round of checks, which pinned down their rules.
 8. **Second checklist round** (2026-12-09). It confirmed RCL Σ+ in Complex mode, `f I` leaving LASTx, entry after an ignored EEX, GTO CHS clearing returns and SOLVE calling Y first. Fixed:
    - program lines fill the display's cells: `002- 43 32`, `001-42,21, .2`; MEM fields are right-aligned (` 1 64  0-0`);
    - CLEAR PREFIX ends digit entry;
@@ -125,7 +125,7 @@ Tests press keys by mnemonic, for example `calc.press_keys("9 ENTER 4 - 6 *")`. 
 
 ## Remaining milestones
 
-7. **Finishing the core library:** the steps listed under "Milestone 7 steps" above. After it, what is left is the hardware checklist and front ends.
+7. **Finishing the core library:** the steps listed under "Milestone 7 steps" above. After it, what is left is front ends.
 
 ## How each milestone is run
 
