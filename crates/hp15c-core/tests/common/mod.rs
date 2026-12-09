@@ -94,12 +94,33 @@ pub fn run_to_stop(calc: &mut Calculator) {
     run_pauses(calc);
 }
 
+/// The display text of program line `line` whose Handbook listing is `listing`
+/// (`"44,40, 1"`, `"43 32"`, `"42,21,.2"`), cell by cell: the line number and `mark`, then
+/// the keycodes right-aligned in 6 of the 10 digit cells. A `.n` field is a blank cell
+/// with the point, then `n`; points and commas take no cell.
+pub fn shown_line(line: usize, mark: char, listing: &str) -> String {
+    let mut codes = String::new();
+    let chars = listing.chars();
+    for c in chars {
+        if c == '.' {
+            codes.push(' ');
+        }
+        codes.push(c);
+    }
+    let cells = codes.chars().filter(|c| !matches!(c, '.' | ',')).count();
+    format!(
+        "{line:03}{mark}{}{codes}",
+        " ".repeat(6usize.saturating_sub(cells))
+    )
+}
+
 /// Clears program memory and keys in a program in P/R mode, then returns to Run mode.
 ///
 /// Each entry of `lines` is one program line: the keys that record it and its keycode
 /// listing as the Handbook prints it (`"44,40, 1"`, `"43 32"`). After each line the
-/// display must show the line number, a dash and the listing right-aligned in 8
-/// characters, so the line numbers and listings are checked as the program is keyed in.
+/// display must show the line number, a dash and the listing right-aligned in the
+/// 6 remaining cells (see [`shown_line`]), so the line numbers and listings are checked
+/// as the program is keyed in.
 ///
 /// A listing that starts with `u` (`"u44 13"`) is a USER-mode line: its keys must turn
 /// USER mode on and off themselves (`"f RCL STO 10x f RCL"`), and the display must show
@@ -110,8 +131,8 @@ pub fn key_in_program(calc: &mut Calculator, lines: &[(&str, &str)]) {
     assert_display(calc, "f RDN", "000-");
     for (n, (keys, listing)) in lines.iter().enumerate() {
         let expected = match listing.strip_prefix('u') {
-            Some(rest) => format!("{:03}u{rest:>8}", n + 1),
-            None => format!("{:03}-{listing:>8}", n + 1),
+            Some(rest) => shown_line(n + 1, 'u', rest),
+            None => shown_line(n + 1, '-', listing),
         };
         assert_display(calc, keys, &expected);
     }

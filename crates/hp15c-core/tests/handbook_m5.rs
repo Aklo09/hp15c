@@ -841,9 +841,9 @@ fn mem_counts_matrix_elements() {
     // 64 elements need dd = 1.
     let mut calc = Calculator::new();
     calc.press_keys("1 f SIN COS").unwrap();
-    assert_display(&mut calc, "g RCL", "1 64  0-0");
+    assert_display(&mut calc, "g RCL", " 1 64  0-0");
     calc.press_keys("8 ENTER 8 f SIN sqrt").unwrap();
-    assert_display(&mut calc, "g RCL", "1 0  0-0");
+    assert_display(&mut calc, "g RCL", " 1  0  0-0");
 }
 
 /// Error 10 when the elements do not fit in the pool, pp. 141 and 148: DIM changes
@@ -889,10 +889,10 @@ fn dim_error_10_next_to_a_program_and_the_complex_stack() {
     // dd = 1 leaves 64 registers; one program line takes one of them.
     let mut calc = Calculator::new();
     calc.press_keys("1 f SIN COS g R/S 1 g R/S").unwrap();
-    assert_display(&mut calc, "g RCL", "1 63  1-6");
+    assert_display(&mut calc, "g RCL", " 1 63  1-6");
     assert_dim_fails(&mut calc, 8, 8, "sqrt");
     calc.press_keys(&dim_keys(63, 1, "sqrt")).unwrap();
-    assert_display(&mut calc, "g RCL", "1 0  1-6");
+    assert_display(&mut calc, "g RCL", " 1  0  1-6");
     // Seven more bytes would need another register: the line does not fit (Error 4, p. 87).
     calc.press_keys("g R/S").unwrap();
     for _ in 0..6 {
@@ -914,7 +914,7 @@ fn dim_error_10_next_to_a_program_and_the_complex_stack() {
     assert!(calc.is_complex_mode());
     assert_dim_fails(&mut calc, 60, 1, "sqrt");
     calc.press_keys(&dim_keys(59, 1, "sqrt")).unwrap();
-    assert_display(&mut calc, "g RCL", "1 0  0-0");
+    assert_display(&mut calc, "g RCL", " 1  0  0-0");
 
     // The same, the other way round: matrices first, then complex mode needs 5 free.
     let mut calc = Calculator::new();
@@ -951,7 +951,7 @@ fn dim_registers_next_to_matrices() {
     calc.press_keys("2 9").unwrap();
     assert_display(&mut calc, "f SIN COS", "29.0000");
     assert_eq!(calc.highest_register(), 29);
-    assert_display(&mut calc, "g RCL", "29 0  0-0");
+    assert_display(&mut calc, "g RCL", "29  0  0-0");
     calc.press_keys("3 0").unwrap();
     assert_fails(&mut calc, "f SIN COS", 10);
     assert_eq!(calc.highest_register(), 29);
@@ -1488,13 +1488,13 @@ fn p176_program_squares_all_elements_of_d() {
     assert_display(&mut calc, "f RDN", "000-");
     assert_display(&mut calc, "f CHS 1", "001-42,16, 1");
     assert_display(&mut calc, "f SST 4", "002-42,21, 4");
-    assert_display(&mut calc, "RCL yx", "003-   45 14");
-    assert_display(&mut calc, "g sqrt", "004-   43 11");
+    assert_display(&mut calc, "RCL yx", "003- 45 14");
+    assert_display(&mut calc, "g sqrt", "004- 43 11");
     // With USER mode on, STO D is the "User" instruction: `u` replaces the dash.
     calc.press_keys("f RCL").unwrap();
-    assert_display(&mut calc, "STO yx", "005u   44 14");
+    assert_display(&mut calc, "STO yx", "005u 44 14");
     calc.press_keys("f RCL").unwrap();
-    assert_display(&mut calc, "GTO 4", "006-   22  4");
+    assert_display(&mut calc, "GTO 4", "006- 22  4");
     // USER mode is off while the program runs: the annunciator has no effect.
     assert_display(&mut calc, "g R/S", "6.0000");
     assert!(!calc.display().annunciators.user);
@@ -1527,13 +1527,13 @@ fn user_rcl_in_a_program_sums_the_elements() {
     assert_display(&mut calc, "g R/S", "000-");
     assert_display(&mut calc, "f RDN", "000-");
     assert_display(&mut calc, "f CHS 1", "001-42,16, 1");
-    assert_display(&mut calc, "0", "002-       0");
+    assert_display(&mut calc, "0", "002-     0");
     assert_display(&mut calc, "f SST 1", "003-42,21, 1");
     assert_display(&mut calc, "STO + 5", "004-44,40, 5");
     calc.press_keys("f RCL").unwrap();
-    assert_display(&mut calc, "RCL sqrt", "005u   45 11");
+    assert_display(&mut calc, "RCL sqrt", "005u 45 11");
     calc.press_keys("f RCL").unwrap();
-    assert_display(&mut calc, "GTO 1", "006-   22  1");
+    assert_display(&mut calc, "GTO 1", "006- 22  1");
     assert_display(&mut calc, "STO + 5", "007-44,40, 5");
     calc.press_keys("g R/S").unwrap();
     run_program(&mut calc);
@@ -1549,7 +1549,7 @@ fn user_line_error_leaves_r0_and_r1() {
     let mut calc = with_a_one_to_six();
     calc.press_keys("2 STO 0 9 STO 1").unwrap();
     calc.press_keys("g R/S f RDN f RCL").unwrap();
-    assert_display(&mut calc, "RCL sqrt", "001u   45 11");
+    assert_display(&mut calc, "RCL sqrt", "001u 45 11");
     calc.press_keys("f RCL g R/S").unwrap();
     let before = snapshot(&calc);
     run_program(&mut calc);
@@ -1625,10 +1625,49 @@ fn g_forms_with_a_descriptor_in_i() {
         elements(&calc, MatrixName::A),
         [1.0, 2.0, 8.0, 4.0, 5.0, 6.0]
     );
-    // A number in I is not a matrix: Error 11, and nothing changes.
-    calc.press_keys("3 STO TAN 1 ENTER 1").unwrap();
-    assert_fails(&mut calc, "STO g COS", 11);
-    assert_fails(&mut calc, "RCL g COS", 11);
+}
+
+/// Measured on an original HP-15C (2026-12-09), checks 25, 25b and 25c: with a number in
+/// I, STO g (i) and RCL g (i) use register (i), ignoring the row in Y and the column in
+/// X but consuming them.
+#[test]
+fn g_forms_with_a_number_in_i() {
+    let mut calc = Calculator::new();
+    calc.press_keys("2 ENTER 2 f SIN sqrt 5 STO TAN").unwrap();
+    assert_display(&mut calc, "7 ENTER 1 ENTER 1 STO g COS", "7.0000");
+    assert_eq!(elements(&calc, MatrixName::A), [0.0; 4]);
+    assert_eq!(calc.register_by_number(5).map(|r| r.to_f64()), Ok(7.0));
+    // The stack dropped twice and LASTx is untouched.
+    assert_stack(&calc, [7.0, 5.0, 5.0, 5.0]);
+    assert_eq!(calc.last_x().to_f64(), 0.0);
+
+    // From a reset, with no matrix: the row and column are not looked at.
+    let mut calc = Calculator::new();
+    calc.press_keys("5 STO TAN").unwrap();
+    assert_display(&mut calc, "8 ENTER 2 ENTER 2 STO g COS", "8.0000");
+    assert_display(&mut calc, "RCL 5", "8.0000");
+    assert_display(&mut calc, "2 ENTER 2 RCL g COS", "8.0000");
+    // RCL g (i) replaced Y and X by the register.
+    assert_stack(&calc, [8.0, 8.0, 8.0, 8.0]);
+    assert_eq!(calc.last_x().to_f64(), 0.0);
+
+    // The same Error 3 rules as STO (i): above 65, or above dd.
+    calc.press_keys("6 6 STO TAN 1 ENTER 1").unwrap();
+    assert_fails(&mut calc, "STO g COS", 3);
+    assert_fails(&mut calc, "RCL g COS", 3);
+    calc.press_keys("1 0 f SIN COS 2 0 STO TAN 1 ENTER 1")
+        .unwrap();
+    assert_fails(&mut calc, "STO g COS", 3);
+
+    // A descriptor in Y or X, or as the value stored, is Error 1 (unverified).
+    let mut calc = Calculator::new();
+    calc.press_keys("2 ENTER 2 f SIN sqrt 5 STO TAN").unwrap();
+    calc.press_keys("RCL CHS sqrt 1").unwrap();
+    assert_fails(&mut calc, "RCL g COS", 1);
+    calc.press_keys("1 RCL CHS sqrt").unwrap();
+    assert_fails(&mut calc, "STO g COS", 1);
+    calc.press_keys("RCL CHS sqrt 1 ENTER 1").unwrap();
+    assert_fails(&mut calc, "STO g COS", 1);
 }
 
 /// DIM I and RCL DIM I, p. 174: the matrix in I, Error 11 for a number.
@@ -1770,15 +1809,15 @@ fn listings_of_the_element_instructions() {
 fn user_lines_display_u_and_take_two_bytes() {
     let mut calc = Calculator::new();
     calc.press_keys("g R/S f RDN f RCL").unwrap();
-    assert_display(&mut calc, "STO sqrt", "001u   44 11");
-    assert_display(&mut calc, "RCL COS", "002u   45 24");
+    assert_display(&mut calc, "STO sqrt", "001u 44 11");
+    assert_display(&mut calc, "RCL COS", "002u 45 24");
     calc.press_keys("f RCL").unwrap();
-    assert_display(&mut calc, "STO sqrt", "003-   44 11");
-    assert_display(&mut calc, "STO 1", "004-   44  1");
-    assert_display(&mut calc, "GTO CHS 0 0 2", "002u   45 24");
-    assert_display(&mut calc, "g SST", "001u   44 11");
-    assert_display(&mut calc, "SST", "002u   45 24");
-    assert_display(&mut calc, "SST", "003-   44 11");
+    assert_display(&mut calc, "STO sqrt", "003- 44 11");
+    assert_display(&mut calc, "STO 1", "004- 44  1");
+    assert_display(&mut calc, "GTO CHS 0 0 2", "002u 45 24");
+    assert_display(&mut calc, "g SST", "001u 44 11");
+    assert_display(&mut calc, "SST", "002u 45 24");
+    assert_display(&mut calc, "SST", "003- 44 11");
     // 2 + 2 + 1 + 1 bytes is 6 of the 7 in one register.
     calc.press_keys("g R/S").unwrap();
     let status = calc.memory_status();
@@ -2105,6 +2144,24 @@ fn divide_matrices_pp157_158() {
     assert_elements(&calc, MB, &[274.0, 233.0, 331.0, 120.32, 112.96, 151.36]);
 }
 
+/// Measured on an original HP-15C (2026-12-09), checks 26 and 26b: a zero pivot becomes
+/// 10^-10 times the power of ten of the largest element of its column.
+#[test]
+fn zero_pivot_follows_the_power_of_ten_of_the_column() {
+    for (value, det) in [("2", 2e-10), ("5 0", 5e-8)] {
+        let values = [value; 4];
+        let mut calc = with(&[(MA, 2, 2, &values)]);
+        calc.press_keys(&result_keys(MC)).unwrap();
+        calc.press_keys(&rcl(MA)).unwrap();
+        calc.press_keys("f CHS 9").unwrap();
+        assert_eq!(
+            calc.x().to_f64(),
+            det,
+            "determinant of the matrix of {value}s"
+        );
+    }
+}
+
 /// The LU decompositions of the Advanced Functions Handbook, through MATRIX 9 into C.
 #[test]
 fn lu_decomposition_and_determinant_afh() {
@@ -2122,11 +2179,12 @@ fn lu_decomposition_and_determinant_afh() {
             3e-10,
             [0, 1],
         ),
-        // pp. 99-100: U22 would be 0 and becomes 10^-10 times the largest of its column.
+        // pp. 99-100: U22 would be 0 and becomes 10^-10 times the power of ten of the
+        // largest element of its column (3).
         (
             ["3", "3", "1", "9.999999999E-1"],
-            [3.0, 3.0, 0.3333333333, 3e-10],
-            9e-10,
+            [3.0, 3.0, 0.3333333333, 1e-10],
+            3e-10,
             [0, 1],
         ),
     ];

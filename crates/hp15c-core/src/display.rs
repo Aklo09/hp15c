@@ -31,10 +31,10 @@ impl Default for Notation {
 ///
 /// This affects displayed numbers and the keycodes of a program line in program mode,
 /// where every `.` and `,` swaps: `LBL A` shows `001-42.21.11` instead of `001-42,21,11`
-/// (measured on an original HP-15C, 2026-12-09). A keycode with a decimal digit is
-/// *unverified*: `LBL .2` shows `001-42.21.,2` and `STO .3` shows `003-   44 ,3`. The MEM
-/// display, matrix descriptors and error messages are the same in both conventions, and
-/// so are the files of the [program text](crate#program-text).
+/// and `LBL .2` shows `001-42.21. ,2` instead of `001-42,21, .2` (both measured on an
+/// original HP-15C, 2026-12-09). The MEM display, matrix descriptors and error messages
+/// are the same in both conventions, and so are the files of the
+/// [program text](crate#program-text).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum RadixMark {
@@ -340,26 +340,33 @@ fn eng(x: Real, n: Digit) -> String {
     )
 }
 
-/// The display text in program mode: the line number, a dash, and the line's keycodes
-/// right-aligned in 8 characters, such as `001-42,21,11` or `009-   43 32`. Line 000, or
-/// a line without a listing, shows only `000-`. The "User" form of STO and RCL shows `u`
-/// in place of the dash, such as `005u   44 14` (Owner's Handbook p. 176).
+/// The display text in program mode, cell by cell: the line number and a dash (`u` for
+/// the "User" form of STO and RCL, Owner's Handbook p. 176), then the keycodes
+/// right-aligned in the other 6 of the 10 digit cells, such as `001-42,21,11`,
+/// `002- 43 32`, `004-     2`, `001-42,21, .2` and `003- 44  .3`. A decimal point or a
+/// comma shares the cell before it and takes none, so a field `.n` is a blank cell with
+/// the point, then `n` (see [`Listing::display_cells`]). Line 000, or a line without a
+/// listing, shows only `000-`.
+///
 /// The text uses the power-up convention;
 /// [`Calculator::display`](crate::Calculator::display) applies the [`RadixMark`].
 pub(crate) fn program_line_text(line: usize, op: Option<Op>) -> String {
     let codes = op
         .and_then(Op::listing)
-        .map(|listing| listing.to_string())
+        .map(|listing| listing.display_cells())
         .unwrap_or_default();
     let mark = if op.is_some_and(Op::is_user_form) {
         'u'
     } else {
         '-'
     };
-    format!(
-        "{line:03}{mark}{codes:>width$}",
-        width = if codes.is_empty() { 0 } else { 8 }
-    )
+    let cells = codes.chars().filter(|c| !matches!(c, '.' | ',')).count();
+    let padding = if codes.is_empty() {
+        String::new()
+    } else {
+        " ".repeat(6usize.saturating_sub(cells))
+    };
+    format!("{line:03}{mark}{padding}{codes}")
 }
 
 #[cfg(test)]
@@ -558,15 +565,32 @@ mod tests {
 
     #[test]
     fn program_line_text_aligns_listing() {
-        use crate::op::{ArithOp, Op};
+        use crate::Reg;
+        use crate::op::{ArithOp, Label, Op, RegArg};
         assert_eq!(program_line_text(0, None), "000-");
         assert_eq!(
             program_line_text(2, Some(Op::Digit(Digit::D2))),
-            "002-       2"
+            "002-     2"
         );
         assert_eq!(
             program_line_text(9, Some(Op::Arith(ArithOp::Add))),
-            "009-      40"
+            "009-    40"
+        );
+        // Measured on an original HP-15C (2026-12-09): checks 18, 20, 22 and 6b.
+        let label = |l: Option<Label>| l.map(Op::Label);
+        assert_eq!(
+            program_line_text(1, label(Label::letter(0))),
+            "001-42,21,11"
+        );
+        assert_eq!(program_line_text(2, Some(Op::Rtn)), "002- 43 32");
+        assert_eq!(
+            program_line_text(1, label(Label::dotted(2))),
+            "001-42,21, .2"
+        );
+        // Not measured: follows from the rule.
+        assert_eq!(
+            program_line_text(3, Some(Op::Sto(RegArg::Direct(Reg::dotted(3).unwrap())))),
+            "003- 44  .3"
         );
     }
 }

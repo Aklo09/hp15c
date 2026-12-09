@@ -10,7 +10,7 @@
 | 4. Complex numbers | Merged into `main` (PR #3) |
 | 5. Matrices | Merged into `main` (PR #4) |
 | 6. SOLVE and ∫ | Merged into `main` (PR #18) |
-| 7. Finishing the core library | Steps 1–3 and the hardware checklist merged into `main` (PR #19); step 6 (issues #20–#22) done. First checklist round run and its four clear differences fixed (step 7). Left: issue #7, the second checklist round and the fixes it leads to |
+| 7. Finishing the core library | Steps 1–3 and the hardware checklist merged into `main` (PR #19); step 6 (issues #20–#22) done. Both checklist rounds run and their differences fixed (steps 7 and 8). Left: issue #7 |
 
 Milestone 7 steps, one at a time because each touches many files:
 1. **Digit separators** (Owner's Handbook p. 61): ON/. swaps the radix mark and the digit-group separator, so 12345.67 shows as `12,345.67` or `12.345,67`. The emulator does not model switching off, so a front end maps the key chord to a `Calculator` method. Done: `Calculator::swap_digit_separators` and `RadixMark`.
@@ -29,6 +29,16 @@ Milestone 7 steps, one at a time because each touches many files:
    - GTO from the keyboard clears pending returns.
 
    The other differences are listed in `docs/open-issues.md`; the "Second round" section of the checklist pins down their rules.
+8. **Second checklist round** (2026-12-09). It confirmed RCL Σ+ in Complex mode, `f I` leaving LASTx, entry after an ignored EEX, GTO CHS clearing returns and SOLVE calling Y first. Fixed:
+   - program lines fill the display's cells: `002- 43 32`, `001-42,21, .2`; MEM fields are right-aligned (` 1 64  0-0`);
+   - CLEAR PREFIX ends digit entry;
+   - `STO g (i)` and `RCL g (i)` with a number in I use register (i);
+   - a zero pivot becomes 10⁻¹⁰ times the power of ten of its column's largest element;
+   - an error inside SOLVE's function keeps the SOLVE, so R/S goes on;
+   - from two equal estimates SOLVE calls the moved one first;
+   - a key that does not fit after a prefix cancels it and then acts as itself.
+
+   The rules inferred rather than measured are listed in `docs/open-issues.md`.
 
 Milestone 6 steps (Owner's Handbook Sections 13 and 14, pp. 180–204, and Appendices C–E; Advanced Functions Handbook Sections 1 and 2, pp. 10–55, and p. 63):
 1. **1, SOLVE:** the instruction (`f ÷ label`, keycode `42,10,n`, two bytes); running the user's function through the executor, with the stack filled with x before each call; the root search; the results in X, Y, Z and T; Error 8 from the keyboard and the skip in a program; the single-estimate rule; Error 7 for SOLVE inside SOLVE; Error 10 when 5 pool registers are not free; the pending returns it uses; R/S halting and resuming it; complex mode using the real stack only. Tested with the examples of Section 13 and Appendix D, in `tests/handbook_m6.rs`. Done: the search is in `math/solve.rs`, its driving in `exec.rs`.

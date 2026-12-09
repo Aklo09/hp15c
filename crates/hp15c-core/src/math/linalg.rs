@@ -466,21 +466,22 @@ pub fn frobenius_norm(a: &[Real]) -> Arith {
 
 /// What replaces a zero pivot in an LU decomposition.
 ///
-/// `column_max` is the largest absolute value in that column of the matrix as it was
-/// before the decomposition started. The replacement is `10^-10 × column_max`, or `1E-99`
-/// if that is 0 or too small for a `Real`, so a pivot is never zero and a singular matrix
-/// still decomposes (Advanced Functions Handbook pp. 99 and 100: `[[3, 3], [1, .9999999999]]`
-/// gets `U22 = 3E-10`, and a determinant is 0 only by underflow). *Unverified:* the
-/// Handbook shows the effect but not the rule.
+/// `column_max` is the element of largest absolute value in that column of the matrix as it
+/// was before the decomposition started. The replacement is `10^-10` times the power of
+/// ten of that element, so `10^(e - 10)` for an element with decimal exponent `e`, or `1E-99`
+/// if the element is 0 or the result is below `1E-99`. A pivot is therefore never zero, and
+/// a singular matrix still decomposes (Advanced Functions Handbook pp. 99 and 100: the
+/// determinant is 0 only by underflow). Measured on an original HP-15C (2026-12-09): the
+/// 2 × 2 matrix of 2s has the determinant 2E-10 (a pivot of 1E-10) and the matrix of 50s
+/// has 5E-8 (a pivot of 1E-9). All the elements were equal there, so that the element
+/// that sets the power of ten is the one of largest magnitude in the column is
+/// *unverified*.
 pub fn zero_pivot_replacement(column_max: Real) -> Real {
-    let scaled = column_max
-        .abs()
-        .times(Real::from_scaled(false, 1, -10))
-        .value;
-    if scaled.is_zero() {
+    let exponent = i32::from(column_max.abs().exponent()) - 10;
+    if column_max.is_zero() || exponent < -99 {
         Real::from_scaled(false, 1, -99)
     } else {
-        scaled
+        Real::from_scaled(false, 1, exponent)
     }
 }
 
@@ -872,19 +873,25 @@ mod tests {
 
     #[test]
     fn a_zero_pivot_is_perturbed() {
-        // pp. 99-100: [[3, 3], [1, .9999999999]] gives U22 = 3E-10.
+        // pp. 99-100: [[3, 3], [1, .9999999999]] has a zero pivot U22, which becomes
+        // 10^-10 times the power of ten of the largest element of its column (3).
         let a = [e(3, 0), e(3, 0), e(1, 0), e(9_999_999_999, -10)];
         let lu = lu_decompose(&a, 2).value;
-        assert_eq!(lu.elements[3], e(3, -10));
+        assert_eq!(lu.elements[3], e(1, -10));
         // The all-zero matrix gets 1E-99 pivots.
         let lu = lu_decompose(&[Real::ZERO; 4], 2).value;
         assert_eq!(lu.elements, [e(1, -99), Real::ZERO, Real::ZERO, e(1, -99)]);
         assert_eq!(lu.pivots, [0, 1]);
         // The replacement itself.
-        assert_eq!(zero_pivot_replacement(e(3, 0)), e(3, -10));
-        assert_eq!(zero_pivot_replacement(e(5, 0).negated()), e(5, -10));
+        assert_eq!(zero_pivot_replacement(e(3, 0)), e(1, -10));
+        assert_eq!(zero_pivot_replacement(e(2, 0)), e(1, -10));
+        assert_eq!(zero_pivot_replacement(e(5, 1)), e(1, -9));
+        assert_eq!(zero_pivot_replacement(e(9_999_999_999, -9)), e(1, -10));
+        assert_eq!(zero_pivot_replacement(e(5, 0).negated()), e(1, -10));
         assert_eq!(zero_pivot_replacement(Real::ZERO), e(1, -99));
-        assert_eq!(zero_pivot_replacement(e(1, -95)), e(1, -99));
+        assert_eq!(zero_pivot_replacement(e(1, -89)), e(1, -99));
+        assert_eq!(zero_pivot_replacement(e(1, -90)), e(1, -99));
+        assert_eq!(zero_pivot_replacement(e(1, 99)), e(1, 89));
     }
 
     #[test]

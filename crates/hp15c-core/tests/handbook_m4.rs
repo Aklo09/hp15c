@@ -551,10 +551,10 @@ fn complex_mode_needs_five_free_registers() {
     // dd = 60 leaves exactly 5.
     let mut c = Calculator::new();
     assert_display(&mut c, "6 0 f SIN COS", "60.0000");
-    assert_display(&mut c, "g RCL", "60 5  0-0");
+    assert_display(&mut c, "g RCL", "60  5  0-0");
     c.press_keys("f -").unwrap();
     assert!(c.is_complex_mode());
-    assert_display(&mut c, "g RCL", "60 0  0-0");
+    assert_display(&mut c, "g RCL", "60  0  0-0");
 
     // A function that is already in complex mode may not grow data past the pool.
     assert_display(&mut c, "6 1 f SIN COS", "Error 10");

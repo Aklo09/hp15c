@@ -200,8 +200,9 @@ fn rcl_arithmetic_leaves_last_x_alone() {
 fn sto_with_invalid_argument_is_cancelled() {
     let mut calc = Calculator::new();
     calc.press_keys("5 ENTER STO f 1").unwrap();
+    // The 1 cancels the STO and is then keyed in as a fresh digit.
     assert_eq!(reg(&calc, 1, false), 0.0);
-    assert_stack(&calc, [5.0, 5.0, 0.0, 0.0]);
+    assert_stack(&calc, [1.0, 5.0, 0.0, 0.0]);
     assert!(!calc.display().annunciators.f);
     // f CLEAR PREFIX cancels a pending prefix.
     let mut calc = Calculator::new();
@@ -493,14 +494,15 @@ fn unmapped_gold_keys_are_ignored() {
     // f with ÷ and × waits for a label (SOLVE and ∫, tested in handbook_m6), so nothing
     // happens yet and the f annunciator goes off. (f with the A-E keys is GSB A to
     // GSB E, tested in handbook_m3; f CHS and f EEX are MATRIX and RESULT, tested in
-    // handbook_m5.)
+    // handbook_m5.) A key that is no label cancels the SOLVE or ∫ and is then a fresh
+    // key, after the f inside them too.
     let mut calc = Calculator::new();
     calc.press_keys("5 ENTER f /").unwrap();
     assert!(!calc.display().annunciators.f);
     assert_stack(&calc, [5.0, 5.0, 0.0, 0.0]);
     calc.press_keys("f *").unwrap();
     assert!(!calc.display().annunciators.f);
-    assert_stack(&calc, [5.0, 5.0, 0.0, 0.0]);
+    assert_stack(&calc, [25.0, 0.0, 0.0, 0.0]);
 }
 
 #[test]
@@ -672,4 +674,27 @@ fn digit_separators_leave_other_displays_and_files_alone() {
         "2 ENTER 3 f SIN sqrt RCL CHS sqrt",
         "A     2   3",
     );
+}
+
+/// Measured on an original HP-15C (2026-12-09), checks 9 and 9b: f CLEAR PREFIX ends the
+/// number being keyed in and leaves stack lift enabled, so the next digit starts a new
+/// number above the 12.
+#[test]
+fn clear_prefix_ends_digit_entry() {
+    let mut calc = Calculator::new();
+    calc.press_keys("1 2 f BSP").unwrap();
+    assert_eq!(calc.mantissa_digits(), "1200000000");
+    assert_display(&mut calc, "3", "3.");
+    assert_display(&mut calc, "+", "15.0000");
+    // Without the key the digits go on: 123.
+    let mut calc = Calculator::new();
+    assert_display(&mut calc, "1 2 3", "123.");
+    // It cancels a pending prefix and still ends the entry.
+    let mut calc = Calculator::new();
+    calc.press_keys("1 2 f f BSP 3 +").unwrap();
+    assert_display(&mut calc, "", "15.0000");
+    // In P/R mode it does nothing.
+    let mut calc = Calculator::new();
+    calc.press_keys("g R/S f BSP").unwrap();
+    assert_eq!(calc.program_lines().len(), 0);
 }

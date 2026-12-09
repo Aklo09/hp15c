@@ -308,7 +308,9 @@ impl Calculator {
     }
 
     /// Runs the line at the program position and moves the position. An error stops the
-    /// program with the position on the failing line.
+    /// program with the position on the failing line. A SOLVE or ∫ in progress and its
+    /// return markers stay, so R/S runs the failing line again and the iteration goes on
+    /// (measured on an original HP-15C, 2026-12-09).
     fn run_line(&mut self) {
         let line = self.program.current().max(1);
         let Some(op) = self.program.line(line) else {
@@ -319,7 +321,6 @@ impl Calculator {
             Err(e) => {
                 self.set_line(line);
                 self.error = Some(e);
-                self.abandon_iterations();
                 self.stop();
             }
             Ok(Flow::Next) => self.advance(line + 1),
@@ -741,8 +742,9 @@ impl Calculator {
         self.continue_integration(step);
     }
 
-    /// Drops the SOLVE and the ∫ in progress and the returns they added, after an error
-    /// in the function stopped the program.
+    /// Drops the SOLVE and the ∫ in progress and the returns they added, after a
+    /// descriptor in X at the function's return (Error 1) stopped the program. Other
+    /// errors in the function keep them (see `run_line`).
     fn abandon_iterations(&mut self) {
         if let Some(run) = self.solver.take() {
             self.returns.drop_iteration(Return::Solver, run.in_program);
@@ -948,24 +950,62 @@ mod tests {
     }
 
     #[test]
-    fn an_error_in_the_function_abandons_the_solve() {
-        // As a program line: the return line and the marker are both dropped.
+    fn an_error_in_the_function_keeps_the_solve() {
+        // As a program line: the return line and the marker stay, like a halted SOLVE.
         let mut c = solving_program();
         let free = c.memory_status().uncommitted_registers;
         c.press_keys("f sqrt").unwrap();
         while c.step(100) != RunState::Stopped {}
         // 1/0 at the first evaluation.
         assert_eq!(c.display().text, "Error 0");
+        assert!(c.solver.is_some());
+        assert_eq!(c.returns.entries(), &[Return::Line(6), Return::Solver]);
+        c.press_keys("ENTER").unwrap();
+        assert_eq!(c.memory_status().uncommitted_registers, free - 5);
+        // A keyboard action that drops a halted SOLVE drops this one.
+        c.press_keys("g GSB").unwrap();
         assert!(c.solver.is_none());
         assert_eq!(c.returns, ReturnStack::default());
-        c.press_keys("ENTER").unwrap();
         assert_eq!(c.memory_status().uncommitted_registers, free);
         // From the keyboard.
         c.press_keys("0 ENTER 1 f / 1").unwrap();
         while c.step(100) != RunState::Stopped {}
         assert_eq!(c.display().text, "Error 0");
+        assert!(c.solver.is_some());
+        assert_eq!(c.returns.entries(), &[Return::Solver]);
+    }
+
+    /// Measured on an original HP-15C (2026-12-09), checks 28 and 28b: with `LBL 0, √x, 2,
+    /// −, RTN`, `1 CHS ENTER 9 f SOLVE 0` stops with Error 0 on the √x, and after `←`, `1`
+    /// R/S the SOLVE goes on to the root 4.
+    #[test]
+    fn r_s_after_an_error_in_the_function_goes_on_with_the_solve() {
+        let mut c = with_program("f SST 0 sqrt 2 - g GSB");
+        c.press_keys("1 CHS ENTER 9 f / 0").unwrap();
+        while c.step(100) != RunState::Stopped {}
+        assert_eq!(c.display().text, "Error 0");
+        assert_eq!(c.current_line(), 2);
+        c.press_keys("BSP 1 R/S").unwrap();
+        while c.step(100) != RunState::Stopped {}
+        assert_eq!(c.display().text, "4.0000");
         assert!(c.solver.is_none());
-        assert_eq!(c.returns, ReturnStack::default());
+    }
+
+    /// The same for an ∫ (*unverified* on the hardware): `RCL (i)` with 70 in I is Error 3,
+    /// and after I and R1 are set, R/S runs that line again and the integral goes on.
+    #[test]
+    fn r_s_after_an_error_in_the_integrand_goes_on_with_the_integral() {
+        let mut c = with_program("f SST 0 RCL COS g GSB");
+        c.press_keys("7 0 STO TAN 0 ENTER 1 f * 0").unwrap();
+        while c.step(100) != RunState::Stopped {}
+        assert_eq!(c.display().text, "Error 3");
+        assert_eq!(c.current_line(), 2);
+        assert!(c.integrator.is_some());
+        assert_eq!(c.returns.entries(), &[Return::Integrator]);
+        c.press_keys("BSP 1 STO TAN 5 STO 1 R/S").unwrap();
+        while c.step(100) != RunState::Stopped {}
+        assert_eq!(c.display().text, "5.0000");
+        assert!(c.integrator.is_none());
     }
 
     #[test]
@@ -1123,7 +1163,7 @@ mod tests {
     }
 
     #[test]
-    fn an_error_in_the_innermost_function_abandons_both() {
+    fn an_error_in_the_innermost_function_keeps_both() {
         for keys in [
             "f SST 1 f / 2 g GSB f SST 2 0 1/x g GSB",
             "f SST 1 0 x<>y f * 2 g GSB f SST 2 0 1/x g GSB",
@@ -1133,8 +1173,13 @@ mod tests {
                 c.press_keys(start).unwrap();
                 while c.step(100) != RunState::Stopped {}
                 // ∫ in ∫ and SOLVE in SOLVE are Error 7, the others Error 0; either way
-                // everything is dropped.
+                // the SOLVE or ∫ stay and their markers with them.
                 assert!(c.display().text.starts_with("Error"), "{keys}, {start}");
+                assert!(c.solver.is_some() || c.integrator.is_some());
+                assert!(!c.returns.entries().is_empty(), "{keys}, {start}");
+                assert!(c.iteration_registers() >= 5);
+                // A keyboard RTN drops them all.
+                c.press_keys("ENTER g GSB").unwrap();
                 assert!(c.solver.is_none() && c.integrator.is_none());
                 assert_eq!(c.returns, ReturnStack::default(), "{keys}, {start}");
                 assert_eq!(c.iteration_registers(), 0);

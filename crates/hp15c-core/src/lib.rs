@@ -789,7 +789,7 @@ impl Calculator {
     /// assert_eq!(calc.current_line(), 4);
     /// assert_eq!(calc.program_lines().len(), 4);
     /// assert_eq!(calc.program_lines()[0], Op::Digit(Digit::D2));
-    /// assert_eq!(calc.display().text, "004-      40");
+    /// assert_eq!(calc.display().text, "004-    40");
     ///
     /// // Four bytes take one of the 46 free registers, leaving 3 bytes in it.
     /// assert_eq!(calc.memory_status().to_string(), "19 45  1-3");
@@ -1447,15 +1447,27 @@ impl Calculator {
 
     /// The element `arg` names at the row in Y and the column in X.
     ///
+    /// For `(i)` with a number in I there is no matrix: the place is the register (i)
+    /// names, as for `STO (i)` and `RCL (i)`, and the row in Y and the column in X are
+    /// checked to be numbers but otherwise ignored (measured on an original HP-15C,
+    /// 2026-12-09).
+    ///
     /// # Errors
     ///
     /// Fails with [`Error::ImproperMatrixOperation`] if X or Y holds a descriptor, with
-    /// [`Error::ImproperRegister`] if the matrix has no such element, and with
-    /// [`Error::ImproperMatrixArgument`] if `arg` is `(i)` and I holds a number.
+    /// [`Error::ImproperRegister`] if the matrix has no such element or, for a number in
+    /// I, |I| is above 65.
     fn element_by_stack(&self, arg: ElementArg) -> Result<Place, Error> {
         let matrix = match arg {
             ElementArg::Matrix(name) => name,
-            ElementArg::Indirect => self.index_matrix()?,
+            ElementArg::Indirect => match self.memory.index_value() {
+                Value::Matrix(name) => name,
+                Value::Number(_) => {
+                    Self::element_number(self.stack.y_value())?;
+                    Self::element_number(self.stack.x_value())?;
+                    return self.resolve(RegArg::Indirect);
+                }
+            },
         };
         let row = Self::element_number(self.stack.y_value())?;
         let column = Self::element_number(self.stack.x_value())?;
@@ -1844,9 +1856,9 @@ mod tests {
         assert_eq!(c.display().text, "001-42,21,11");
         c.swap_digit_separators();
         assert_eq!(c.display().text, "001-42.21.11");
-        // Unverified: a decimal label.
+        // Measured on an original HP-15C (2026-12-09), check 6b.
         c.press_keys("f SST . 2").unwrap();
-        assert_eq!(c.display().text, "002-42.21.,2");
+        assert_eq!(c.display().text, "002-42.21. ,2");
         // The program text does not depend on the convention.
         let swapped = c.save_program();
         c.swap_digit_separators();

@@ -175,7 +175,9 @@ fn follows_gold(pending: Pending, key: Key) -> bool {
 /// It tracks the `f`/`g` prefix and instructions with a pending argument, for example
 /// `STO`, `+`, `.`, `3`. [`Parser::feed`] returns the op once the last key arrives.
 /// A key that is not valid at the current point cancels the pending instruction and is
-/// itself ignored. Keys that have no function here are ignored and clear any prefix.
+/// then handled as a fresh key: executed in Run mode, recorded in P/R mode (`RCL . SIN`
+/// is SIN, measured on an original HP-15C, 2026-12-09). `←` only cancels. Keys that have
+/// no function here are ignored and clear any prefix.
 ///
 /// An instruction waiting for an argument accepts an `f` before a key that is a gold
 /// function (`STO f TAN` for `STO I`, `STO f √x` for `STO A`); the `f` has no other
@@ -243,24 +245,51 @@ impl Parser {
 
     /// Processes one key press. Returns the completed op, if this key completes one.
     ///
-    /// `ON` resets the parser. `f` and `g` set the prefix, replacing the other one.
+    /// `ON` resets the parser. `f` and `g` set the prefix, replacing the other one. A key
+    /// that does not fit after a pending instruction cancels the instruction and is then
+    /// handled as a fresh key (see [`Parser::feed_checked`]).
     pub fn feed(&mut self, key: Key) -> Option<Op> {
+        self.feed_checked(key).0
+    }
+
+    /// Like [`Parser::feed`], and also says whether the key cancelled a pending
+    /// instruction because it did not fit. A cancelled key still gives its own op, if it
+    /// completes one, so a caller that needs exactly the keys of one instruction checks
+    /// the flag.
+    ///
+    /// The cancelling key is then handled as if no instruction had been pending: `f` and
+    /// `g` start their prefix, and any other key acts as itself (`GTO SIN` gives SIN). The
+    /// exceptions are `ON`, which resets the parser, and `←`, which only cancels. This
+    /// holds after the `f` of a pending instruction as well (`GTO f SIN` gives SIN).
+    pub fn feed_checked(&mut self, key: Key) -> (Option<Op>, bool) {
         if key == Key::On {
             self.reset();
-            return None;
+            return (None, false);
         }
-        if let Some(pending) = self.pending.take() {
-            let gold = std::mem::take(&mut self.gold);
-            if key == Key::F && !gold && pending.accepts_gold() {
-                self.pending = Some(pending);
-                self.gold = true;
-                return None;
-            }
-            if gold && !follows_gold(pending, key) {
-                return None;
-            }
-            return self.feed_pending(pending, key);
+        let Some(pending) = self.pending.take() else {
+            return (self.feed_fresh(key), false);
+        };
+        let gold = std::mem::take(&mut self.gold);
+        if key == Key::F && !gold && pending.accepts_gold() {
+            self.pending = Some(pending);
+            self.gold = true;
+            return (None, false);
         }
+        if !gold || follows_gold(pending, key) {
+            let op = self.feed_pending(pending, key);
+            if op.is_some() || self.pending.is_some() {
+                return (op, false);
+            }
+        }
+        if key == Key::Backspace {
+            return (None, true);
+        }
+        (self.feed_fresh(key), true)
+    }
+
+    /// Handles `key` when no instruction waits for an argument: `f` and `g` set the
+    /// prefix, any other key completes an op or starts a pending instruction.
+    fn feed_fresh(&mut self, key: Key) -> Option<Op> {
         let prefix = std::mem::take(&mut self.prefix);
         match key {
             Key::F => {
@@ -791,10 +820,10 @@ mod tests {
         );
         // ON ends the prefix without doing anything.
         assert_eq!(run(&[Key::F, Key::On, Key::Enter]), vec![Op::Enter]);
-        // An invalid argument cancels the pending STO and is not executed.
+        // An invalid argument cancels the pending STO and is then a fresh key.
         assert_eq!(
             run(&[Key::Sto, Key::F, Key::D1, Key::D2]),
-            vec![Op::Digit(Digit::D2)]
+            vec![Op::Digit(Digit::D1), Op::Digit(Digit::D2)]
         );
         assert_eq!(
             run(&[Key::Sto, Key::D1, Key::D2]),
@@ -815,6 +844,72 @@ mod tests {
         assert_eq!(run(&[Key::F, Key::Backspace]), vec![Op::ClearPrefix]);
     }
 
+    /// Measured on an original HP-15C (2026-12-09), checks 31 and 31b: a key that does not
+    /// fit after a pending instruction cancels it and is then recorded as itself.
+    #[test]
+    fn a_key_that_does_not_fit_is_handled_afresh() {
+        let sin = vec![Op::Monadic(MonadicFn::Sin)];
+        assert_eq!(run(&[Key::Rcl, Key::Dot, Key::Sin]), sin);
+        assert_eq!(run(&[Key::Gto, Key::Sin]), sin);
+        assert_eq!(run(&[Key::F, Key::D7, Key::Sin]), sin);
+        assert_eq!(
+            run(&[Key::F, Key::Divide, Key::Tan]),
+            vec![Op::Monadic(MonadicFn::Tan)]
+        );
+        assert_eq!(
+            run(&[Key::F, Key::Multiply, Key::Tan]),
+            vec![Op::Monadic(MonadicFn::Tan)]
+        );
+        assert_eq!(
+            run(&[Key::Sto, Key::Dot, Key::Sin, Key::D7]),
+            vec![sin[0], Op::Digit(Digit::D7)]
+        );
+        // After the f inside the instruction (*unverified*).
+        assert_eq!(run(&[Key::Gto, Key::F, Key::Sin]), sin);
+        // A fresh f or g starts its prefix, and the cancelling key keeps no prefix.
+        assert_eq!(
+            run(&[Key::Gto, Key::G, Key::Sin]),
+            vec![Op::Monadic(MonadicFn::Asin)]
+        );
+        assert_eq!(
+            run(&[Key::Gto, Key::F, Key::F, Key::D7, Key::D2]),
+            vec![Op::Fix(Digit::D2)]
+        );
+        // ← only cancels, also after the f inside the instruction; ON resets.
+        assert_eq!(
+            run(&[Key::Gto, Key::Backspace, Key::D1]),
+            vec![Op::Digit(Digit::D1)]
+        );
+        assert_eq!(
+            run(&[Key::Gto, Key::F, Key::Backspace, Key::D1]),
+            vec![Op::Digit(Digit::D1)]
+        );
+        assert_eq!(
+            run(&[Key::Gto, Key::On, Key::D1]),
+            vec![Op::Digit(Digit::D1)]
+        );
+        // A fresh f then ← is CLEAR PREFIX.
+        assert_eq!(
+            run(&[Key::Gto, Key::Sin, Key::F, Key::Backspace]),
+            vec![sin[0], Op::ClearPrefix]
+        );
+    }
+
+    #[test]
+    fn feed_checked_reports_a_cancelled_instruction() {
+        let mut p = Parser::default();
+        assert_eq!(p.feed_checked(Key::Sto), (None, false));
+        assert_eq!(
+            p.feed_checked(Key::Sin),
+            (Some(Op::Monadic(MonadicFn::Sin)), true)
+        );
+        assert!(p.is_idle());
+        assert_eq!(p.feed_checked(Key::Sto), (None, false));
+        assert_eq!(p.feed_checked(Key::Backspace), (None, true));
+        assert_eq!(p.feed_checked(Key::Sto), (None, false));
+        assert_eq!(p.feed_checked(Key::D1), (Some(Op::Sto(reg_n(1))), false));
+    }
+
     #[test]
     fn hyp_waits_for_trig_key() {
         assert_eq!(
@@ -825,14 +920,14 @@ mod tests {
             run(&[Key::G, Key::Gto, Key::Tan]),
             vec![Op::Monadic(MonadicFn::Atanh)]
         );
-        // Any other key cancels HYP and is ignored.
+        // Any other key cancels HYP and is then handled as a fresh key.
         assert_eq!(
             run(&[Key::F, Key::Gto, Key::D5, Key::D6]),
-            vec![Op::Digit(Digit::D6)]
+            vec![Op::Digit(Digit::D5), Op::Digit(Digit::D6)]
         );
         assert_eq!(
             run(&[Key::G, Key::Gto, Key::Sqrt, Key::Sin]),
-            vec![Op::Monadic(MonadicFn::Sin)]
+            vec![Op::Monadic(MonadicFn::Sqrt), Op::Monadic(MonadicFn::Sin)]
         );
     }
 
@@ -840,11 +935,13 @@ mod tests {
     fn rcl_sigma_plus_key() {
         let recall = vec![Op::Stat(StatFn::Recall)];
         assert_eq!(run(&[Key::Rcl, Key::SigmaPlus]), recall);
-        // STO has no such form, and an f, an operator or a dot cancels it.
-        assert_eq!(run(&[Key::Rcl, Key::F, Key::SigmaPlus]), vec![]);
-        assert_eq!(run(&[Key::Sto, Key::SigmaPlus]), vec![]);
-        assert_eq!(run(&[Key::Rcl, Key::Add, Key::SigmaPlus]), vec![]);
-        assert_eq!(run(&[Key::Rcl, Key::Dot, Key::SigmaPlus]), vec![]);
+        // STO has no such form, and an f, an operator or a dot cancels it: Σ+ is then the
+        // fresh key.
+        let add = vec![Op::Stat(StatFn::Add)];
+        assert_eq!(run(&[Key::Rcl, Key::F, Key::SigmaPlus]), add);
+        assert_eq!(run(&[Key::Sto, Key::SigmaPlus]), add);
+        assert_eq!(run(&[Key::Rcl, Key::Add, Key::SigmaPlus]), add);
+        assert_eq!(run(&[Key::Rcl, Key::Dot, Key::SigmaPlus]), add);
     }
 
     #[test]
@@ -854,9 +951,9 @@ mod tests {
         assert_eq!(run(&[Key::Rcl, Key::Enter]), vec![Op::RclRandom]);
         assert_eq!(run(&[Key::Rcl, Key::F, Key::Enter]), vec![Op::RclRandom]);
         assert_eq!(run(&[Key::F, Key::Enter]), vec![Op::Random]);
-        // RAN# takes no operator or dot: the key cancels the STO and is ignored.
-        assert_eq!(run(&[Key::Sto, Key::Add, Key::Enter]), vec![]);
-        assert_eq!(run(&[Key::Sto, Key::Dot, Key::Enter]), vec![]);
+        // RAN# takes no operator or dot: ENTER cancels the STO and is then a fresh ENTER.
+        assert_eq!(run(&[Key::Sto, Key::Add, Key::Enter]), vec![Op::Enter]);
+        assert_eq!(run(&[Key::Sto, Key::Dot, Key::Enter]), vec![Op::Enter]);
         let mut p = Parser::default();
         p.feed(Key::Sto);
         assert!(!p.awaiting_gold_argument());
@@ -892,30 +989,40 @@ mod tests {
             }
             assert_eq!(run(&[head, Key::Tan]), vec![make(Target::Indirect)]);
             assert_eq!(run(&[head, Key::F, Key::Tan]), vec![make(Target::Indirect)]);
-            // Invalid keys cancel and are ignored.
-            assert_eq!(run(&[head, Key::Cos, Key::D1]), vec![Op::Digit(Digit::D1)]);
+            // Invalid keys cancel and are then handled as fresh keys.
+            assert_eq!(
+                run(&[head, Key::Cos, Key::D1]),
+                vec![Op::Monadic(MonadicFn::Cos), Op::Digit(Digit::D1)]
+            );
             assert_eq!(
                 run(&[head, Key::Dot, Key::Tan, Key::D1]),
-                vec![Op::Digit(Digit::D1)]
+                vec![Op::Monadic(MonadicFn::Tan), Op::Digit(Digit::D1)]
             );
-            assert_eq!(run(&[head, Key::Dot, Key::Dot]), vec![]);
+            assert_eq!(run(&[head, Key::Dot, Key::Dot]), vec![Op::DecimalPoint]);
             assert_eq!(
                 run(&[head, Key::F, Key::D1, Key::D2]),
-                vec![Op::Digit(Digit::D2)]
+                vec![Op::Digit(Digit::D1), Op::Digit(Digit::D2)]
             );
+            // A fresh f starts its prefix: f 2 is →H.MS.
             assert_eq!(
                 run(&[head, Key::F, Key::F, Key::D2]),
-                vec![Op::Digit(Digit::D2)]
+                vec![Op::Monadic(MonadicFn::ToHms)]
             );
             assert_eq!(
                 run(&[head, Key::Dot, Key::F, Key::D2]),
-                vec![Op::Digit(Digit::D2)]
+                vec![Op::Monadic(MonadicFn::ToHms)]
             );
+            // After the f inside the instruction the same holds (*unverified*).
+            assert_eq!(
+                run(&[head, Key::F, Key::Sin]),
+                vec![Op::Monadic(MonadicFn::Sin)]
+            );
+            assert_eq!(run(&[head, Key::Sin]), vec![Op::Monadic(MonadicFn::Sin)]);
         }
         // CHS nnn is only for GTO.
         assert_eq!(
             run(&[Key::Gsb, Key::Chs, Key::D1]),
-            vec![Op::Digit(Digit::D1)]
+            vec![Op::Chs, Op::Digit(Digit::D1)]
         );
     }
 
@@ -929,14 +1036,14 @@ mod tests {
             run(&[Key::Gto, Key::Chs, Key::D9, Key::D9, Key::D9, Key::D5]),
             vec![Op::GotoLine(999), Op::Digit(Digit::D5)]
         );
-        // A non-digit cancels, and is ignored.
+        // A non-digit cancels, and is then handled as a fresh key.
         assert_eq!(
             run(&[Key::Gto, Key::Chs, Key::D1, Key::Tan, Key::D2]),
-            vec![Op::Digit(Digit::D2)]
+            vec![Op::Monadic(MonadicFn::Tan), Op::Digit(Digit::D2)]
         );
         assert_eq!(
             run(&[Key::Gto, Key::Chs, Key::F, Key::D1, Key::D2]),
-            vec![Op::Digit(Digit::D1), Op::Digit(Digit::D2)]
+            vec![Op::ToRect, Op::Digit(Digit::D2)]
         );
     }
 
@@ -952,13 +1059,19 @@ mod tests {
             assert_eq!(run(&[Key::F, Key::Sst, k]), vec![want]);
             assert_eq!(run(&[Key::F, Key::Sst, Key::F, k]), vec![want]);
         }
-        // I is not a label.
+        // I is not a label: the key is then a fresh key.
         assert_eq!(
             run(&[Key::F, Key::Sst, Key::Tan, Key::D1]),
-            vec![Op::Digit(Digit::D1)]
+            vec![Op::Monadic(MonadicFn::Tan), Op::Digit(Digit::D1)]
         );
-        assert_eq!(run(&[Key::F, Key::Sst, Key::F, Key::Tan]), vec![]);
-        assert_eq!(run(&[Key::F, Key::Sst, Key::Dot, Key::Sqrt]), vec![]);
+        assert_eq!(
+            run(&[Key::F, Key::Sst, Key::F, Key::Tan]),
+            vec![Op::Monadic(MonadicFn::Tan)]
+        );
+        assert_eq!(
+            run(&[Key::F, Key::Sst, Key::Dot, Key::Sqrt]),
+            vec![Op::Monadic(MonadicFn::Sqrt)]
+        );
     }
 
     #[test]
@@ -997,9 +1110,13 @@ mod tests {
         }
         assert_eq!(
             run(&[Key::G, Key::Subtract, Key::Tan, Key::D1]),
+            vec![Op::Monadic(MonadicFn::Tan), Op::Digit(Digit::D1)]
+        );
+        // The f is the one inside TEST, and the 1 a fresh key.
+        assert_eq!(
+            run(&[Key::G, Key::Subtract, Key::F, Key::D1]),
             vec![Op::Digit(Digit::D1)]
         );
-        assert_eq!(run(&[Key::G, Key::Subtract, Key::F, Key::D1]), vec![]);
     }
 
     #[test]
@@ -1021,13 +1138,16 @@ mod tests {
             );
             assert_eq!(
                 run(&[Key::G, key, Key::Cos, Key::D1]),
-                vec![Op::Digit(Digit::D1)]
+                vec![Op::Monadic(MonadicFn::Cos), Op::Digit(Digit::D1)]
             );
             assert_eq!(
                 run(&[Key::G, key, Key::Dot, Key::D1]),
+                vec![Op::DecimalPoint, Op::Digit(Digit::D1)]
+            );
+            assert_eq!(
+                run(&[Key::G, key, Key::F, Key::D1]),
                 vec![Op::Digit(Digit::D1)]
             );
-            assert_eq!(run(&[Key::G, key, Key::F, Key::D1]), vec![]);
         }
     }
 
@@ -1057,19 +1177,22 @@ mod tests {
                 run(&[Key::F, key, Key::F, Key::Cos]),
                 vec![make(RegArg::Indirect)]
             );
-            // Cancelled by an invalid key.
+            // Cancelled by an invalid key, which is then a fresh key.
             assert_eq!(
                 run(&[Key::F, key, Key::Sin, Key::D1]),
-                vec![Op::Digit(Digit::D1)]
+                vec![Op::Monadic(MonadicFn::Sin), Op::Digit(Digit::D1)]
             );
             assert_eq!(
                 run(&[Key::F, key, Key::Dot, Key::Tan, Key::D1]),
-                vec![Op::Digit(Digit::D1)]
+                vec![Op::Monadic(MonadicFn::Tan), Op::Digit(Digit::D1)]
             );
-            assert_eq!(run(&[Key::F, key, Key::Dot, Key::Cos]), vec![]);
+            assert_eq!(
+                run(&[Key::F, key, Key::Dot, Key::Cos]),
+                vec![Op::Monadic(MonadicFn::Cos)]
+            );
             assert_eq!(
                 run(&[Key::F, key, Key::F, Key::D1, Key::D2]),
-                vec![Op::Digit(Digit::D2)]
+                vec![Op::Digit(Digit::D1), Op::Digit(Digit::D2)]
             );
         }
     }
@@ -1093,7 +1216,7 @@ mod tests {
         // Not after a dot.
         assert_eq!(
             run(&[Key::Sto, Key::Dot, Key::Cos, Key::D1]),
-            vec![Op::Digit(Digit::D1)]
+            vec![Op::Monadic(MonadicFn::Cos), Op::Digit(Digit::D1)]
         );
     }
 
@@ -1126,9 +1249,9 @@ mod tests {
         );
         assert_eq!(
             run(&[Key::F, Key::Sin, Key::D1, Key::D2]),
-            vec![Op::Digit(Digit::D2)]
+            vec![Op::Digit(Digit::D1), Op::Digit(Digit::D2)]
         );
-        assert_eq!(run(&[Key::F, Key::Sin, Key::Eex]), vec![]);
+        assert_eq!(run(&[Key::F, Key::Sin, Key::Eex]), vec![Op::Eex]);
         assert_eq!(run(&[Key::Rcl, Key::Sin, Key::Cos]), vec![Op::RclDim]);
         assert_eq!(
             run(&[Key::Rcl, Key::F, Key::Sin, Key::Cos]),
@@ -1154,25 +1277,26 @@ mod tests {
         // Not with an operator, a dot or STO.
         assert_eq!(
             run(&[Key::Rcl, Key::Add, Key::Sin, Key::Cos]),
-            vec![Op::Monadic(MonadicFn::Cos)]
+            vec![Op::Monadic(MonadicFn::Sin), Op::Monadic(MonadicFn::Cos)]
         );
         assert_eq!(
             run(&[Key::Rcl, Key::Dot, Key::Sin, Key::Cos]),
-            vec![Op::Monadic(MonadicFn::Cos)]
+            vec![Op::Monadic(MonadicFn::Sin), Op::Monadic(MonadicFn::Cos)]
         );
         assert_eq!(
             run(&[Key::Sto, Key::Sin, Key::Cos]),
-            vec![Op::Monadic(MonadicFn::Cos)]
+            vec![Op::Monadic(MonadicFn::Sin), Op::Monadic(MonadicFn::Cos)]
         );
     }
 
     #[test]
     fn matrix_keys() {
         // CHS and EEX after an `f` are MATRIX and RESULT only after a plain STO or RCL:
-        // everywhere else the `f` cancels the instruction and the key is ignored.
+        // everywhere else the `f` cancels the instruction and the key is a fresh key.
         assert_eq!(
             run(&[Key::Gto, Key::F, Key::Chs, Key::D0, Key::D0, Key::D2]),
             vec![
+                Op::Chs,
                 Op::Digit(Digit::D0),
                 Op::Digit(Digit::D0),
                 Op::Digit(Digit::D2)
@@ -1195,7 +1319,8 @@ mod tests {
             for key in [Key::Chs, Key::Eex] {
                 let mut keys = head.clone();
                 keys.extend([Key::F, key, Key::D1]);
-                assert_eq!(run(&keys), vec![Op::Digit(Digit::D1)], "{keys:?}");
+                let fresh = if key == Key::Chs { Op::Chs } else { Op::Eex };
+                assert_eq!(run(&keys), vec![fresh, Op::Digit(Digit::D1)], "{keys:?}");
             }
         }
         use MatrixName::{A, B, C, D, E};
@@ -1253,31 +1378,31 @@ mod tests {
         }
         assert_eq!(
             run(&[Key::F, Key::Chs, Key::Sqrt, Key::D2]),
-            vec![Op::Digit(Digit::D2)]
+            vec![Op::Monadic(MonadicFn::Sqrt), Op::Digit(Digit::D2)]
         );
         assert_eq!(
             run(&[Key::F, Key::Chs, Key::F, Key::D1, Key::D2]),
-            vec![Op::Digit(Digit::D1), Op::Digit(Digit::D2)]
+            vec![Op::ToRect, Op::Digit(Digit::D2)]
         );
-        // Invalid keys cancel the instruction and are ignored.
+        // Invalid keys cancel the instruction and are then fresh keys.
         assert_eq!(
             run(&[Key::Sto, Key::Chs, Key::D1, Key::D2]),
-            vec![Op::Digit(Digit::D2)]
+            vec![Op::Digit(Digit::D1), Op::Digit(Digit::D2)]
         );
         assert_eq!(
             run(&[Key::Sto, Key::Chs, Key::Tan, Key::D2]),
-            vec![Op::Digit(Digit::D2)]
+            vec![Op::Monadic(MonadicFn::Tan), Op::Digit(Digit::D2)]
         );
         assert_eq!(
             run(&[Key::Rcl, Key::Sin, Key::Chs, Key::D2]),
-            vec![Op::Digit(Digit::D2)]
+            vec![Op::Chs, Op::Digit(Digit::D2)]
         );
         // No operator or dot between STO or RCL and MATRIX or RESULT.
         assert_eq!(
             run(&[Key::Sto, Key::Add, Key::Chs, Key::Sqrt]),
-            vec![Op::Monadic(MonadicFn::Sqrt)]
+            vec![Op::Chs, Op::Monadic(MonadicFn::Sqrt)]
         );
-        assert_eq!(run(&[Key::Rcl, Key::Dot, Key::Eex]), vec![]);
+        assert_eq!(run(&[Key::Rcl, Key::Dot, Key::Eex]), vec![Op::Eex]);
         // STO A to E is element access (see `matrix_elements`).
         assert_eq!(
             run(&[Key::Sto, Key::Sqrt]),
@@ -1333,7 +1458,7 @@ mod tests {
             // Not after a dot.
             assert_eq!(
                 run(&[Key::Sto, Key::Dot, key, Key::D1]),
-                vec![Op::Digit(Digit::D1)]
+                vec![label_function(key).unwrap(), Op::Digit(Digit::D1)]
             );
         }
         assert_eq!(
@@ -1345,16 +1470,22 @@ mod tests {
             vec![Op::RclRowCol(ElementArg::Indirect)]
         );
         // After STO g only A to E and (i) are valid, and neither f nor an operator may
-        // come between.
-        for bad in [Key::Tan, Key::D1, Key::Sin, Key::F, Key::G, Key::RunStop] {
-            assert_eq!(
-                run(&[Key::Sto, Key::G, bad, Key::D7]),
-                vec![Op::Digit(Digit::D7)]
-            );
+        // come between: the key cancels STO and is then a fresh key. A fresh f or g starts
+        // its prefix, so the 7 is FIX's argument (no op yet) or g 7, DEG.
+        let seven = Op::Digit(Digit::D7);
+        for (bad, fresh) in [
+            (Key::Tan, vec![Op::Monadic(MonadicFn::Tan), seven]),
+            (Key::D1, vec![Op::Digit(Digit::D1), seven]),
+            (Key::Sin, vec![Op::Monadic(MonadicFn::Sin), seven]),
+            (Key::F, vec![]),
+            (Key::G, vec![Op::SetAngle(AngleMode::Deg)]),
+            (Key::RunStop, vec![Op::RunStop, seven]),
+        ] {
+            assert_eq!(run(&[Key::Sto, Key::G, bad, Key::D7]), fresh, "{bad:?}");
         }
         assert_eq!(
             run(&[Key::Sto, Key::Add, Key::G, Key::Sqrt]),
-            vec![Op::Monadic(MonadicFn::Sqrt)]
+            vec![Op::Monadic(MonadicFn::Square)]
         );
     }
 
@@ -1414,9 +1545,12 @@ mod tests {
         );
         assert_eq!(
             run(&[Key::F, Key::D7, Key::Cos, Key::D1]),
+            vec![Op::Monadic(MonadicFn::Cos), Op::Digit(Digit::D1)]
+        );
+        assert_eq!(
+            run(&[Key::F, Key::D7, Key::F, Key::D1]),
             vec![Op::Digit(Digit::D1)]
         );
-        assert_eq!(run(&[Key::F, Key::D7, Key::F, Key::D1]), vec![]);
     }
 
     #[test]
@@ -1505,36 +1639,45 @@ mod tests {
 
     #[test]
     fn solve_cancels_on_a_key_that_is_not_a_label() {
-        // I is not accepted; the key cancels SOLVE and is ignored.
+        // I is not accepted; the key cancels SOLVE and is then a fresh key (measured on an
+        // original HP-15C, 2026-12-09: `f SOLVE TAN` records TAN).
+        let tan = Op::Monadic(MonadicFn::Tan);
         assert_eq!(
             run(&[Key::F, Key::Divide, Key::Tan, Key::D1]),
-            vec![Op::Digit(Digit::D1)]
+            vec![tan, Op::Digit(Digit::D1)]
         );
         assert_eq!(
             run(&[Key::F, Key::Divide, Key::Cos, Key::D1]),
-            vec![Op::Digit(Digit::D1)]
+            vec![Op::Monadic(MonadicFn::Cos), Op::Digit(Digit::D1)]
         );
         assert_eq!(
             run(&[Key::F, Key::Divide, Key::Chs, Key::D1]),
-            vec![Op::Digit(Digit::D1)]
+            vec![Op::Chs, Op::Digit(Digit::D1)]
         );
         assert_eq!(
             run(&[Key::F, Key::Divide, Key::F, Key::Tan, Key::D1]),
-            vec![Op::Digit(Digit::D1)]
+            vec![tan, Op::Digit(Digit::D1)]
         );
         assert_eq!(
             run(&[Key::F, Key::Divide, Key::F, Key::D1, Key::D2]),
-            vec![Op::Digit(Digit::D2)]
+            vec![Op::Digit(Digit::D1), Op::Digit(Digit::D2)]
         );
+        // A fresh f starts its prefix: f 2 is →H.MS.
         assert_eq!(
             run(&[Key::F, Key::Divide, Key::F, Key::F, Key::D2]),
-            vec![Op::Digit(Digit::D2)]
+            vec![Op::Monadic(MonadicFn::ToHms)]
         );
-        assert_eq!(run(&[Key::F, Key::Divide, Key::Dot, Key::Dot]), vec![]);
-        assert_eq!(run(&[Key::F, Key::Divide, Key::Dot, Key::Sqrt]), vec![]);
+        assert_eq!(
+            run(&[Key::F, Key::Divide, Key::Dot, Key::Dot]),
+            vec![Op::DecimalPoint]
+        );
+        assert_eq!(
+            run(&[Key::F, Key::Divide, Key::Dot, Key::Sqrt]),
+            vec![Op::Monadic(MonadicFn::Sqrt)]
+        );
         assert_eq!(
             run(&[Key::F, Key::Divide, Key::Dot, Key::F, Key::D2]),
-            vec![Op::Digit(Digit::D2)]
+            vec![Op::Monadic(MonadicFn::ToHms)]
         );
         let mut p = Parser::default();
         p.feed(Key::F);
@@ -1581,25 +1724,34 @@ mod tests {
 
     #[test]
     fn integrate_cancels_on_a_key_that_is_not_a_label() {
-        // I is not accepted; the key cancels ∫ and is ignored.
-        for key in [Key::Tan, Key::Cos, Key::Chs] {
+        // I is not accepted; the key cancels ∫ and is then a fresh key (measured on an
+        // original HP-15C, 2026-12-09: `f ∫ TAN` records TAN).
+        let tan = Op::Monadic(MonadicFn::Tan);
+        for (key, fresh) in [
+            (Key::Tan, tan),
+            (Key::Cos, Op::Monadic(MonadicFn::Cos)),
+            (Key::Chs, Op::Chs),
+        ] {
             assert_eq!(
                 run(&[Key::F, Key::Multiply, key, Key::D1]),
-                vec![Op::Digit(Digit::D1)]
+                vec![fresh, Op::Digit(Digit::D1)]
             );
         }
         assert_eq!(
             run(&[Key::F, Key::Multiply, Key::F, Key::Tan, Key::D1]),
-            vec![Op::Digit(Digit::D1)]
+            vec![tan, Op::Digit(Digit::D1)]
         );
         assert_eq!(
             run(&[Key::F, Key::Multiply, Key::F, Key::D1, Key::D2]),
-            vec![Op::Digit(Digit::D2)]
+            vec![Op::Digit(Digit::D1), Op::Digit(Digit::D2)]
         );
-        assert_eq!(run(&[Key::F, Key::Multiply, Key::Dot, Key::Dot]), vec![]);
+        assert_eq!(
+            run(&[Key::F, Key::Multiply, Key::Dot, Key::Dot]),
+            vec![Op::DecimalPoint]
+        );
         assert_eq!(
             run(&[Key::F, Key::Multiply, Key::Dot, Key::F, Key::D2]),
-            vec![Op::Digit(Digit::D2)]
+            vec![Op::Monadic(MonadicFn::ToHms)]
         );
         let mut p = Parser::default();
         p.feed(Key::F);

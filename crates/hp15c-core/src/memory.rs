@@ -174,13 +174,13 @@ pub struct MemoryStatus {
 }
 
 impl fmt::Display for MemoryStatus {
-    /// Formats as the display shows it, with the program-register count right-aligned in
-    /// two cells: `19 46  0-0`, `19 45  1-6`. Measured on an original HP-15C (2026-12-09).
-    /// How the display places a one-digit `dd` is *unverified*; this writes it unpadded.
+    /// Formats as the display shows it, with `dd`, `uu` and `pp` each right-aligned in two
+    /// cells: `19 46  0-0`, `19 45  1-6`, ` 1 64  0-0`. Measured on an original HP-15C
+    /// (2026-12-09), except `uu` below 10, which is placed like the others (*unverified*).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} {} {:>2}-{}",
+            "{:>2} {:>2} {:>2}-{}",
             self.highest_data_register,
             self.uncommitted_registers,
             self.program_registers,
@@ -427,8 +427,10 @@ mod tests {
         // Measured on an original HP-15C (2026-12-09).
         assert_eq!(status(19, 46, 0, 0), "19 46  0-0");
         assert_eq!(status(19, 45, 1, 6), "19 45  1-6");
-        assert_eq!(status(19, 0, 46, 0), "19 0 46-0");
-        assert_eq!(status(63, 0, 2, 6), "63 0  2-6");
+        assert_eq!(status(19, 0, 46, 0), "19  0 46-0");
+        assert_eq!(status(63, 0, 2, 6), "63  0  2-6");
+        // Measured, check 11b: a one-digit dd is right-aligned too.
+        assert_eq!(status(1, 64, 0, 0), " 1 64  0-0");
     }
 
     #[test]

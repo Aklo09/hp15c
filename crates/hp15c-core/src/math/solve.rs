@@ -249,15 +249,16 @@ impl TryFrom<SolverRepr> for Solver {
 impl Solver {
     /// Starts a search that evaluates `first`, then `second`.
     ///
-    /// If the two are equal, the second estimate is `first` plus one unit in its 7th
-    /// significant digit, or 1E−7 if `first` is zero (Owner's Handbook p. 192). The
-    /// direction (away from zero, so −3 gives −3.000001) is *unverified*: the Handbook
-    /// says only that the estimate differs by one count.
+    /// If the two are equal, the first call is at the estimate moved by one unit in its
+    /// 7th significant digit away from zero (1E−7 if it is zero), and the second at the
+    /// estimate itself (Owner's Handbook p. 192): from 5 the calls are 5.000001, then 5,
+    /// and from −5 they are −5.000001, then −5. Measured on an original HP-15C
+    /// (2026-12-09).
     pub fn new(first: Real, second: Real) -> Solver {
-        let second = if first == second {
-            second_estimate(first)
+        let (first, second) = if first == second {
+            (moved_estimate(first), first)
         } else {
-            second
+            (first, second)
         };
         Solver {
             evaluations: 0,
@@ -304,9 +305,9 @@ impl Solver {
     }
 }
 
-/// The second estimate for a single estimate: one unit in the 7th significant digit
-/// further from zero, or 1E−7 for zero (p. 192; the direction is unverified).
-fn second_estimate(x: Real) -> Real {
+/// The estimate that replaces a single estimate in the first call: one unit in the 7th
+/// significant digit further from zero, or 1E−7 for zero (p. 192).
+fn moved_estimate(x: Real) -> Real {
     if x.is_zero() {
         return Real::from_scaled(false, 1, -7);
     }
@@ -831,19 +832,25 @@ mod tests {
 
     #[test]
     fn next_estimates_follow_the_single_estimate_rule() {
-        let two = |x: f64| second_estimate(r(x)).to_f64();
+        let two = |x: f64| moved_estimate(r(x)).to_f64();
         assert_eq!(two(0.0), 1e-7);
         assert_eq!(two(10.0), 10.00001);
         assert_eq!(two(-10.0), -10.00001);
         assert_eq!(two(1.234_567_8), 1.234_568_8);
         assert_eq!(two(9.999_999_999), 10.000001);
         let max = Real::from_scaled(false, 9_999_999_999, 90);
-        assert!(second_estimate(max) < max);
-        // Equal estimates are replaced when the solver starts.
-        let solver = Solver::new(r(10.0), r(10.0));
-        assert_eq!(solver.pending(), r(10.0));
-        let mut solver = solver;
-        assert_eq!(solver.feed(r(1.0)), Step::Evaluate(r(10.00001)));
+        assert!(moved_estimate(max) < max);
+        // Equal estimates: the moved one is called first, then the estimate itself
+        // (measured on an original HP-15C, 2026-12-09).
+        for (estimate, moved) in [(5.0, 5.000001), (-5.0, -5.000001), (0.0, 1e-7)] {
+            let mut solver = Solver::new(r(estimate), r(estimate));
+            assert_eq!(solver.pending(), r(moved));
+            assert_eq!(solver.feed(r(1.0)), Step::Evaluate(r(estimate)));
+        }
+        // Different estimates: Y first, then X.
+        let mut solver = Solver::new(r(5.0), r(7.0));
+        assert_eq!(solver.pending(), r(5.0));
+        assert_eq!(solver.feed(r(1.0)), Step::Evaluate(r(7.0)));
     }
 
     #[test]
@@ -1107,17 +1114,17 @@ mod tests {
             let a = x.abs();
             3.0 + (-a / 10.0).exp() - 2.0 * (x * x * (-a).exp()).exp()
         };
-        let (s, _) = solve(g, 10.0, second_estimate(r(10.0)).to_f64());
+        let (s, _) = solve(g, 10.0, moved_estimate(r(10.0)).to_f64());
         assert!(!s.root);
         assert!((s.f.to_f64() - 1.0).abs() < 1e-4, "{s:?}");
         assert!(s.x > r(100.0));
-        let (s, _) = solve(g, 1.0, second_estimate(r(1.0)).to_f64());
+        let (s, _) = solve(g, 1.0, moved_estimate(r(1.0)).to_f64());
         assert!(!s.root);
         // The true minimum of |f| is 0.378427 at 2.0915; the Handbook's search stops
         // earlier, at 2.1213 (0.3788).
         assert!((s.x.to_f64() - 2.0915).abs() < 5e-4, "{:?}", s.x);
         assert!((s.f.to_f64() - 0.378_427).abs() < 1e-5);
-        let (s, _) = solve(g, 1e-20, second_estimate(r(1e-20)).to_f64());
+        let (s, _) = solve(g, 1e-20, moved_estimate(r(1e-20)).to_f64());
         assert!(!s.root);
         assert_eq!(s.f, r(2.0));
     }

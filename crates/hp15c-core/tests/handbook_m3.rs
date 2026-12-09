@@ -343,26 +343,26 @@ fn load_can_program(c: &mut Calculator) {
             ("g R/S", "000-"),
             ("f RDN", "000-"),
             ("f SST sqrt", "001-42,21,11"),
-            ("STO 0", "002-   44  0"),
-            ("g sqrt", "003-   43 11"),
-            ("g EEX", "004-   43 26"),
-            ("*", "005-      20"),
-            ("STO 4", "006-   44  4"),
+            ("STO 0", "002- 44  0"),
+            ("g sqrt", "003- 43 11"),
+            ("g EEX", "004- 43 26"),
+            ("*", "005-    20"),
+            ("STO 4", "006- 44  4"),
             ("STO + 1", "007-44,40, 1"),
-            ("R/S", "008-      31"),
-            ("*", "009-      20"),
-            ("f R/S", "010-   42 31"),
+            ("R/S", "008-    31"),
+            ("*", "009-    20"),
+            ("f R/S", "010- 42 31"),
             ("STO + 2", "011-44,40, 2"),
-            ("RCL 0", "012-   45  0"),
-            ("/", "013-      10"),
-            ("2", "014-       2"),
-            ("*", "015-      20"),
-            ("RCL 4", "016-   45  4"),
-            ("2", "017-       2"),
-            ("*", "018-      20"),
-            ("+", "019-      40"),
+            ("RCL 0", "012- 45  0"),
+            ("/", "013-    10"),
+            ("2", "014-     2"),
+            ("*", "015-    20"),
+            ("RCL 4", "016- 45  4"),
+            ("2", "017-     2"),
+            ("*", "018-    20"),
+            ("+", "019-    40"),
             ("STO + 3", "020-44,40, 3"),
-            ("g GSB", "021-   43 32"),
+            ("g GSB", "021- 43 32"),
         ],
     );
 }
@@ -379,14 +379,14 @@ fn program_a_is_recorded_line_by_line() {
             ("g R/S", "000-"),
             ("f RDN", "000-"),
             ("f SST sqrt", "001-42,21,11"),
-            ("2", "002-       2"),
-            ("*", "003-      20"),
-            ("9", "004-       9"),
-            (".", "005-      48"),
-            ("8", "006-       8"),
-            ("/", "007-      10"),
-            ("sqrt", "008-      11"),
-            ("g GSB", "009-   43 32"),
+            ("2", "002-     2"),
+            ("*", "003-    20"),
+            ("9", "004-     9"),
+            (".", "005-    48"),
+            ("8", "006-     8"),
+            ("/", "007-    10"),
+            ("sqrt", "008-    11"),
+            ("g GSB", "009- 43 32"),
         ],
     );
     assert!(c.display().annunciators.prgm);
@@ -408,14 +408,14 @@ fn horner_program_listing() {
         &[
             ("g R/S", "000-"),
             ("f SST ex", "001-42,21,12"),
-            ("5", "002-       5"),
-            ("*", "003-      20"),
-            ("2", "004-       2"),
-            ("+", "005-      40"),
-            ("*", "006-      20"),
-            ("*", "007-      20"),
-            ("*", "008-      20"),
-            ("g GSB", "009-   43 32"),
+            ("5", "002-     5"),
+            ("*", "003-    20"),
+            ("2", "004-     2"),
+            ("+", "005-    40"),
+            ("*", "006-    20"),
+            ("*", "007-    20"),
+            ("*", "008-    20"),
+            ("g GSB", "009- 43 32"),
         ],
     );
     c.press_keys("g R/S 7 ENTER ENTER ENTER").unwrap();
@@ -433,27 +433,24 @@ fn can_program_editing() {
         &[
             // Go to line 020; this does not record the GTO.
             ("GTO CHS 0 2 0", "020-44,40, 3"),
-            ("BSP", "019-      40"),
-            ("g SST g SST g SST", "016-   45  4"),
-            ("BSP", "015-      20"),
-            ("RCL 2", "016-   45  2"),
+            ("BSP", "019-    40"),
+            ("g SST g SST g SST", "016- 45  4"),
+            ("BSP", "015-    20"),
+            ("RCL 2", "016- 45  2"),
             ("GTO CHS 0 1 1", "011-44,40, 2"),
-            ("BSP", "010-   42 31"),
-            ("g SST g SST", "008-      31"),
+            ("BSP", "010- 42 31"),
+            ("g SST g SST", "008-    31"),
             ("BSP", "007-44,40, 1"),
-            ("RCL 1", "008-   45  1"),
+            ("RCL 1", "008- 45  1"),
             ("g SST", "007-44,40, 1"),
-            ("BSP", "006-   44  4"),
-            ("BSP", "005-      20"),
-            ("STO 2", "006-   44  2"),
+            ("BSP", "006- 44  4"),
+            ("BSP", "005-    20"),
+            ("STO 2", "006- 44  2"),
         ],
     );
     assert_eq!(c.program_lines().len(), 18);
     // SST scrolls forward and wraps from the last line to 000.
-    assert_steps(
-        &mut c,
-        &[("GTO CHS 0 1 8", "018-   43 32"), ("SST", "000-")],
-    );
+    assert_steps(&mut c, &[("GTO CHS 0 1 8", "018- 43 32"), ("SST", "000-")]);
     // Single-step the edited program in Run mode (p. 86): each SST runs one line.
     c.press_keys("g R/S f x<>y").unwrap();
     assert_display(&mut c, "GTO sqrt", "0.0000");
@@ -489,10 +486,10 @@ fn program_navigation_edges() {
         &mut c,
         &[
             ("SST", "000-"),
-            ("g SST", "003-       3"),
+            ("g SST", "003-     3"),
             ("GTO CHS 0 0 0", "000-"),
             ("BSP", "000-"),
-            ("GTO CHS 0 0 3", "003-       3"),
+            ("GTO CHS 0 0 3", "003-     3"),
         ],
     );
     assert_error(&mut c, "GTO CHS 0 0 4", 4);
@@ -563,9 +560,9 @@ fn program_mode_errors_clear_on_next_key() {
     let mut c = Calculator::new();
     c.press_keys("g R/S 5").unwrap();
     assert_display(&mut c, "GTO CHS 0 0 9", "Error 4");
-    assert_display(&mut c, "7", "001-       5");
+    assert_display(&mut c, "7", "001-     5");
     assert_eq!(c.program_lines().len(), 1);
-    assert_display(&mut c, "7", "002-       7");
+    assert_display(&mut c, "7", "002-     7");
 }
 
 /// MEM, pp. 76-77 and 216, and the pp-b numbers.
@@ -576,7 +573,7 @@ fn mem_examples() {
     // The next key runs normally and is not swallowed.
     assert_display(&mut c, "5", "5.");
     assert_display(&mut c, "ENTER 1 f SIN COS", "1.0000");
-    assert_display(&mut c, "g RCL", "1 64  0-0");
+    assert_display(&mut c, "g RCL", " 1 64  0-0");
     assert_display(&mut c, "1 9 f SIN COS", "19.0000");
     assert_display(&mut c, "RCL SIN COS", "19.0000");
     assert_display(&mut c, "g RCL", "19 46  0-0");
@@ -612,14 +609,14 @@ fn program_memory_full() {
         c.press_keys("1").unwrap();
     }
     assert_eq!(c.program_lines().len(), 322);
-    assert_eq!(c.memory_status().to_string(), "19 0 46-0");
+    assert_eq!(c.memory_status().to_string(), "19  0 46-0");
     assert_display(&mut c, "1", "Error 4");
     assert_eq!(c.program_lines().len(), 322);
     assert_eq!(c.current_line(), 322);
     // Deleting a line makes room again.
     // The first key only clears the error.
-    assert_display(&mut c, "BSP BSP", "321-       1");
-    assert_display(&mut c, "1", "322-       1");
+    assert_display(&mut c, "BSP BSP", "321-     1");
+    assert_display(&mut c, "1", "322-     1");
 }
 
 /// A two-byte line that does not fit is Error 4 even when one byte is free.
@@ -633,7 +630,7 @@ fn two_byte_line_needs_two_bytes() {
     assert_display(&mut c, "f 7 2", "Error 4");
     assert_eq!(c.program_lines().len(), 321);
     // The first key only clears the error.
-    assert_display(&mut c, "1 1", "322-       1");
+    assert_display(&mut c, "1 1", "322-     1");
 }
 
 /// With dd = 1 the program can hold 448 bytes (p. 70).
@@ -644,7 +641,7 @@ fn program_memory_maximum() {
     for _ in 0..448 {
         c.press_keys("1").unwrap();
     }
-    assert_eq!(c.memory_status().to_string(), "1 0 64-0");
+    assert_eq!(c.memory_status().to_string(), " 1  0 64-0");
     assert_display(&mut c, "1", "Error 4");
     assert_eq!(c.program_lines().len(), 448);
 }
@@ -661,7 +658,7 @@ fn dim_against_program_is_error_10() {
     assert_eq!(c.highest_register(), 19);
     assert_display(&mut c, "6 3 f SIN COS", "63.0000");
     assert_eq!(c.highest_register(), 63);
-    assert_eq!(c.memory_status().to_string(), "63 0  2-6");
+    assert_eq!(c.memory_status().to_string(), "63  0  2-6");
     // A register above the program's share can not be reclaimed.
     assert_error(&mut c, "1 EEX 1 0 f SIN COS", 10);
 }
@@ -1095,8 +1092,8 @@ fn f_a_records_gsb_a() {
         &mut c,
         &[
             ("g R/S", "000-"),
-            ("f sqrt", "001-   32 11"),
-            ("GSB f ex", "002-   32 12"),
+            ("f sqrt", "001- 32 11"),
+            ("GSB f ex", "002- 32 12"),
             ("f SST f 10x", "003-42,21,13"),
         ],
     );
@@ -1205,4 +1202,37 @@ fn overflow_in_a_running_program_continues() {
     assert_eq!(c.display().text, "1.0000");
     assert!(c.display().blinking);
     assert_stack(&c, [1.0, 9.999999999e99, 0.0, 0.0]);
+}
+
+/// Measured on an original HP-15C (2026-12-09), checks 31 and 31b: in P/R mode a key that
+/// does not fit after a pending instruction cancels it and is recorded as itself.
+#[test]
+fn a_key_that_does_not_fit_is_recorded_in_program_mode() {
+    for (keys, shown) in [
+        ("f / TAN", "001-    25"),
+        ("f * TAN", "001-    25"),
+        ("RCL . SIN", "001-    23"),
+        ("GTO SIN", "001-    23"),
+        ("f 7 SIN", "001-    23"),
+        // After the f inside the instruction (unverified).
+        ("GTO f SIN", "001-    23"),
+    ] {
+        let mut calc = Calculator::new();
+        assert_display(&mut calc, "g R/S", "000-");
+        assert_display(&mut calc, keys, shown);
+        assert_eq!(calc.program_lines().len(), 1, "{keys}");
+    }
+    // `STO . SIN 7` records SIN and 7.
+    let mut calc = Calculator::new();
+    calc.press_keys("g R/S STO . SIN 7").unwrap();
+    assert_eq!(
+        calc.program_lines(),
+        [
+            hp15c_core::Op::Monadic(hp15c_core::MonadicFn::Sin),
+            hp15c_core::Op::Digit(hp15c_core::Digit::D7)
+        ]
+    );
+    // In Run mode the key is executed: sin 90 = 1.
+    let mut calc = Calculator::new();
+    assert_display(&mut calc, "9 0 GTO SIN", "1.0000");
 }
