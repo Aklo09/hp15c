@@ -10,7 +10,7 @@
 | 4. Complex numbers | Merged into `main` (PR #3) |
 | 5. Matrices | Merged into `main` (PR #4) |
 | 6. SOLVE and ∫ | Merged into `main` (PR #18) |
-| 7. Finishing the core library | Steps 1–3 and the hardware checklist merged into `main` (PR #19); step 6 (issues #20–#22) done. Left: issue #7 and running the checklist |
+| 7. Finishing the core library | Steps 1–3 and the hardware checklist merged into `main` (PR #19); step 6 (issues #20–#22) done. First checklist round run and its four clear differences fixed (step 7). Left: issue #7, the second checklist round and the fixes it leads to |
 
 Milestone 7 steps, one at a time because each touches many files:
 1. **Digit separators** (Owner's Handbook p. 61): ON/. swaps the radix mark and the digit-group separator, so 12345.67 shows as `12,345.67` or `12.345,67`. The emulator does not model switching off, so a front end maps the key chord to a `Calculator` method. Done: `Calculator::swap_digit_separators` and `RadixMark`.
@@ -22,6 +22,13 @@ Milestone 7 steps, one at a time because each touches many files:
    - #20: the status in the README and in this file, and the "Format stability" entry in `docs/decisions.md`.
    - #21: a ∫ in progress saves its running sums as bit patterns, so it reloads exactly with any JSON parser, and the tests no longer need serde_json's `float_roundtrip` feature.
    - #22: the Romberg row is a fixed four-column array with no unchecked indexing, the SOLVE search no longer copies its sample list for every function value, and CI builds the documentation.
+7. **First checklist round** (2026-12-09, results in `docs/measurements.md`). 22 of the 34 checks matched, and their *unverified* notes are gone. Fixed:
+   - the digit separators also swap in program lines;
+   - a number with an exponent fills the 10 digit cells, mantissa at the left and exponent at the right (`1.0000   15`, `1.000000-04`), and MEM right-aligns the program registers (`19 46  0-0`);
+   - EEX is ignored after more than seven integer digits or with a mantissa below 0.000001;
+   - GTO from the keyboard clears pending returns.
+
+   The other differences are listed in `docs/open-issues.md`; the "Second round" section of the checklist pins down their rules.
 
 Milestone 6 steps (Owner's Handbook Sections 13 and 14, pp. 180–204, and Appendices C–E; Advanced Functions Handbook Sections 1 and 2, pp. 10–55, and p. 63):
 1. **1, SOLVE:** the instruction (`f ÷ label`, keycode `42,10,n`, two bytes); running the user's function through the executor, with the stack filled with x before each call; the root search; the results in X, Y, Z and T; Error 8 from the keyboard and the skip in a program; the single-estimate rule; Error 7 for SOLVE inside SOLVE; Error 10 when 5 pool registers are not free; the pending returns it uses; R/S halting and resuming it; complex mode using the real stack only. Tested with the examples of Section 13 and Appendix D, in `tests/handbook_m6.rs`. Done: the search is in `math/solve.rs`, its driving in `exec.rs`.

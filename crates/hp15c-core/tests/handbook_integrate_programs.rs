@@ -95,17 +95,17 @@ const X_EXP_MINUS_X: Lines = &[
 #[test]
 fn subdividing_the_interval_pp43_46() {
     let mut c = with(X_EXP_MINUS_X);
-    assert_eq!(keys(&mut c, "f 8 3"), "0.000 00");
+    assert_eq!(keys(&mut c, "f 8 3"), "0.000    00");
     // The calculator underflows at 1000 and 300, but not at 200 or 225.
-    assert_eq!(keys(&mut c, "EEX 3"), "1. 03");
-    assert_eq!(keys(&mut c, "ENTER ENTER ENTER"), "1.000 03");
-    assert_eq!(run(&mut c, "GSB 1"), "0.000 00");
-    assert_eq!(keys(&mut c, "300 ENTER"), "3.000 02");
-    assert_eq!(run(&mut c, "GSB 1"), "0.000 00");
+    assert_eq!(keys(&mut c, "EEX 3"), "1.       03");
+    assert_eq!(keys(&mut c, "ENTER ENTER ENTER"), "1.000    03");
+    assert_eq!(run(&mut c, "GSB 1"), "0.000    00");
+    assert_eq!(keys(&mut c, "300 ENTER"), "3.000    02");
+    assert_eq!(run(&mut c, "GSB 1"), "0.000    00");
     keys(&mut c, "200 ENTER ENTER");
-    assert_eq!(run(&mut c, "GSB 1"), "2.768 -85");
+    assert_eq!(run(&mut c, "GSB 1"), "2.768   -85");
     keys(&mut c, "225 ENTER ENTER");
-    assert_eq!(run(&mut c, "GSB 1"), "4.324 -96");
+    assert_eq!(run(&mut c, "GSB 1"), "4.324   -96");
     // SOLVE finds a place where the function has underflowed to 0: about 228 (e^-x is below
     // 1E-99 beyond 227.96). The Handbook shows 2.280 02 for the sample it stops at.
     keys(&mut c, "RDN");
@@ -122,15 +122,15 @@ fn subdividing_the_interval_pp43_46() {
 fn first_piece(c: &mut Calculator) {
     keys(c, "f 8 3");
     // Allocate the statistics registers and clear them.
-    assert_eq!(keys(c, "7 f SIN COS"), "7.000 00");
-    assert_eq!(keys(c, "f GSB"), "0.000 00");
+    assert_eq!(keys(c, "7 f SIN COS"), "7.000    00");
+    assert_eq!(keys(c, "f GSB"), "0.000    00");
     keys(c, "0 ENTER 10");
     // The Handbook shows 9.995 -01 and its uncertainty 1.841 -04.
-    assert_eq!(run(c, "f * 1"), "9.995 -01");
-    assert_eq!(keys(c, "S+"), "1.000 00");
-    assert_eq!(keys(c, "x<>y"), "1.841 -04");
+    assert_eq!(run(c, "f * 1"), "9.995   -01");
+    assert_eq!(keys(c, "S+"), "1.000    00");
+    assert_eq!(keys(c, "x<>y"), "1.841   -04");
     // Two R↓ bring the upper limit 10 to X; keying 228 then lifts it to Y.
-    assert_eq!(keys(c, "RDN RDN"), "1.000 01");
+    assert_eq!(keys(c, "RDN RDN"), "1.000    01");
 }
 
 /// Pages 45-46: the integral of x e^-x over (0, 228) as two pieces, whose approximations
@@ -145,13 +145,13 @@ fn subdividing_the_integral_pp45_46() {
     let mut c = with(X_EXP_MINUS_X);
     first_piece(&mut c);
     assert_eq!(keys(&mut c, "228"), "228.");
-    assert_eq!(keys(&mut c, "f 8 0"), "2. 02");
+    assert_eq!(keys(&mut c, "f 8 0"), "2.       02");
     run(&mut c, "f * 1");
     keys(&mut c, "f 8 3");
     let (second, second_uncertainty) = (c.x().to_f64(), c.y().to_f64());
     assert!(second_uncertainty < 1.841e-4, "{second_uncertainty}");
     assert!(second > 1e-4 && second < 1e-3, "{second}");
-    assert_eq!(keys(&mut c, "S+"), "2.000 00");
+    assert_eq!(keys(&mut c, "S+"), "2.000    00");
     // R3 and R5 hold the two sums; `rcl_sigma_plus_p46` recalls them as the Handbook does.
     keys(&mut c, "RCL 3");
     let total = c.x().to_f64();
@@ -187,9 +187,9 @@ fn subdividing_second_piece_pp46() {
     first_piece(&mut c);
     keys(&mut c, "228");
     keys(&mut c, "f 8 0");
-    assert_eq!(run(&mut c, "f * 1"), "5. -04");
-    assert_eq!(keys(&mut c, "f 8 3"), "5.328 -04");
-    assert_eq!(keys(&mut c, "x<>y"), "7.568 -05");
+    assert_eq!(run(&mut c, "f * 1"), "5.      -04");
+    assert_eq!(keys(&mut c, "f 8 3"), "5.328   -04");
+    assert_eq!(keys(&mut c, "x<>y"), "7.568   -05");
     let error = (c.y().to_f64() - 11.0 * (-10.0f64).exp()).abs();
     assert!(error < c.x().to_f64(), "error {error}");
 }
@@ -218,7 +218,7 @@ fn transformation_of_variables_pp47_48() {
     let mut c = with(NINE_U_SQUARED_LN_U);
     keys(&mut c, "f 8 3");
     assert_eq!(keys(&mut c, "1 ENTER 0"), "0.");
-    assert_eq!(run(&mut c, "f * 3"), "1.000 00");
+    assert_eq!(run(&mut c, "f * 3"), "1.000    00");
     // The emulator's uncertainty is 3.194 -04, 6 percent above the Handbook's: it is
     // checked to within 15 percent, and the actual error (0) is well inside it.
     keys(&mut c, "x<>y");
@@ -743,13 +743,13 @@ fn special_functions() -> Calculator {
 #[test]
 fn special_functions_examples_p54() {
     let mut c = special_functions();
-    assert_eq!(run(&mut c, "20 f ex"), "2.754 -89");
+    assert_eq!(run(&mut c, "20 f ex"), "2.754   -89");
     assert_eq!(c.register_by_number(0).unwrap().to_f64(), 20.0);
     // Y holds the uncertainty of the integral, a tiny positive number here.
     keys(&mut c, "x<>y");
     assert!(c.x().to_f64() >= 0.0, "uncertainty {}", c.x());
-    assert_eq!(run(&mut c, "1.234 f sqrt"), "8.914 -01");
-    assert_eq!(run(&mut c, ".5 f 1/x"), "5.205 -01");
+    assert_eq!(run(&mut c, "1.234 f sqrt"), "8.914   -01");
+    assert_eq!(run(&mut c, ".5 f 1/x"), "5.205   -01");
     assert_eq!(c.register_by_number(0).unwrap().to_f64(), 0.5);
 }
 
@@ -760,15 +760,15 @@ fn special_functions_examples_p54() {
 #[test]
 fn probability_example_p55() {
     let mut c = special_functions();
-    assert_eq!(keys(&mut c, "2 ENTER 2.151 -"), "-1.510 -01");
-    assert_eq!(keys(&mut c, "1.085 /"), "-1.392 -01");
-    assert_eq!(run(&mut c, "f sqrt"), "4.447 -01");
-    assert_eq!(keys(&mut c, "STO 3"), "4.447 -01");
-    assert_eq!(keys(&mut c, "3 ENTER 2.151 -"), "8.490 -01");
-    assert_eq!(keys(&mut c, "1.085 /"), "7.825 -01");
-    assert_eq!(run(&mut c, "f sqrt"), "7.830 -01");
-    assert_eq!(keys(&mut c, "RCL 3"), "4.447 -01");
-    assert_eq!(keys(&mut c, "-"), "3.384 -01");
+    assert_eq!(keys(&mut c, "2 ENTER 2.151 -"), "-1.510   -01");
+    assert_eq!(keys(&mut c, "1.085 /"), "-1.392   -01");
+    assert_eq!(run(&mut c, "f sqrt"), "4.447   -01");
+    assert_eq!(keys(&mut c, "STO 3"), "4.447   -01");
+    assert_eq!(keys(&mut c, "3 ENTER 2.151 -"), "8.490   -01");
+    assert_eq!(keys(&mut c, "1.085 /"), "7.825   -01");
+    assert_eq!(run(&mut c, "f sqrt"), "7.830   -01");
+    assert_eq!(keys(&mut c, "RCL 3"), "4.447   -01");
+    assert_eq!(keys(&mut c, "-"), "3.384   -01");
     assert_eq!(keys(&mut c, "f 7 4"), "0.3384");
 }
 

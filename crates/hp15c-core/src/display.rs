@@ -29,9 +29,12 @@ impl Default for Notation {
 /// digits) in displayed numbers; the group separator is the other one of `.` and `,`
 /// (Owner's Handbook p. 61).
 ///
-/// This affects only displayed numbers. Program listings, the MEM display, matrix
-/// descriptors and error messages are the same in both conventions, and so are the files
-/// of the [program text](crate#program-text).
+/// This affects displayed numbers and the keycodes of a program line in program mode,
+/// where every `.` and `,` swaps: `LBL A` shows `001-42.21.11` instead of `001-42,21,11`
+/// (measured on an original HP-15C, 2026-12-09). A keycode with a decimal digit is
+/// *unverified*: `LBL .2` shows `001-42.21.,2` and `STO .3` shows `003-   44 ,3`. The MEM
+/// display, matrix descriptors and error messages are the same in both conventions, and
+/// so are the files of the [program text](crate#program-text).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum RadixMark {
@@ -150,7 +153,7 @@ pub struct Annunciators {
 /// A snapshot of the display.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Display {
-    /// The digits as shown, for example `-1,234.5678`, `1.2346 05` or `Error 0`.
+    /// The digits as shown, for example `-1,234.5678`, `1.2346   05` or `Error 0`.
     pub text: String,
     /// `true` while the overflow flag (flag 9) is set; the display flashes.
     pub blinking: bool,
@@ -191,6 +194,19 @@ fn sign(x: Real) -> &'static str {
 
 fn exponent_text(e: i32) -> String {
     format!("{}{:02}", if e < 0 { "-" } else { "" }, e.unsigned_abs())
+}
+
+/// The mantissa at the left and the exponent at the right, with spaces between them.
+///
+/// The display has 10 digit cells, and the mantissa's minus sign has a cell of its own at
+/// the left. `.` and `,` share the cell of the digit they follow. The spaces fill the gap
+/// so that the mantissa digits, the spaces and the exponent characters (two digits, and a
+/// `-` for a negative exponent) take 10 cells: `1.0000   15`, `2.0000  -10`, `1.000000-04`.
+/// Measured on an original HP-15C (2026-12-09).
+pub(crate) fn with_exponent(mantissa: &str, exponent: &str) -> String {
+    let digits = mantissa.chars().filter(char::is_ascii_digit).count();
+    let spaces = 10usize.saturating_sub(digits + exponent.chars().count());
+    format!("{mantissa}{}{exponent}", " ".repeat(spaces))
 }
 
 /// For FIX `n`: the number of decimals shown and `|x|` rounded to them as an integer, or
@@ -290,12 +306,9 @@ fn unrounded_text(x: Real) -> String {
     let digits = x.digits();
     let head: String = digits.chars().take(1).collect();
     let tail: String = digits.chars().skip(1).take(6).collect();
-    format!(
-        "{}{}.{} {}",
-        sign(x),
-        head,
-        tail,
-        exponent_text(i32::from(x.exponent()))
+    with_exponent(
+        &format!("{}{}.{}", sign(x), head, tail),
+        &exponent_text(i32::from(x.exponent())),
     )
 }
 
@@ -308,7 +321,7 @@ fn sci(x: Real, n: Digit) -> String {
     // Only six decimals fit beside the exponent.
     let shown: String = digits.chars().take(n.min(6) + 1).collect();
     let (head, tail) = shown.split_at(1);
-    format!("{}{}.{} {}", sign(x), head, tail, exponent_text(e))
+    with_exponent(&format!("{}{}.{}", sign(x), head, tail), &exponent_text(e))
 }
 
 fn eng(x: Real, n: Digit) -> String {
@@ -321,12 +334,9 @@ fn eng(x: Real, n: Digit) -> String {
     let digits = mantissa_text(if x.is_zero() { 0 } else { q }, (n + 1).max(int_len));
     let int_part: String = digits.chars().take(int_len).collect();
     let frac_part: String = digits.chars().skip(int_len).take(6).collect();
-    format!(
-        "{}{}.{} {}",
-        sign(x),
-        int_part,
-        frac_part,
-        exponent_text(eng_exp)
+    with_exponent(
+        &format!("{}{}.{}", sign(x), int_part, frac_part),
+        &exponent_text(eng_exp),
     )
 }
 
@@ -334,6 +344,8 @@ fn eng(x: Real, n: Digit) -> String {
 /// right-aligned in 8 characters, such as `001-42,21,11` or `009-   43 32`. Line 000, or
 /// a line without a listing, shows only `000-`. The "User" form of STO and RCL shows `u`
 /// in place of the dash, such as `005u   44 14` (Owner's Handbook p. 176).
+/// The text uses the power-up convention;
+/// [`Calculator::display`](crate::Calculator::display) applies the [`RadixMark`].
 pub(crate) fn program_line_text(line: usize, op: Option<Op>) -> String {
     let codes = op
         .and_then(Op::listing)
@@ -364,8 +376,27 @@ mod tests {
     fn format_real_in_each_notation() {
         let x = Real::from_scaled(false, 123456, 0);
         assert_eq!(format_real(x, Notation::Fix(Digit::D4)), "123,456.0000");
-        assert_eq!(format_real(x, Notation::Sci(Digit::D4)), "1.2346 05");
-        assert_eq!(format_real(x, Notation::Eng(Digit::D2)), "123. 03");
+        assert_eq!(format_real(x, Notation::Sci(Digit::D4)), "1.2346   05");
+        assert_eq!(format_real(x, Notation::Eng(Digit::D2)), "123.     03");
+    }
+
+    #[test]
+    fn exponent_layout_fills_ten_cells() {
+        let r = |neg, m, e| Real::from_scaled(neg, m, e);
+        // Measured on an original HP-15C (2026-12-09).
+        let f4 = Notation::Fix(Digit::D4);
+        assert_eq!(format_real(r(false, 1, 15), f4), "1.0000   15");
+        assert_eq!(format_real(r(false, 2, -10), f4), "2.0000  -10");
+        assert_eq!(format_real(r(true, 2, -10), f4), "-2.0000  -10");
+        let s9 = Notation::Sci(Digit::D9);
+        assert_eq!(format_real(r(false, 1_718_281_828, -9), s9), "1.718281 00");
+        assert_eq!(format_real(r(false, 1_718_281_828, -4), s9), "1.718281 05");
+        assert_eq!(format_real(r(false, 1, -4), s9), "1.000000-04");
+        assert_eq!(format_real(r(true, 1, -4), s9), "-1.000000-04");
+        assert_eq!(format_real(r(false, 999_996, 94), f4), "9.999960 99");
+        let e2 = Notation::Eng(Digit::D2);
+        assert_eq!(format_real(r(false, 12345, 0), e2), "12.3     03");
+        assert_eq!(format_real(r(false, 12345, -8), e2), "123.    -06");
     }
 
     #[test]
@@ -419,8 +450,8 @@ mod tests {
         assert_eq!(format_real(r(true, 5, 0), f4), "-5.0000");
         assert_eq!(format_real(r(false, 12345678, -4), f4), "1,234.5678");
         assert_eq!(format_real(r(false, 123456789, 0), f4), "123,456,789.0");
-        assert_eq!(format_real(r(false, 1, 10), f4), "1.0000 10");
-        assert_eq!(format_real(r(false, 1, -5), f4), "1.0000 -05");
+        assert_eq!(format_real(r(false, 1, 10), f4), "1.0000   10");
+        assert_eq!(format_real(r(false, 1, -5), f4), "1.0000  -05");
         assert_eq!(format_real(r(false, 5, -5), f4), "0.0001");
         assert_eq!(
             format_real(r(false, 25, -1), Notation::Fix(Digit::D0)),
@@ -436,7 +467,7 @@ mod tests {
         );
         assert_eq!(
             format_real(r(false, 99_999_999_995, -1), Notation::Fix(Digit::D0)),
-            "1. 10"
+            "1.       10"
         );
     }
 
@@ -488,9 +519,9 @@ mod tests {
     #[test]
     fn sci_format() {
         let s4 = Notation::Sci(Digit::D4);
-        assert_eq!(format_real(r(false, 123456, 0), s4), "1.2346 05");
-        assert_eq!(format_real(r(true, 123456, -10), s4), "-1.2346 -05");
-        assert_eq!(format_real(Real::ZERO, s4), "0.0000 00");
+        assert_eq!(format_real(r(false, 123456, 0), s4), "1.2346   05");
+        assert_eq!(format_real(r(true, 123456, -10), s4), "-1.2346  -05");
+        assert_eq!(format_real(Real::ZERO, s4), "0.0000   00");
         assert_eq!(
             format_real(r(false, 1234567891, -9), Notation::Sci(Digit::D9)),
             "1.234567 00"
@@ -509,17 +540,17 @@ mod tests {
     #[test]
     fn eng_format() {
         let e2 = Notation::Eng(Digit::D2);
-        assert_eq!(format_real(r(false, 12345, 0), e2), "12.3 03");
-        assert_eq!(format_real(r(false, 12345, -7), e2), "1.23 -03");
-        assert_eq!(format_real(r(false, 12345, -9), e2), "12.3 -06");
-        assert_eq!(format_real(Real::ZERO, e2), "0.00 00");
+        assert_eq!(format_real(r(false, 12345, 0), e2), "12.3     03");
+        assert_eq!(format_real(r(false, 12345, -7), e2), "1.23    -03");
+        assert_eq!(format_real(r(false, 12345, -9), e2), "12.3    -06");
+        assert_eq!(format_real(Real::ZERO, e2), "0.00     00");
         assert_eq!(
             format_real(r(false, 5, 0), Notation::Eng(Digit::D0)),
-            "5. 00"
+            "5.       00"
         );
         assert_eq!(
             format_real(r(false, 12345, 0), Notation::Eng(Digit::D0)),
-            "10. 03"
+            "10.      03"
         );
         // A carry past E99 is not rounded (*unverified* in ENG, issue 15).
         assert_eq!(format_real(r(false, 999_996, 94), e2), "9.999960 99");

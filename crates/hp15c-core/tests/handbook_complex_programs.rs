@@ -263,7 +263,7 @@ fn newton_iteration_for_complex_roots() {
     // C gives the residual, and x<>y restores z.
     c.press_keys("10x").unwrap();
     run_to_stop(&mut c);
-    assert_eq!(c.display().text, "1.0000 -10");
+    assert_eq!(c.display().text, "1.0000  -10");
     assert_display(&mut c, "x<>y", "-0.1497");
     assert_parts(&mut c, "-0.1497", "2.8319");
 
@@ -527,14 +527,14 @@ fn contour_integral_along_a_line_pp73_76() {
     key_in_program(&mut c, &contour_integral_program());
     assert_eq!(c.program_lines().len(), 57);
     assert_display(&mut c, "7 f SIN COS", "7.0000");
-    assert_display(&mut c, "f 8 2", "7.00 00");
-    assert_display(&mut c, "1 ENTER", "1.00 00");
-    assert_display(&mut c, "1 ENTER 6 f TAN", "1.00 00");
+    assert_display(&mut c, "f 8 2", "7.00     00");
+    assert_display(&mut c, "1 ENTER", "1.00     00");
+    assert_display(&mut c, "1 ENTER 6 f TAN", "1.00     00");
     c.press_keys("f sqrt").unwrap();
     run_to_stop(&mut c);
-    assert_parts(&mut c, "-3.24 -01", "3.82 -01");
+    assert_parts(&mut c, "-3.24    -01", "3.82    -01");
     c.press_keys("x<>y").unwrap();
-    assert_parts(&mut c, "7.87 -04", "1.23 -03");
+    assert_parts(&mut c, "7.87    -04", "1.23    -03");
 }
 
 /// pp. 73-76: the contour integral program exactly as listed (57 lines), run from

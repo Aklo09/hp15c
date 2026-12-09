@@ -551,10 +551,10 @@ fn complex_mode_needs_five_free_registers() {
     // dd = 60 leaves exactly 5.
     let mut c = Calculator::new();
     assert_display(&mut c, "6 0 f SIN COS", "60.0000");
-    assert_display(&mut c, "g RCL", "60 5 0-0");
+    assert_display(&mut c, "g RCL", "60 5  0-0");
     c.press_keys("f -").unwrap();
     assert!(c.is_complex_mode());
-    assert_display(&mut c, "g RCL", "60 0 0-0");
+    assert_display(&mut c, "g RCL", "60 0  0-0");
 
     // A function that is already in complex mode may not grow data past the pool.
     assert_display(&mut c, "6 1 f SIN COS", "Error 10");
@@ -566,11 +566,11 @@ fn complex_mode_needs_five_free_registers() {
 #[test]
 fn mem_counts_the_complex_stack() {
     let mut c = Calculator::new();
-    assert_display(&mut c, "g RCL", "19 46 0-0");
+    assert_display(&mut c, "g RCL", "19 46  0-0");
     c.press_keys("f -").unwrap();
-    assert_display(&mut c, "g RCL", "19 41 0-0");
+    assert_display(&mut c, "g RCL", "19 41  0-0");
     c.press_keys("g 5 8").unwrap();
-    assert_display(&mut c, "g RCL", "19 46 0-0");
+    assert_display(&mut c, "g RCL", "19 46  0-0");
 }
 
 /// Program memory and the complex stack share the pool, in both directions.
@@ -664,14 +664,14 @@ fn programs_with_complex_instructions() {
         ],
     );
     assert!(!c.is_complex_mode());
-    assert_eq!(c.memory_status().to_string(), "19 45 1-3");
+    assert_eq!(c.memory_status().to_string(), "19 45  1-3");
 
     c.press_keys("2 ENTER 3 f sqrt").unwrap();
     run_to_stop(&mut c);
     assert_eq!(c.display().text, "3.0000");
     assert!(c.is_complex_mode());
     assert_stacks(&c, [3.0, 0.0, 0.0, 0.0], [2.0, 0.0, 0.0, 0.0]);
-    assert_eq!(c.memory_status().to_string(), "19 40 1-3");
+    assert_eq!(c.memory_status().to_string(), "19 40  1-3");
 
     // The text format round-trips them.
     let text = c.save_program();

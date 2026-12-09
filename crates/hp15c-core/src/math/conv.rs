@@ -94,9 +94,10 @@ fn hms_step(v: Real) -> Arith {
 ///
 /// The first step turns the fraction of an hour into minutes and the second turns the
 /// fraction of a minute into seconds. It is not the calculator's actual routine. The
-/// five measurements were all positive values above 1 with at most ten digits, so
-/// negative `x`, `|x|` below 1 and `|x|` so large that `step(|x|) × 100` needs more than
-/// 10 digits are *unverified*.
+/// five measurements were all positive values above 1 with at most ten digits; an
+/// original HP-15C also gives −1.3, 0.3 and 1E15 for −1.5, 0.5 and 1E15 (2026-12-09),
+/// which covers negative `x`, `|x|` below 1 and `|x|` so large that `step(|x|) × 100`
+/// needs more than 10 digits.
 pub fn to_hms(x: Real) -> Arith {
     if x.is_integer() {
         return Arith {
@@ -220,7 +221,7 @@ mod tests {
             let result = to_hms(x);
             assert_eq!(result.value.to_string(), expected, "{input}");
             assert!(!result.overflow);
-            // The sign is applied to the whole value (*unverified* on hardware).
+            // The sign is applied to the whole value (−1.5 gives −1.3 on an original HP-15C).
             let negative = to_hms(x.negated());
             assert_eq!(negative.value, result.value.negated(), "-{input}");
         }
