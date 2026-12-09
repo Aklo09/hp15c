@@ -2,6 +2,7 @@
 //! generator behind RAN# is internal to the calculator.
 
 use crate::error::Error;
+use crate::invariant::Invariant;
 use crate::number::{Arith, Real};
 use std::f64::consts::PI;
 
@@ -183,7 +184,7 @@ fn check_counts(y: Real, x: Real) -> Result<(), Error> {
 /// 10^10 with `x ≤ y`.
 pub fn permutations(y: Real, x: Real) -> Result<Arith, Error> {
     check_counts(y, x)?;
-    let count = x.to_integer().unwrap_or(0);
+    let count = x.to_integer().or_invariant(0);
     let mut product = Wide::one();
     for i in 0..count {
         // Each factor is at least 1 because i < x ≤ y.
@@ -206,7 +207,7 @@ pub fn combinations(y: Real, x: Real) -> Result<Arith, Error> {
     // C(y, x) = C(y, y − x); the smaller count needs fewer steps.
     let other = y.minus(x).value;
     let smaller = if other < x { other } else { x };
-    let count = smaller.to_integer().unwrap_or(0);
+    let count = smaller.to_integer().or_invariant(0);
     let base = y.minus(smaller).value;
     let mut value = Wide::one();
     for k in 1..=count {
@@ -240,7 +241,7 @@ impl Rng {
     /// Advances the generator and returns the new number, in [0, 1).
     pub fn next_value(&mut self) -> Real {
         let next = (RNG_MULTIPLIER * u128::from(self.seed) + RNG_INCREMENT) % RNG_MODULUS;
-        self.seed = u64::try_from(next).unwrap_or(0);
+        self.seed = u64::try_from(next).or_invariant(0);
         self.current()
     }
 
@@ -264,7 +265,7 @@ impl Rng {
         self.seed = if exponent >= 0 || mantissa == 0 {
             mantissa
         } else {
-            let shift = u32::try_from(-exponent - 1).unwrap_or(u32::MAX);
+            let shift = u32::try_from(-exponent - 1).or_invariant(u32::MAX);
             10u64
                 .checked_pow(shift)
                 .map_or(0, |divisor| mantissa / divisor)

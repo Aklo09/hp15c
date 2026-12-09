@@ -10,13 +10,13 @@
 | 4. Complex numbers | Merged into `main` (PR #3) |
 | 5. Matrices | Merged into `main` (PR #4) |
 | 6. SOLVE and ∫ | Merged into `main` (PR #18) |
-| 7. Finishing the core library | Steps 1–3 and the hardware checklist merged into `main` (PR #19); step 6 (issues #20–#22) done. Both checklist rounds run and their differences fixed (steps 7 and 8). Left: issue #7 |
+| 7. Finishing the core library | Steps 1–3 and the hardware checklist merged into `main` (PR #19); step 6 (issues #20–#22) done. Both checklist rounds run and their differences fixed (steps 7 and 8); issue #7 done (step 4). Milestone complete |
 
 Milestone 7 steps, one at a time because each touches many files:
 1. **Digit separators** (Owner's Handbook p. 61): ON/. swaps the radix mark and the digit-group separator, so 12345.67 shows as `12,345.67` or `12.345,67`. The emulator does not model switching off, so a front end maps the key chord to a `Calculator` method. Done: `Calculator::swap_digit_separators` and `RadixMark`.
 2. **Issue #9:** a `Digit` type for the 0–9 values in `Op`, `Notation` and `FlagArg`, so that a saved state with an impossible display format is rejected on load. Done.
 3. **Issue #8:** narrow the public API to what a front end needs. Done: the crate-root re-exports and `math` are the public API; `Op` and `ProgramTextErrorKind` are `#[non_exhaustive]`. A front end has no public way to format a number other than X as the display does; add a `Calculator` method for it when a front end needs one.
-4. **Issue #7:** debug assertions beside the silent fallbacks on conversions that cannot fail. Left for later, by the user's choice.
+4. **Issue #7:** debug assertions beside the silent fallbacks on conversions that cannot fail. Done: `.or_invariant(fallback)` (`invariant.rs`) asserts in debug builds and returns the fallback in release.
 5. **Hardware checklist** (`docs/hardware-checklist.md`), written: one test per open question in `docs/open-issues.md` and per *unverified* choice in `docs/decisions.md`, each with exact keystrokes from a cleared calculator and what to write down. The user runs them one at a time; each result goes into `docs/measurements.md` and then into the code.
 6. **Issues #20–#22,** from the review of 2026-12-09. Done:
    - #20: the status in the README and in this file, and the "Format stability" entry in `docs/decisions.md`.
