@@ -23,8 +23,13 @@ Done:
 - **Programming:** program mode and editing, running programs, subroutines, conditional tests, flags, loop counters and indirect addressing.
 - **Complex numbers:** complex mode, the imaginary stack and the complex functions.
 - **Matrices:** dimensions and elements, arithmetic, inverse, determinant, transpose, norms, solving AX = B, and complex matrices.
+- **SOLVE and ∫:** finding a root of a function that a program computes, and integrating one with an uncertainty for the result. Each can run inside the other's function.
 
-In progress: SOLVE and ∫. The milestone plan is in [docs/plan.md](docs/plan.md), and behavior still to check against real hardware is in [docs/open-issues.md](docs/open-issues.md).
+That covers every function on the keyboard. Left to do:
+- **Checks on a real HP-15C.** Where the Handbooks leave a behavior open, the emulator makes a choice; [docs/hardware-checklist.md](docs/hardware-checklist.md) lists the keystrokes that settle each one, and [docs/open-issues.md](docs/open-issues.md) the questions themselves.
+- **A front end.** This repository has only the core library.
+
+The milestone plan is in [docs/plan.md](docs/plan.md).
 
 ## Programs
 
