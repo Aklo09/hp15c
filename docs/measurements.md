@@ -191,3 +191,58 @@ Results for the tests in `docs\hardware-checklist.md`
     `f DIM I`   : 42,23,25
     `RCL DIM I` : 45,23,25
 
+## Second round (2026-12-09)
+
+3b. `0.0000`
+    `0.0000`
+    `5.0000`
+
+4b. `6.0000` / `0.0000`
+    `4.0000` / `0.0000`
+    `0.0000` / `7.0000`
+
+6b. `001-42.21. ,2`
+
+8b. `123,456,789`
+
+9b. `15.0000`
+
+11b. ` 1 64  0-0` (the one is in second digit pos)
+
+23b. `2.0000`
+
+25b. 
+After `2 ENTER 2 f DIM A`, `5 STO I`, `7 ENTER 1 ENTER 1 STO g (i)`
+display is `7.0000`
+
+After `1 ENTER 1 RCL g A`
+display is `0.0000`
+
+After `RCL 5`
+display is `7.0000`
+
+After `1 ENTER 1 RCL g (i)`
+display is `7.0000`
+
+25c. (additional test asked for in chat)
+Step 3 reads: `8.0000`
+Step 4 reads: `8.0000`
+Step 5 reads: `8.0000`
+
+26b. `5.0000  -08` / `5000000000`
+
+28b. `Error 0`
+     `4.0000`
+
+29b. 
+`1.000000000`
+`3.000000000`
+
+29c. 
+`-5.000001000`
+`-5.000000000`
+
+31b.
+`001-    23`
+`002-    23`
+`003-    23`
