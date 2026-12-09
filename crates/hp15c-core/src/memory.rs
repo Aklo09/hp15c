@@ -174,11 +174,13 @@ pub struct MemoryStatus {
 }
 
 impl fmt::Display for MemoryStatus {
-    /// Formats as the display shows it, for example `19 46 0-0`.
+    /// Formats as the display shows it, with the program-register count right-aligned in
+    /// two cells: `19 46  0-0`, `19 45  1-6`. Measured on an original HP-15C (2026-12-09).
+    /// How the display places a one-digit `dd` is *unverified*; this writes it unpadded.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} {} {}-{}",
+            "{} {} {:>2}-{}",
             self.highest_data_register,
             self.uncommitted_registers,
             self.program_registers,
@@ -410,6 +412,24 @@ impl Memory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mem_text_right_aligns_the_program_registers() {
+        let status = |dd, uu, pp, b| {
+            MemoryStatus {
+                highest_data_register: dd,
+                uncommitted_registers: uu,
+                program_registers: pp,
+                spare_bytes: b,
+            }
+            .to_string()
+        };
+        // Measured on an original HP-15C (2026-12-09).
+        assert_eq!(status(19, 46, 0, 0), "19 46  0-0");
+        assert_eq!(status(19, 45, 1, 6), "19 45  1-6");
+        assert_eq!(status(19, 0, 46, 0), "19 0 46-0");
+        assert_eq!(status(63, 0, 2, 6), "63 0  2-6");
+    }
 
     #[test]
     fn addressing() {

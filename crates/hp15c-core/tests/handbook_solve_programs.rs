@@ -143,7 +143,7 @@ fn sunrise_polynomial_pp14_16() {
         "-108.9441"
     );
     assert_display(&mut c, "RDN", "-108.9441");
-    assert_display(&mut c, "RDN", "1.6000 -08");
+    assert_display(&mut c, "RDN", "1.6000  -08");
 }
 
 /// Pages 15-16: from the larger positive estimates 1000 and 1100 the search ends with

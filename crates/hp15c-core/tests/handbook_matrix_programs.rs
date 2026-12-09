@@ -266,10 +266,20 @@ fn solving_a_large_system_of_complex_equations() {
     // Arg(I1) = 87.212 degrees need 1.9952 -04, the value computed here (the exact
     // solution is 1.9958 -04; the system is ill-conditioned). It reads as a misprint.
     let currents = [
-        ("1.9952 -04", "4.0964 -03", "4.1013 -03", "8.7212 01"),
-        ("-1.4489 -03", "-3.5633 -02", "3.5662 -02", "-9.2328 01"),
-        ("-1.4541 -03", "-3.5633 -02", "3.5662 -02", "-9.2337 01"),
-        ("5.3446 -05", "-2.2599 -06", "5.3494 -05", "-2.4212 00"),
+        ("1.9952  -04", "4.0964  -03", "4.1013  -03", "8.7212   01"),
+        (
+            "-1.4489  -03",
+            "-3.5633  -02",
+            "3.5662  -02",
+            "-9.2328   01",
+        ),
+        (
+            "-1.4541  -03",
+            "-3.5633  -02",
+            "3.5662  -02",
+            "-9.2337   01",
+        ),
+        ("5.3446  -05", "-2.2599  -06", "5.3494  -05", "-2.4212   00"),
     ];
     for (re, im, magnitude, angle) in currents {
         assert_display(&mut c, "RCL 10x", re);
@@ -278,7 +288,7 @@ fn solving_a_large_system_of_complex_equations() {
         assert_display(&mut c, "x<>y", angle);
     }
     // |V0| = R3 |I4|, and the phase is that of I4: 5.3494 at -2.4212 degrees.
-    assert_display(&mut c, "x<>y EEX 5 *", "5.3494 00");
+    assert_display(&mut c, "x<>y EEX 5 *", "5.3494   00");
     assert_display(&mut c, "f 7 4", "5.3494");
     assert_display(&mut c, "f RCL", "5.3494");
 }
@@ -713,7 +723,7 @@ fn eigenvalues_of_a_symmetric_real_matrix() {
     c.press_keys("sqrt").unwrap();
     run_to_stop(&mut c);
     assert_eq!(c.display().text, "0.8660");
-    for ratio in ["0.2304", "0.1039", "0.0060", "3.0463 -05", "5.8257 -10"] {
+    for ratio in ["0.2304", "0.1039", "0.0060", "3.0463  -05", "5.8257  -10"] {
         assert_display_after_run(&mut c, "R/S", ratio);
     }
     // The eigenvalues are on the diagonal of A. The other elements are zero but for
@@ -919,7 +929,7 @@ fn eigenvalues_stored_in_e_then_eigenvectors() {
         c.press_keys("R/S").unwrap();
         run_to_stop(&mut c);
     }
-    assert_eq!(c.display().text, "5.8257 -10");
+    assert_eq!(c.display().text, "5.8257  -10");
 
     // E stores the three eigenvalues as a 3 x 1 matrix and resets R0 and R1.
     c.press_keys("1/x").unwrap();
@@ -1140,42 +1150,42 @@ fn optimization_of_a_box() {
     c.press_keys("sqrt").unwrap();
     assert_eq!(
         run_pauses(&mut c),
-        ["4.415 04", "4.243 04", "3.718 04", "2.045 04"]
+        ["4.415    04", "4.243    04", "3.718    04", "2.045    04"]
     );
     assert_eq!(c.display().text, "Error 1");
     assert_display(&mut c, "BSP", "A     2   1");
 
     // The slopes look promising: five more samples, N = 8 from now on.
-    assert_display(&mut c, "5 STO 7", "5.000 00");
-    assert_display(&mut c, "8 STO 5", "8.000 00");
+    assert_display(&mut c, "5 STO 7", "5.000    00");
+    assert_display(&mut c, "8 STO 5", "8.000    00");
     // Slope at u5 (the sign change), j + 1, then f(x) at the stop.
     c.press_keys("R/S").unwrap();
-    assert_eq!(run_pauses(&mut c), ["-3.849 04", "1."]);
-    assert_eq!(c.display().text, "9.253 03");
+    assert_eq!(run_pauses(&mut c), ["-3.849    04", "1."]);
+    assert_eq!(c.display().text, "9.253    03");
     // The gradient norm, the slopes of the next bounding search, j + 1, then f(x).
     c.press_keys("R/S").unwrap();
     assert_eq!(
         run_pauses(&mut c),
         [
-            "3.480 01",
-            "1.121 03",
-            "9.431 02",
-            "4.126 02",
-            "-1.139 03",
+            "3.480    01",
+            "1.121    03",
+            "9.431    02",
+            "4.126    02",
+            "-1.139    03",
             "2."
         ]
     );
-    assert_eq!(c.display().text, "9.259 03");
+    assert_eq!(c.display().text, "9.259    03");
     c.press_keys("R/S").unwrap();
-    assert_eq!(run_pauses(&mut c), ["5.479 -01", "-6.127 -01", "3."]);
-    assert_eq!(c.display().text, "9.259 03");
+    assert_eq!(run_pauses(&mut c), ["5.479   -01", "-6.127   -01", "3."]);
+    assert_eq!(c.display().text, "9.259    03");
     // The gradient is now less than e, so B stops with its norm showing.
     c.press_keys("R/S").unwrap();
     assert!(run_pauses(&mut c).is_empty());
-    assert_eq!(c.display().text, "7.726 -02");
+    assert_eq!(c.display().text, "7.726   -02");
     // The display blinks until ← stops it (p. 144).
     assert!(c.display().blinking);
-    assert_display(&mut c, "BSP", "7.726 -02");
+    assert_display(&mut c, "BSP", "7.726   -02");
     assert!(!c.display().blinking);
     assert_display(&mut c, "f 7 4", "0.0773");
     // The solution: w = h = 16.6661 (the Handbook gives l = 33.3355).
@@ -1307,7 +1317,7 @@ fn newton_system() -> Calculator {
     assert_display(&mut c, "f CHS 1", "1.0000");
     assert_display(&mut c, "3 . 2 5 STO sqrt", "3.2500");
     assert_display(&mut c, "2 0 . 5 STO sqrt", "20.5000");
-    assert_display(&mut c, "f 8 4", "2.0500 01");
+    assert_display(&mut c, "f 8 4", "2.0500   01");
     c
 }
 
@@ -1400,8 +1410,8 @@ fn newton_system_converges_to_the_handbook_solution_pp102_107() {
         );
     }
     // The last iteration gives the Handbook's digits.
-    assert_eq!(c.display().text, "2.1729 01");
-    assert_display(&mut c, "RCL 2", "1.1000 01");
+    assert_eq!(c.display().text, "2.1729   01");
+    assert_display(&mut c, "RCL 2", "1.1000   01");
     // FIX 4 and USER mode off, as the Handbook says to reset them.
     assert_display(&mut c, "f 7 4", "11.0000");
     assert_display(&mut c, "f RCL", "11.0000");
