@@ -58,6 +58,10 @@
 //! Every x handed out is a 10-digit [`Real`], rounded from a value computed to near
 //! `f64` precision, so a node that rounds to a limit is evaluated there. Sums are kept in
 //! `f64`, which has more than the 13 significant digits of the HP-15C's integrator.
+//!
+//! With the `serde` feature, every `f64` of the saved state is written as the 16 lowercase
+//! hex digits of its bit pattern (`"3ff0000000000000"` for 1.0), so that any JSON parser
+//! reloads it exactly; a decimal float can be read back one unit in the last place off.
 
 use crate::number::Real;
 
@@ -158,9 +162,16 @@ pub enum Step {
 
 /// The integration: feed it function values, and it says where to sample next.
 ///
-/// With the `serde` feature, deserializing fails on a state that cannot occur: an
-/// iteration or node outside the range, a table of the wrong length or with a value that
-/// is not finite, or a digit count outside [`MIN_DIGITS`] to [`MAX_DIGITS`].
+/// With the `serde` feature, every `f64` is saved as 16 lowercase hex digits of its bit
+/// pattern. Deserializing fails on a state that cannot occur:
+///
+/// - an `f64` that is not exactly 16 such digits, or is not finite;
+/// - an iteration or node outside the range;
+/// - a sample count that disagrees with the iteration and node;
+/// - a table row with a nonzero entry past those the iteration has filled (negative zero
+///   counts as nonzero, so that equal states save to equal text);
+/// - a digit count outside [`MIN_DIGITS`] to [`MAX_DIGITS`];
+/// - equal limits without a finished result.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "IntegratorRepr"))]
@@ -173,13 +184,19 @@ pub struct Integrator {
     /// Which of the iteration's new nodes is next, from 0 to 2^(iteration − 1) − 1.
     node: u32,
     /// The sums over all samples so far of w·f, of w·δ and of w.
+    #[cfg_attr(feature = "serde", serde(serialize_with = "bits::serialize"))]
     sum: f64,
+    #[cfg_attr(feature = "serde", serde(serialize_with = "bits::serialize"))]
     sum_uncertainty: f64,
+    #[cfg_attr(feature = "serde", serde(serialize_with = "bits::serialize"))]
     sum_weight: f64,
-    /// The last row of the Romberg table, R(k − 1, 0) to R(k − 1, k − 1) for iteration k.
-    row: Vec<f64>,
+    /// The last row of the Romberg table, R(k − 1, 0) to R(k − 1, min(k − 1, 3)) for
+    /// iteration k. The entries after those are 0.0.
+    #[cfg_attr(feature = "serde", serde(serialize_with = "bits::serialize_row"))]
+    row: [f64; MAX_COLUMN + 1],
     /// The latest completed approximation: the last used column R(k − 1, min(k − 1, 3)) of
     /// the row, whether or not the row had converged.
+    #[cfg_attr(feature = "serde", serde(serialize_with = "bits::serialize"))]
     approximation: f64,
     /// The samples taken.
     samples: u32,
@@ -195,13 +212,74 @@ struct IntegratorRepr {
     digits: Digits,
     iteration: u8,
     node: u32,
+    #[serde(deserialize_with = "bits::deserialize")]
     sum: f64,
+    #[serde(deserialize_with = "bits::deserialize")]
     sum_uncertainty: f64,
+    #[serde(deserialize_with = "bits::deserialize")]
     sum_weight: f64,
-    row: Vec<f64>,
+    #[serde(deserialize_with = "bits::deserialize_row")]
+    row: [f64; MAX_COLUMN + 1],
+    #[serde(deserialize_with = "bits::deserialize")]
     approximation: f64,
     samples: u32,
     finished: Option<Integral>,
+}
+
+/// The saved form of an `f64`: the 16 lowercase hex digits of its bit pattern.
+#[cfg(feature = "serde")]
+mod bits {
+    use serde::de::Error as _;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    /// The number of hex digits in the saved form.
+    const DIGITS: usize = 16;
+
+    fn encode(x: f64) -> String {
+        format!("{:016x}", x.to_bits())
+    }
+
+    fn decode(text: &str) -> Result<f64, String> {
+        let valid = text.len() == DIGITS
+            && text
+                .bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c));
+        if !valid {
+            return Err(format!(
+                "{text:?} is not {DIGITS} lowercase hex digits of an f64 bit pattern"
+            ));
+        }
+        u64::from_str_radix(text, 16)
+            .map(f64::from_bits)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn serialize<S: Serializer>(x: &f64, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&encode(*x))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
+        decode(&String::deserialize(deserializer)?).map_err(D::Error::custom)
+    }
+
+    pub fn serialize_row<S: Serializer>(
+        row: &[f64; super::MAX_COLUMN + 1],
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        // An array, as `deserialize_row` reads it.
+        row.map(encode).serialize(serializer)
+    }
+
+    pub fn deserialize_row<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<[f64; super::MAX_COLUMN + 1], D::Error> {
+        let texts = <[String; super::MAX_COLUMN + 1]>::deserialize(deserializer)?;
+        let mut row = [0.0; super::MAX_COLUMN + 1];
+        for (x, text) in row.iter_mut().zip(&texts) {
+            *x = decode(text).map_err(D::Error::custom)?;
+        }
+        Ok(row)
+    }
 }
 
 #[cfg(feature = "serde")]
@@ -229,9 +307,16 @@ impl TryFrom<IntegratorRepr> for Integrator {
                 v.digits.count()
             ));
         }
-        let length = usize::from(v.iteration);
-        if v.row.len() != length {
-            return Err(format!("a table row needs {length} values"));
+        if v.row
+            .iter()
+            .skip(usize::from(v.iteration))
+            .any(|x| x.to_bits() != 0)
+        {
+            return Err(format!(
+                "a table row in iteration {} has a value past column {}",
+                v.iteration,
+                v.iteration - 1
+            ));
         }
         let finite = v.row.iter().all(|x| x.is_finite())
             && [v.sum, v.sum_uncertainty, v.sum_weight, v.approximation]
@@ -319,7 +404,7 @@ impl Integrator {
             sum_uncertainty: 0.0,
             sum_weight: 0.0,
             // Iteration 0 has no nodes: its average is 0.
-            row: vec![0.0],
+            row: [0.0; MAX_COLUMN + 1],
             approximation: 0.0,
             samples: 0,
             finished,
@@ -411,26 +496,46 @@ impl Integrator {
         let width = self.b.to_f64() - self.a.to_f64();
         let average = self.sum / self.sum_weight * width;
         let uncertainty = (self.sum_uncertainty / self.sum_weight * width).abs();
-        let mut row = Vec::with_capacity(self.row.len() + 1);
-        row.push(average);
-        let mut factor = 1.0;
-        for (i, above) in self.row.iter().enumerate() {
-            factor *= 4.0;
-            let left = row[i];
-            row.push(left + (left - above) / (factor - 1.0));
-        }
+        // Column i of the new row is the correction of column i − 1 by its distance from
+        // the same column of the old row. Only the columns up to `columns` are used.
         let columns = usize::from(k).min(MAX_COLUMN);
-        let converged = (FIRST_TESTED_COLUMN..=columns).find(|&i| {
-            let correction = (row[i] - row[i - 1]).abs();
-            let limit = TOLERANCE_FACTOR * uncertainty / COLUMN_SCALE[i];
-            correction <= limit.max(unit_in_last_place(row[i]))
-        });
-        self.approximation = row[columns];
-        if let Some(i) = converged.filter(|_| k >= FIRST_TESTED) {
-            self.finish(row[i], uncertainty);
+        let mut row = [0.0; MAX_COLUMN + 1];
+        let [first, rest @ ..] = &mut row;
+        *first = average;
+        let (mut left, mut previous) = (average, average);
+        let corrected = rest
+            .iter_mut()
+            .zip(&self.row)
+            .zip(COLUMN_SCALE.iter().skip(1))
+            .take(columns);
+        for ((cell, above), scale) in corrected {
+            previous = left;
+            left += (left - above) / (scale - 1.0);
+            *cell = left;
+        }
+        // `left` is now R(k, columns) and `previous` R(k, columns − 1).
+        let converged = row
+            .windows(2)
+            .zip(COLUMN_SCALE.iter().skip(1))
+            .enumerate()
+            .find_map(|(j, (pair, scale))| {
+                let i = j + 1;
+                let &[before, value] = pair else {
+                    return None;
+                };
+                if !(FIRST_TESTED_COLUMN..=columns).contains(&i) {
+                    return None;
+                }
+                let limit = TOLERANCE_FACTOR * uncertainty / scale;
+                let correction = (value - before).abs();
+                (correction <= limit.max(unit_in_last_place(value))).then_some(value)
+            });
+        self.approximation = left;
+        if let Some(value) = converged.filter(|_| k >= FIRST_TESTED) {
+            self.finish(value, uncertainty);
         } else if k >= MAX_ITERATIONS {
-            let spread = (row[columns] - row[columns - 1]).abs();
-            self.finish(row[columns], uncertainty.max(spread));
+            let spread = (left - previous).abs();
+            self.finish(left, uncertainty.max(spread));
         } else {
             self.row = row;
             self.iteration = k + 1;
@@ -783,13 +888,56 @@ mod tests {
         bad("\"samples\":5", "\"samples\":6");
         bad("\"Scientific\":3", "\"Scientific\":10");
         bad("\"Scientific\":3", "\"Scientific\":-7");
-        // A table row of the wrong length.
+        // Values are saved as bit patterns: 1.0 is "3ff0000000000000".
+        let one = serde_json::to_string(&Integrator {
+            sum: 1.0,
+            ..integrator.clone()
+        })
+        .unwrap();
+        assert!(one.contains("\"sum\":\"3ff0000000000000\""), "{one}");
+        // Anything but exactly 16 lowercase hex digits is rejected.
+        let sum_of = |text: &str| {
+            let start = json.find("\"sum\":\"").unwrap() + 7;
+            format!("{}{text}{}", &json[..start], &json[start + 16..])
+        };
+        assert!(serde_json::from_str::<Integrator>(&sum_of("3ff0000000000000")).is_ok());
+        for text in [
+            "3FF0000000000000",
+            "3ff000000000000",
+            "3ff00000000000000",
+            "+ff0000000000000",
+            "3ff000000000000g",
+            "                ",
+        ] {
+            let tampered = sum_of(text);
+            let error = serde_json::from_str::<Integrator>(&tampered).unwrap_err();
+            assert!(error.to_string().contains("hex digits"), "{text}: {error}");
+        }
+        // A bit pattern that is not finite (infinity, NaN), and a JSON number or null.
+        for text in ["7ff0000000000000", "7ff8000000000000"] {
+            let error = serde_json::from_str::<Integrator>(&sum_of(text)).unwrap_err();
+            assert!(error.to_string().contains("not finite"), "{text}: {error}");
+        }
+        let tampered = json.replace("\"sum\":\"", "\"sum\":null,\"x\":\"");
+        assert!(serde_json::from_str::<Integrator>(&tampered).is_err());
+        let tampered = json.replace("\"sum\":\"", "\"sum\":1.0,\"x\":\"");
+        assert!(serde_json::from_str::<Integrator>(&tampered).is_err());
+        // A table row of the wrong length, and one with a value past the iteration's
+        // (iteration 3 fills 3 of its 4 entries).
         let row = json.find("\"row\":[").unwrap();
-        let tampered = format!("{}\"row\":[0.0,{}", &json[..row], &json[row + 7..]);
+        let tampered = format!(
+            "{}\"row\":[\"0000000000000000\",{}",
+            &json[..row],
+            &json[row + 7..]
+        );
         assert!(serde_json::from_str::<Integrator>(&tampered).is_err());
-        // A value that is not finite cannot be written as JSON, and null is not a number.
-        let tampered = json.replace("\"sum\":", "\"sum\":null,\"x\":");
-        assert!(serde_json::from_str::<Integrator>(&tampered).is_err());
+        let end = json[row..].find(']').unwrap() + row;
+        // 1.0 there, and negative zero, which would otherwise save to different text.
+        for text in ["3ff0000000000000", "8000000000000000"] {
+            let tampered = format!("{}\"{text}\"{}", &json[..end - 18], &json[end..]);
+            let error = serde_json::from_str::<Integrator>(&tampered).unwrap_err();
+            assert!(error.to_string().contains("past column"), "{text}: {error}");
+        }
         // Equal limits have no integration to run.
         let equal = Integrator::new(real(1.0), real(1.0), Digits::Fixed(4));
         let json = serde_json::to_string(&equal).unwrap();

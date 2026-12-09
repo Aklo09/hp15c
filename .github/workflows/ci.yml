@@ -18,6 +18,9 @@ jobs:
       - run: cargo clippy --all-features -- -D warnings -D clippy::unwrap_used -D clippy::expect_used -D unsafe_code
       - run: cargo clippy --all-targets --all-features -- -D warnings
       - run: cargo test --all-features --locked
+      - run: cargo doc --all-features --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
 
   msrv:
     name: tests on the minimum Rust version (1.88)
