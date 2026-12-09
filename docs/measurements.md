@@ -64,3 +64,130 @@ Both runs start from Run mode with `5 ENTER 7 f I`, `ENTER ENTER ENTER` (5 + 7i 
 | 4 | `0.000000000` |
 
 Run 2 shows the imaginary stack set to zero before each call: leaving it alone would show the previous sample from stop 2 on (0.5, 0.15625 and 0.84375 in the emulator). Run 1 does not fit this. Zeroing gives `0.0000`, while leaving the imaginary stack alone gives close to its `0.5000` (`0.4998` in the emulator), and `0.5000` is also the exact ∫₀¹ x dx. Run 1 is to be repeated with program memory cleared, to see whether a function that does not halt behaves differently.
+
+
+
+## Hardware checklist (2026-12-09)
+
+Results for the tests in `docs\hardware-checklist.md`
+
+### Complex mode
+
+1. `0.0000`
+
+2. `0.000000000`
+   `0.000000000`
+   `0.000000000`
+
+3. `0.0000`
+   `3.0000`
+
+4. `6.0000`
+   `4.0000`
+   `0.0000`
+   `4.0000`
+
+### Display and digit entry
+
+5. `12.345,6700`
+   `12,345.6700`
+
+6. `001-42.21.11`
+   `19 45  1-6`
+
+7. `9.999960 99`
+   `9.999960 99`
+   `9.999960 99`
+   `9.999960 99`
+
+8. `123.4567 00`
+   `12,345,678`
+   `0.00000001`
+
+9. `3` 
+   (Note: `f CLEAR PREFIX` ends entry)
+
+10. None
+
+11. `19 46  0-0`
+
+12. `d     2   3`
+
+### Functions
+
+13. Same as the Emulator
+
+14. `-1.3000`
+    `0.3000`
+    `1.0000   15`
+
+15. `1.0050`
+
+16. Same as the Emulator
+
+17. `0.0000`
+
+### Programming
+
+18. `002- 43 32`
+    (I've assumed that in `GTO CHS 000` I had to press the `0` key 3 times)
+
+19. `0.0000`
+    `0.0000`
+
+20. `004-     2`
+
+21. `2.0000`
+
+22. `001- 32 11`
+
+23. `2.0000`
+
+### Matrices
+
+24. `Error 1`
+
+25. `7.0000`
+
+26. `2.0000  -10` / `2000000000`
+    `b--   2  2`
+    `b--   2  2`
+
+27. `b     2  2`
+    `4.0000`
+    `2.0000`
+
+### SOLVE
+
+28. `Error 0`
+    `-1.0959  -91` (Ran for several minutes then turned off. I've resumend with `r/s`, not sure the result is correct)
+
+29. `5.000001000`
+    `5.000000000`
+
+30. `2.0000`
+    `2.0000`
+    `000-`
+
+31. `001-    25`
+    `002-    25`
+
+### ∫
+
+32. `0.5000` / `0.5000`
+    `0.0000` / `0.0000`
+    `-0.5000`
+
+33. X: `1.718281 05` / Y: `1.000000-04`
+    count: `6.300000 01`
+
+### Keycodes
+
+34. 
+    `RCL Σ+`    : 45 49
+    `RCL RESULT`: 45 26
+    `STO g (i)` : 44,43,24
+    `RCL g (i)` : 45,43,24
+    `f DIM I`   : 42,23,25
+    `RCL DIM I` : 45,23,25
+
