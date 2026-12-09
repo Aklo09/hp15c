@@ -291,14 +291,31 @@ mod reload {
         lines
     }
 
+    /// A ∫ in progress holds `f64` sums. They are saved as bit patterns, so the default
+    /// serde_json parser (without `float_roundtrip`) reloads them exactly: ∫ of cos(sin x)
+    /// over 0 to π in SCI 9, saved to a JSON string and loaded again every 3 program lines.
+    #[test]
+    fn a_saved_integral_reloads_exactly_with_the_default_json_parser() {
+        let mut calc = Calculator::new();
+        calc.press_keys("g R/S f SST 0 SIN COS g GSB g R/S g 8 f 8 9 0 ENTER g EEX f * 0")
+            .unwrap();
+        let mut reloads = 0;
+        while calc.run_state() != RunState::Stopped {
+            calc.step(3);
+            round_trip(&calc, &format!("reload {reloads}"));
+            reloads += 1;
+        }
+        assert!(reloads > 100, "only {reloads} reloads");
+        assert_eq!(calc.x().to_string(), "2.403939431E0");
+        assert_eq!(calc.y().to_string(), "6.570796327E-10");
+    }
+
     /// Reaching SOLVE and ∫ after the issue was filed adds state to the calculator: the
     /// solver or integrator in progress, with its markers on the return stack. This
     /// starts SOLVE, ∫, a ∫ inside a SOLVE and a SOLVE inside a ∫ from random limits,
     /// single-steps them (sometimes halting with a key and resuming with R/S or SST),
     /// and saves and loads after every action. It requires that states with a solver, an
-    /// integrator and both in progress were reached. A ∫ in progress holds `f64`s, so the
-    /// test needs serde_json's `float_roundtrip` feature (set for dev builds in
-    /// `Cargo.toml`); without it a loaded value can differ from the saved one by an ulp.
+    /// integrator and both in progress were reached.
     #[test]
     fn states_in_the_middle_of_solve_and_integrate_reload() {
         let bodies: [&[&str]; 3] = [&["g sqrt", "RCL 5", "-"], &["SIN"], &["1/x"]];

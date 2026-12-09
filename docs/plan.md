@@ -1,6 +1,6 @@
 # HP-15C emulator: plan and status
 
-## Where things stand (2026-12-07)
+## Where things stand (2026-12-09)
 
 | Milestone | Status |
 |---|---|
@@ -10,7 +10,7 @@
 | 4. Complex numbers | Merged into `main` (PR #3) |
 | 5. Matrices | Merged into `main` (PR #4) |
 | 6. SOLVE and ∫ | Merged into `main` (PR #18) |
-| 7. Finishing the core library | Steps 1–3 and the hardware checklist on branch `finishing`; issue #7 left for later |
+| 7. Finishing the core library | Steps 1–3 and the hardware checklist merged into `main` (PR #19); step 6 (issues #20–#22) done. Left: issue #7 and running the checklist |
 
 Milestone 7 steps, one at a time because each touches many files:
 1. **Digit separators** (Owner's Handbook p. 61): ON/. swaps the radix mark and the digit-group separator, so 12345.67 shows as `12,345.67` or `12.345,67`. The emulator does not model switching off, so a front end maps the key chord to a `Calculator` method. Done: `Calculator::swap_digit_separators` and `RadixMark`.
@@ -18,6 +18,10 @@ Milestone 7 steps, one at a time because each touches many files:
 3. **Issue #8:** narrow the public API to what a front end needs. Done: the crate-root re-exports and `math` are the public API; `Op` and `ProgramTextErrorKind` are `#[non_exhaustive]`. A front end has no public way to format a number other than X as the display does; add a `Calculator` method for it when a front end needs one.
 4. **Issue #7:** debug assertions beside the silent fallbacks on conversions that cannot fail. Left for later, by the user's choice.
 5. **Hardware checklist** (`docs/hardware-checklist.md`), written: one test per open question in `docs/open-issues.md` and per *unverified* choice in `docs/decisions.md`, each with exact keystrokes from a cleared calculator and what to write down. The user runs them one at a time; each result goes into `docs/measurements.md` and then into the code.
+6. **Issues #20–#22,** from the review of 2026-12-09. Done:
+   - #20: the status in the README and in this file, and the "Format stability" entry in `docs/decisions.md`.
+   - #21: a ∫ in progress saves its running sums as bit patterns, so it reloads exactly with any JSON parser, and the tests no longer need serde_json's `float_roundtrip` feature.
+   - #22: the Romberg row is a fixed four-column array with no unchecked indexing, the SOLVE search no longer copies its sample list for every function value, and CI builds the documentation.
 
 Milestone 6 steps (Owner's Handbook Sections 13 and 14, pp. 180–204, and Appendices C–E; Advanced Functions Handbook Sections 1 and 2, pp. 10–55, and p. 63):
 1. **1, SOLVE:** the instruction (`f ÷ label`, keycode `42,10,n`, two bytes); running the user's function through the executor, with the stack filled with x before each call; the root search; the results in X, Y, Z and T; Error 8 from the keyboard and the skip in a program; the single-estimate rule; Error 7 for SOLVE inside SOLVE; Error 10 when 5 pool registers are not free; the pending returns it uses; R/S halting and resuming it; complex mode using the real stack only. Tested with the examples of Section 13 and Appendix D, in `tests/handbook_m6.rs`. Done: the search is in `math/solve.rs`, its driving in `exec.rs`.
@@ -115,4 +119,4 @@ The workflow is in `CLAUDE.md`. In short:
 4. At most two fix rounds, then bring what's left to the user.
 5. Commit only when the user asks.
 
-Verification is the default from the `rust-conventions` skill, which covers the `serde` feature (`--all-features`). CI (`.github/workflows/ci.yml`) runs the same checks on every pull request and push to `main`, and the tests on Rust 1.88, the minimum version.
+Verification is the default from the `rust-conventions` skill, which covers the `serde` feature (`--all-features`). CI (`.github/workflows/ci.yml`) runs the same checks on every pull request and push to `main`, builds the documentation with warnings denied, and runs the tests on Rust 1.88, the minimum version.

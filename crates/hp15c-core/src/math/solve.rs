@@ -286,7 +286,10 @@ impl Solver {
         }
         self.evaluations = self.evaluations.saturating_add(1);
         let point = Point { x: self.pending, f };
-        let (stage, step) = advance(self.stage.clone(), point, self.evaluations);
+        // The stage moves out of `self` (a search holds every sample) and the new one is
+        // stored below.
+        let stage = std::mem::replace(&mut self.stage, Stage::First { second: point.x });
+        let (stage, step) = advance(stage, point, self.evaluations);
         // The cap on evaluations is applied in `search_next`: once there is a sign change
         // the search always runs to adjacent numbers.
         let (stage, step) = match step {
@@ -610,12 +613,12 @@ fn bracketed_minimum(points: &[Point]) -> Option<(Point, Point, Point, usize)> {
     Some((*left, middle, *right, group.len()))
 }
 
-fn search_next(mut s: Search, count: u16) -> (Stage, Step) {
+fn search_next(s: Search, count: u16) -> (Stage, Step) {
     if s.flat >= FLAT_LIMIT || count >= MAX_EVALUATIONS {
         return finish(no_root(&s));
     }
     if let Some((l, m, r, tied)) = bracketed_minimum(&s.points) {
-        return minimum_next(&mut s, l, m, r, tied);
+        return minimum_next(s, l, m, r, tied);
     }
     let (Some(low), Some(&last), Some(b)) =
         (lowest(&s.points), s.points.last(), first_best(&s.points))
@@ -700,14 +703,14 @@ fn fresh(candidate: Real, up: bool, known: &[Real]) -> Option<Real> {
 
 /// The next sample while the minimum of |f| is bracketed by `l`, `m` and `r`; `tied`
 /// samples share the lowest |f|.
-fn minimum_next(s: &mut Search, l: Point, m: Point, r: Point, tied: usize) -> (Stage, Step) {
+fn minimum_next(mut s: Search, l: Point, m: Point, r: Point, tied: usize) -> (Stage, Step) {
     let width = r.x.minus(l.x).value;
     let (xm, wf) = (val(m.x), val(width));
     let done = |s: &Search| finish(no_root(s));
     // Three samples with the same lowest |f| inside the walls: f has stopped changing at
     // the resolution of 10 digits, so the minimum cannot be located any closer.
     if tied >= 3 {
-        return done(s);
+        return done(&s);
     }
     // Near zero the width cannot be measured against |x|, so the interval must also be
     // flat: |f| at both walls within 1E−6 of |f| at the best point. That ends a minimum
@@ -716,7 +719,7 @@ fn minimum_next(s: &mut Search, l: Point, m: Point, r: Point, tied: usize) -> (S
     if wf <= MINIMUM_WIDTH * xm.abs().max(MINIMUM_FLOOR)
         && (xm.abs() >= MINIMUM_FLOOR || (flat(l) && flat(r)))
     {
-        return done(s);
+        return done(&s);
     }
     if s.reference_width.is_zero() || wf <= val(s.reference_width) / 2.0 {
         s.reference_width = width;
@@ -740,7 +743,7 @@ fn minimum_next(s: &mut Search, l: Point, m: Point, r: Point, tied: usize) -> (S
         && (v - xm).abs() > VERTEX_TOLERANCE * xm.abs().max(f64::MIN_POSITIVE)
         && !known.contains(&c)
     {
-        return (Stage::Search(s.clone()), Step::Evaluate(c));
+        return (Stage::Search(s), Step::Evaluate(c));
     }
     // Bisect the larger side of the bracket.
     let (near, far) = if val(m.x) - val(l.x) >= val(r.x) - val(m.x) {
@@ -750,9 +753,9 @@ fn minimum_next(s: &mut Search, l: Point, m: Point, r: Point, tied: usize) -> (S
     };
     match real(val(near).midpoint(val(far))) {
         Some(c) if c > near && c < far && !known.contains(&c) => {
-            (Stage::Search(s.clone()), Step::Evaluate(c))
+            (Stage::Search(s), Step::Evaluate(c))
         }
-        _ => done(s),
+        _ => done(&s),
     }
 }
 
