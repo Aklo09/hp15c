@@ -256,10 +256,12 @@ pub enum Op {
     /// `STO g A` to `STO g E` and `STO g (i)`: store the number in Z in the element of
     /// the matrix at row Y and column X. The stack drops twice, so X is the stored value
     /// and Y, Z and T hold T. LASTx does not change (Owner's Handbook pp. 146 and 176).
+    /// With a number in I, `(i)` is register (i): Y and X are consumed but ignored.
     StoRowCol(ElementArg),
     /// `RCL g A` to `RCL g E` and `RCL g (i)`: recall the element of the matrix at row Y
     /// and column X. Row and column are lost and the element is lifted into X.
-    /// LASTx does not change.
+    /// LASTx does not change. With a number in I, `(i)` is register (i): Y and X are
+    /// consumed but ignored.
     RclRowCol(ElementArg),
     /// `RCL + r` and the other three forms: `X = X op r`. LASTx does not change (measured
     /// on an original HP-15C, issue 11).
@@ -323,7 +325,10 @@ pub enum Op {
     /// missing label, 5 for no room on the return stack (program line only), 10 for no
     /// room in the pool, 1 for a descriptor in X or Y. A keyboard SOLVE first clears the
     /// return stack and drops a SOLVE halted earlier, as a keyboard GSB clears the
-    /// returns. An error inside the subroutine stops the program and drops the SOLVE.
+    /// returns. An error inside the subroutine stops the program on the failing line and
+    /// keeps the SOLVE, so R/S runs that line again and the SOLVE goes on (measured on an
+    /// original HP-15C, 2026-12-09). Only Error 1, a descriptor in X at the subroutine's
+    /// RTN, drops it.
     Solve(Label),
     /// `∫` label (f ×, then the label; I is not accepted): integrate the function that
     /// the subroutine at the label computes, from the limit in Y to the limit in X
@@ -346,7 +351,9 @@ pub enum Op {
     /// label, 5 for no room on the return stack (program line only), 10 for no room in
     /// the pool, 1 for a descriptor in X or Y. A keyboard ∫ first clears the return stack
     /// and drops a SOLVE or ∫ halted earlier. An error inside the subroutine stops the
-    /// program and drops the ∫. A SOLVE can run inside the subroutine of a ∫ and a ∫
+    /// program on the failing line and keeps the ∫, so R/S runs that line again and the ∫
+    /// goes on (*unverified*; measured only for SOLVE). Only Error 1, a descriptor in X at
+    /// the subroutine's RTN, drops it. A SOLVE can run inside the subroutine of a ∫ and a ∫
     /// inside the subroutine of a SOLVE (Owner's Handbook pp. 193 and 203).
     Integrate(Label),
     /// `RTN` (g GSB): end the program, or return from a subroutine.
@@ -550,12 +557,13 @@ impl Op {
 
     /// Whether executing this op ends the number being keyed in.
     ///
-    /// The keys that edit the number (digits, `.`, EEX, CHS, `←`) and CLEAR PREFIX
-    /// leave it open.
+    /// Only the keys that edit the number (digits, `.`, EEX, CHS, `←`) leave it open.
+    /// CLEAR PREFIX ends it, though it leaves stack lift as it was (measured on an
+    /// original HP-15C, 2026-12-09: `1 2 f CLEAR PREFIX 3 +` gives 15).
     pub fn terminates_entry(self) -> bool {
         !matches!(
             self,
-            Op::Digit(_) | Op::DecimalPoint | Op::Eex | Op::Chs | Op::Backspace | Op::ClearPrefix
+            Op::Digit(_) | Op::DecimalPoint | Op::Eex | Op::Chs | Op::Backspace
         )
     }
 }

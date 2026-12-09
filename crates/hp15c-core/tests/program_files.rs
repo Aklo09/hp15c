@@ -431,6 +431,35 @@ fn each_error_kind_names_its_line() {
         );
     }
 
+    // Keycodes that do not form one instruction are rejected, even when the key that
+    // cancels the first one would be recorded as itself on the keyboard: 44 23 is STO
+    // then SIN, not SIN.
+    for text in ["44 23", "45 11 23", "42 21 23", "43 12 23"] {
+        let e = load_err(&format!(
+            "1
+{text}
+"
+        ));
+        assert_eq!(e.line, 2, "{text}");
+        assert!(
+            matches!(
+                e.kind,
+                Kind::NotOneInstruction | Kind::ListingMismatch { .. }
+            ),
+            "{text}: {:?}",
+            e.kind
+        );
+    }
+    assert_eq!(
+        load_err(
+            "1
+44 23
+"
+        )
+        .kind,
+        Kind::NotOneInstruction
+    );
+
     // 42 11 would be GSB A, which is listed 32 11.
     let e = load_err("1\n2\n42 11\n");
     assert_eq!(e.line, 3);

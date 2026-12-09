@@ -74,14 +74,18 @@ fn hyperbolic_functions() {
 
 #[test]
 fn hyp_is_cancelled_by_other_keys() {
+    // The cancelling key is then handled as a fresh key.
     let mut calc = Calculator::new();
     calc.press_keys("5 ENTER f GTO ENTER").unwrap();
-    assert_stack(&calc, [5.0, 5.0, 0.0, 0.0]);
-    calc.press_keys("g GTO 7 f GTO sqrt").unwrap();
-    assert_stack(&calc, [5.0, 5.0, 0.0, 0.0]);
-    // The cancelling key is ignored, so `g` here does not shift: SIN is sin 5°.
-    calc.press_keys("f GTO g SIN").unwrap();
-    assert_eq!(calc.display().text, "0.0872");
+    assert_stack(&calc, [5.0, 5.0, 5.0, 0.0]);
+    calc.press_keys("g GTO 7").unwrap();
+    assert_stack(&calc, [7.0, 5.0, 5.0, 0.0]);
+    calc.press_keys("f GTO sqrt").unwrap();
+    assert_eq!(calc.display().text, "2.6458");
+    // A `g` after HYP starts its own prefix: g SIN is the arc sine.
+    let mut calc = Calculator::new();
+    calc.press_keys("0 . 5 f GTO g SIN").unwrap();
+    assert_eq!(calc.display().text, "30.0000");
 }
 
 #[test]
