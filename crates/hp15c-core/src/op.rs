@@ -8,7 +8,7 @@ use crate::number::Real;
 use std::cmp::Ordering;
 
 /// A two-operand arithmetic operation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ArithOp {
     /// `+`
@@ -755,7 +755,7 @@ impl Test {
 }
 
 /// The notation set by `FIX`, `SCI` and `ENG`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum FormatKind {
     /// `FIX` (f 7)

@@ -115,6 +115,7 @@ mod memory;
 mod number;
 mod op;
 mod parser;
+mod pending;
 mod program;
 mod program_text;
 mod stack;
@@ -132,6 +133,7 @@ pub use op::{
     AngleMode, ArithOp, DyadicFn, ElementArg, FlagArg, FormatKind, Label, LiftEffect, MatrixFn,
     MonadicFn, Op, RegArg, StatFn, Target, Test,
 };
+pub use pending::Pending;
 pub use program_text::{ProgramTextError, ProgramTextErrorKind};
 pub use stack::ImaginaryStack;
 
@@ -595,6 +597,32 @@ impl Calculator {
                 ..Annunciators::default()
             },
         }
+    }
+
+    /// The instruction waiting for its argument and the argument keys typed so far, or
+    /// `None` when no instruction waits.
+    ///
+    /// This is an extra for front ends: the real calculator shows it nowhere, and
+    /// [`Calculator::display`] does not change. An `f` or `g` prefix alone is not an
+    /// instruction, so it gives `None`; see [`Pending`] for what else is left out.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{ArithOp, Calculator, Pending};
+    ///
+    /// let mut calc = Calculator::new();
+    /// calc.press_keys("STO + .").unwrap();
+    /// assert_eq!(
+    ///     calc.pending(),
+    ///     Some(Pending::Store { arith: Some(ArithOp::Add), dot: true })
+    /// );
+    /// // A register digit completes the instruction.
+    /// calc.press_keys("3").unwrap();
+    /// assert_eq!(calc.pending(), None);
+    /// ```
+    pub fn pending(&self) -> Option<Pending> {
+        self.parser.pending()
     }
 
     /// All 10 digits of X, for example `6666666667`. Holding f CLEAR PREFIX shows this
@@ -1999,6 +2027,186 @@ mod tests {
         c.swap_digit_separators();
         assert_eq!(c.save_program(), swapped);
         assert!(swapped.contains("001-42,21,11"));
+    }
+
+    #[test]
+    fn pending_names_every_waiting_instruction() {
+        let add = Some(ArithOp::Add);
+        let table: Vec<(&str, Pending)> = vec![
+            (
+                "STO",
+                Pending::Store {
+                    arith: None,
+                    dot: false,
+                },
+            ),
+            (
+                "STO .",
+                Pending::Store {
+                    arith: None,
+                    dot: true,
+                },
+            ),
+            (
+                "STO +",
+                Pending::Store {
+                    arith: add,
+                    dot: false,
+                },
+            ),
+            (
+                "STO + .",
+                Pending::Store {
+                    arith: add,
+                    dot: true,
+                },
+            ),
+            (
+                "STO -",
+                Pending::Store {
+                    arith: Some(ArithOp::Sub),
+                    dot: false,
+                },
+            ),
+            (
+                "STO *",
+                Pending::Store {
+                    arith: Some(ArithOp::Mul),
+                    dot: false,
+                },
+            ),
+            (
+                "STO /",
+                Pending::Store {
+                    arith: Some(ArithOp::Div),
+                    dot: false,
+                },
+            ),
+            (
+                "RCL",
+                Pending::Recall {
+                    arith: None,
+                    dot: false,
+                },
+            ),
+            (
+                "RCL .",
+                Pending::Recall {
+                    arith: None,
+                    dot: true,
+                },
+            ),
+            (
+                "RCL + .",
+                Pending::Recall {
+                    arith: add,
+                    dot: true,
+                },
+            ),
+            ("STO g", Pending::StoreRowCol),
+            ("RCL g", Pending::RecallRowCol),
+            ("STO CHS", Pending::StoreMatrix),
+            ("RCL CHS", Pending::RecallMatrix),
+            ("f SIN", Pending::Dim),
+            ("RCL SIN", Pending::RecallDim),
+            ("f CHS", Pending::Matrix),
+            ("f EEX", Pending::Result),
+            ("f GTO", Pending::Hyp),
+            ("g GTO", Pending::HypInverse),
+            ("f 7", Pending::Notation(FormatKind::Fix)),
+            ("f 8", Pending::Notation(FormatKind::Sci)),
+            ("f 9", Pending::Notation(FormatKind::Eng)),
+            ("GTO", Pending::Goto { dot: false }),
+            ("GTO .", Pending::Goto { dot: true }),
+            ("GSB", Pending::Gosub { dot: false }),
+            ("GSB .", Pending::Gosub { dot: true }),
+            (
+                "GTO CHS",
+                Pending::GotoLine {
+                    digits: 0,
+                    value: 0,
+                },
+            ),
+            (
+                "GTO CHS 1",
+                Pending::GotoLine {
+                    digits: 1,
+                    value: 1,
+                },
+            ),
+            (
+                "GTO CHS 1 2",
+                Pending::GotoLine {
+                    digits: 2,
+                    value: 12,
+                },
+            ),
+            ("f SST", Pending::Label { dot: false }),
+            ("f SST .", Pending::Label { dot: true }),
+            ("f /", Pending::Solve { dot: false }),
+            ("f / .", Pending::Solve { dot: true }),
+            ("f *", Pending::Integrate { dot: false }),
+            ("f * .", Pending::Integrate { dot: true }),
+            ("g -", Pending::Test),
+            ("g 4", Pending::SetFlag),
+            ("g 5", Pending::ClearFlag),
+            ("g 6", Pending::IsFlagSet),
+            ("f 4", Pending::Exchange { dot: false }),
+            ("f 4 .", Pending::Exchange { dot: true }),
+            ("f 5", Pending::Dse { dot: false }),
+            ("f 5 .", Pending::Dse { dot: true }),
+            ("f 6", Pending::Isg { dot: false }),
+            ("f 6 .", Pending::Isg { dot: true }),
+            // The f after an instruction is not part of it.
+            (
+                "STO f",
+                Pending::Store {
+                    arith: None,
+                    dot: false,
+                },
+            ),
+        ];
+        for program_mode in [false, true] {
+            for (keys, expected) in &table {
+                let mut c = Calculator::new();
+                if program_mode {
+                    c.press_keys("g R/S").unwrap();
+                }
+                c.press_keys(keys).unwrap();
+                assert_eq!(c.pending(), Some(*expected), "{keys}, P/R {program_mode}");
+            }
+        }
+    }
+
+    #[test]
+    fn pending_is_none_when_nothing_waits() {
+        for program_mode in [false, true] {
+            let mut c = Calculator::new();
+            if program_mode {
+                c.press_keys("g R/S").unwrap();
+            }
+            assert_eq!(c.pending(), None);
+            for keys in [
+                "f",
+                "g",
+                "STO 1",
+                "STO + 1",
+                "GTO CHS 1 2 3",
+                "f 7 2",
+                "STO ON",
+                "f GTO ON",
+                "STO SIN",
+                "f GTO ENTER",
+                "STO BSP",
+            ] {
+                let mut c = Calculator::new();
+                if program_mode {
+                    c.press_keys("g R/S").unwrap();
+                }
+                c.press_keys(keys).unwrap();
+                assert_eq!(c.pending(), None, "{keys}, P/R {program_mode}");
+            }
+        }
     }
 
     #[test]

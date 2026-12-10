@@ -192,7 +192,7 @@ Three separate entries, each after ←: `123.4567891 EEX`, `12345678 EEX` and `.
 Press `f HYP` and look at the annunciators at the bottom of the display. Write down which ones are lit.
 - **Emulator before:** none.
 - **Measured:** none.
-- **Outcome:** matches. Issue #26 proposes letting a front end show the pending HYP all the same.
+- **Outcome:** matches. A front end can still show the pending HYP through `Calculator::pending()` (issue #26).
 
 #### 11. The MEM display
 Hold `g MEM`. Write down the display exactly, counting the spaces.
