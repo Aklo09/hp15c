@@ -48,6 +48,11 @@ impl Digit {
         if n <= 9 { Some(Digit(n)) } else { None }
     }
 
+    /// The digit `n`, or 9 if `n` is above 9.
+    pub(crate) const fn saturating(n: u8) -> Digit {
+        if n <= 9 { Digit(n) } else { Digit(9) }
+    }
+
     /// The value, 0 to 9.
     pub const fn get(self) -> u8 {
         self.0
@@ -57,6 +62,13 @@ impl Digit {
 impl From<Digit> for u8 {
     fn from(d: Digit) -> u8 {
         d.0
+    }
+}
+
+impl From<Digit> for i8 {
+    fn from(d: Digit) -> i8 {
+        // 0 to 9 fits in an `i8`.
+        d.0.cast_signed()
     }
 }
 
@@ -87,6 +99,20 @@ mod tests {
         for n in 10..=255 {
             assert_eq!(Digit::new(n), None);
         }
+    }
+
+    #[test]
+    fn converts_to_i8() {
+        assert_eq!(i8::from(Digit::D0), 0);
+        assert_eq!(i8::from(Digit::D9), 9);
+    }
+
+    #[test]
+    fn saturating_caps_at_9() {
+        assert_eq!(Digit::saturating(9), Digit::D9);
+        assert_eq!(Digit::saturating(10), Digit::D9);
+        assert_eq!(Digit::saturating(255), Digit::D9);
+        assert_eq!(Digit::saturating(4), Digit::D4);
     }
 
     #[cfg(feature = "serde")]

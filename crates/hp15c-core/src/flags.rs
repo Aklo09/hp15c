@@ -1,7 +1,6 @@
 //! Status flags 0 to 9.
 
 use crate::error::Error;
-use crate::invariant::Invariant;
 
 /// Number of flags (0 to 9).
 const FLAG_COUNT: usize = 10;
@@ -11,6 +10,12 @@ pub const COMPLEX: u8 = 8;
 
 /// Index of the overflow flag.
 pub const OVERFLOW: u8 = 9;
+
+/// Position of the complex-mode flag in `Flags::bits`.
+const COMPLEX_BIT: usize = COMPLEX as usize;
+
+/// Position of the overflow flag in `Flags::bits`.
+const OVERFLOW_BIT: usize = OVERFLOW as usize;
 
 /// Flags 0 to 9.
 ///
@@ -54,18 +59,17 @@ impl Flags {
 
     /// Whether the complex-mode flag (flag 8) is set.
     pub fn complex(&self) -> bool {
-        self.get(COMPLEX).or_invariant(false)
+        self.bits[COMPLEX_BIT]
     }
 
     /// Whether the overflow flag (flag 9) is set.
     pub fn overflow(&self) -> bool {
-        self.get(OVERFLOW).or_invariant(false)
+        self.bits[OVERFLOW_BIT]
     }
 
     /// Sets or clears the overflow flag (flag 9).
     pub fn set_overflow(&mut self, value: bool) {
-        // Flag 9 always exists, so this cannot fail.
-        let _ = self.put(OVERFLOW, value);
+        self.bits[OVERFLOW_BIT] = value;
     }
 }
 

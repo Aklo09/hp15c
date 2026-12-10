@@ -124,7 +124,7 @@ impl DigitCount {
     #[cfg(feature = "serde")]
     pub(crate) fn matches(self, notation: Notation) -> bool {
         let (Notation::Fix(n) | Notation::Sci(n) | Notation::Eng(n)) = notation;
-        self.0.max(0) == i8::try_from(n.get()).or_invariant(i8::MAX)
+        self.0.max(0) == i8::from(n)
     }
 }
 
@@ -313,9 +313,9 @@ fn unrounded_text(x: Real) -> String {
     )
 }
 
-fn sci(x: Real, n: Digit) -> String {
-    let n = usize::from(n.get());
-    let Some((q, e)) = x.round_sig(u32::try_from(n + 1).or_invariant(10)) else {
+fn sci(x: Real, digit: Digit) -> String {
+    let n = usize::from(digit.get());
+    let Some((q, e)) = x.round_sig(u32::from(digit.get()) + 1) else {
         return unrounded_text(x);
     };
     let digits = mantissa_text(if x.is_zero() { 0 } else { q }, n + 1);
@@ -325,9 +325,9 @@ fn sci(x: Real, n: Digit) -> String {
     with_exponent(&format!("{}{}.{}", sign(x), head, tail), &exponent_text(e))
 }
 
-fn eng(x: Real, n: Digit) -> String {
-    let n = usize::from(n.get());
-    let Some((q, e)) = x.round_sig(u32::try_from(n + 1).or_invariant(10)) else {
+fn eng(x: Real, digit: Digit) -> String {
+    let n = usize::from(digit.get());
+    let Some((q, e)) = x.round_sig(u32::from(digit.get()) + 1) else {
         return unrounded_text(x);
     };
     let eng_exp = 3 * e.div_euclid(3);

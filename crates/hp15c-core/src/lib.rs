@@ -953,7 +953,7 @@ impl Calculator {
     /// as its digit count too.
     fn set_notation(&mut self, notation: Notation) {
         let (Notation::Fix(n) | Notation::Sci(n) | Notation::Eng(n)) = notation;
-        self.digits = DigitCount::new(i8::try_from(n.get()).or_invariant(MAX_DIGITS));
+        self.digits = DigitCount::new(i8::from(n));
         self.notation = notation;
     }
 
@@ -1167,7 +1167,7 @@ impl Calculator {
                         .unwrap_or(MAX_DIGITS)
                 };
                 self.digits = DigitCount::new(signed);
-                let digits = Digit::new(u8::try_from(signed).unwrap_or(0)).or_invariant(Digit::D9);
+                let digits = Digit::saturating(u8::try_from(signed).unwrap_or(0));
                 self.notation = match kind {
                     FormatKind::Fix => Notation::Fix(digits),
                     FormatKind::Sci => Notation::Sci(digits),
