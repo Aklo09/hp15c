@@ -135,6 +135,8 @@ pub use op::{
 pub use program_text::{ProgramTextError, ProgramTextErrorKind};
 pub use stack::ImaginaryStack;
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use display::DigitCount;
 use entry::Entry;
 #[cfg(feature = "serde")]
@@ -204,7 +206,62 @@ pub struct Calculator {
     integrator: Option<IntegratorRun>,
     digits: DigitCount,
     end_after_pause: bool,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    internal_errors: InternalErrors,
 }
+
+/// The number of invariant fallbacks a [`Calculator`] has hit.
+///
+/// It is a diagnostic, not calculator state, so every two values compare equal: two
+/// calculators in the same state are equal whatever their counts. The count is atomic so
+/// that `&self` methods such as [`Calculator::display`] can record too.
+#[derive(Debug, Default)]
+struct InternalErrors(AtomicU32);
+
+impl InternalErrors {
+    fn get(&self) -> u32 {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    /// Adds `n`, stopping at `u32::MAX`.
+    fn add(&self, n: u32) {
+        if n == 0 {
+            return;
+        }
+        // Several threads can run `&self` methods of one calculator at once, so this
+        // must be an atomic read-modify-write.
+        let mut current = self.0.load(Ordering::Relaxed);
+        while let Err(seen) = self.0.compare_exchange_weak(
+            current,
+            current.saturating_add(n),
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            current = seen;
+        }
+    }
+
+    fn clear(&mut self) {
+        *self.0.get_mut() = 0;
+    }
+}
+
+impl Clone for InternalErrors {
+    fn clone(&self) -> Self {
+        InternalErrors(AtomicU32::new(self.get()))
+    }
+}
+
+impl PartialEq for InternalErrors {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+const _: fn() = || {
+    fn check<T: Send + Sync>() {}
+    check::<Calculator>();
+};
 
 /// The shape of [`Calculator`] before the shared register pool is checked.
 #[cfg(feature = "serde")]
@@ -325,6 +382,7 @@ impl TryFrom<CalculatorRepr> for Calculator {
             integrator: v.integrator,
             digits: v.digits,
             end_after_pause: v.end_after_pause,
+            internal_errors: InternalErrors::default(),
         })
     }
 }
@@ -378,6 +436,53 @@ impl Calculator {
         Calculator::default()
     }
 
+    /// How many times the emulator broke one of its own invariants and continued with a
+    /// fallback value, since this calculator was created, loaded or last reset with
+    /// [`Calculator::clear_internal_errors`].
+    ///
+    /// A non-zero count means a bug in the emulator, not a mistake by the user, and a
+    /// displayed or stored number may be wrong. A front end can show a warning or offer
+    /// to report it. The count is always 0 in debug builds, which panic at the first
+    /// broken invariant. The HP-15C has no such indicator, so the display does not show it.
+    /// The count covers fallbacks taken inside `Calculator` methods. Methods called
+    /// directly on a [`Real`] or from `hp15c_core::math` are not counted for any
+    /// calculator. The count is not part of the saved state: a loaded calculator starts
+    /// at 0.
+    pub fn internal_errors(&self) -> u32 {
+        self.internal_errors.get()
+    }
+
+    /// Sets [`Calculator::internal_errors`] back to 0.
+    pub fn clear_internal_errors(&mut self) {
+        self.internal_errors.clear();
+    }
+
+    /// Runs `f` and adds the invariant fallbacks it took on this thread to this
+    /// calculator's count.
+    ///
+    /// Public methods call this once, around a private implementation, so that a method
+    /// that calls another is counted once.
+    fn counting<R>(&self, f: impl FnOnce(&Self) -> R) -> R {
+        let before = invariant::fallback_count();
+        let result = f(self);
+        self.add_fallbacks_since(before);
+        result
+    }
+
+    /// Like [`Calculator::counting`], for a method that changes the calculator.
+    fn counting_mut<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let before = invariant::fallback_count();
+        let result = f(self);
+        self.add_fallbacks_since(before);
+        result
+    }
+
+    /// Adds the fallbacks taken on this thread since the counter read `before`.
+    fn add_fallbacks_since(&self, before: u32) {
+        self.internal_errors
+            .add(invariant::fallback_count().wrapping_sub(before));
+    }
+
     /// Presses a key.
     ///
     /// The overflow flag (flag 9) stays set, and the display keeps blinking, until `←`
@@ -397,6 +502,10 @@ impl Calculator {
     /// executed. Errors in the executed operation show as `Error N` and leave the stack
     /// and registers unchanged.
     pub fn press(&mut self, key: Key) {
+        self.counting_mut(|c| c.press_impl(key))
+    }
+
+    fn press_impl(&mut self, key: Key) {
         if self.run != RunState::Stopped {
             // A key halts a running or paused program and is otherwise ignored.
             self.stop();
@@ -444,13 +553,17 @@ impl Calculator {
 
     /// The current display.
     pub fn display(&self) -> Display {
+        self.counting(|c| c.display_impl())
+    }
+
+    fn display_impl(&self) -> Display {
         let mark = self.radix_mark;
         let text = if let Some(e) = self.error {
             format!("Error {}", e.number())
         } else if self.run == RunState::Running {
             "running".to_string()
         } else if self.show_memory {
-            self.memory_status().to_string()
+            self.memory_status_impl().to_string()
         } else if let Some(i) = self.stack.imaginary().filter(|_| self.show_imaginary) {
             mark.apply(display::format_real(i.x(), self.notation))
         } else if self.program_mode {
@@ -488,6 +601,10 @@ impl Calculator {
     /// on the real calculator. If X holds a matrix descriptor this is `"0000000000"`,
     /// like [`Calculator::x`].
     pub fn mantissa_digits(&self) -> String {
+        self.counting(|c| c.mantissa_digits_impl())
+    }
+
+    fn mantissa_digits_impl(&self) -> String {
         self.stack.x().digits()
     }
 
@@ -742,6 +859,10 @@ impl Calculator {
     /// assert_eq!(other.display().text, "25.0000");
     /// ```
     pub fn save_program(&self) -> String {
+        self.counting(|c| c.save_program_impl())
+    }
+
+    fn save_program_impl(&self) -> String {
         program_text::save(self.program.lines())
     }
 
@@ -760,6 +881,10 @@ impl Calculator {
     /// current data registers, the matrix elements and, in complex mode, the complex
     /// stack. Nothing changes in that case.
     pub fn load_program(&mut self, text: &str) -> Result<(), ProgramTextError> {
+        self.counting_mut(|c| c.load_program_impl(text))
+    }
+
+    fn load_program_impl(&mut self, text: &str) -> Result<(), ProgramTextError> {
         let lines = program_text::load(
             text,
             self.memory.highest(),
@@ -797,6 +922,10 @@ impl Calculator {
     /// assert_eq!(calc.memory_status().to_string(), "19 45  1-3");
     /// ```
     pub fn memory_status(&self) -> MemoryStatus {
+        self.counting(|c| c.memory_status_impl())
+    }
+
+    fn memory_status_impl(&self) -> MemoryStatus {
         let (dd, pp) = (self.memory.highest(), self.program.registers());
         let free = self
             .free_registers(dd, pp, self.flags.complex())
@@ -854,6 +983,10 @@ impl Calculator {
     /// assert_eq!(calc.display().text, "12,345.6700");
     /// ```
     pub fn swap_digit_separators(&mut self) {
+        self.counting_mut(|c| c.swap_digit_separators_impl())
+    }
+
+    fn swap_digit_separators_impl(&mut self) {
         self.end_entry();
         self.radix_mark = self.radix_mark.swapped();
     }
@@ -2275,5 +2408,97 @@ mod tests {
             after_matrix_error > 100,
             "only {after_matrix_error} in matrix walks"
         );
+    }
+
+    #[test]
+    fn fallbacks_are_counted_per_calculator() {
+        let _guard = crate::invariant::NoPanic::new();
+        let mut a = Calculator::new();
+        let b = Calculator::new();
+        assert_eq!(a.internal_errors(), 0);
+        a.counting_mut(|_| {
+            let _ = None::<u8>.or_invariant(0);
+            let _ = None::<u8>.or_invariant(0);
+        });
+        assert_eq!(a.internal_errors(), 2);
+        assert_eq!(b.internal_errors(), 0);
+        a.counting(|_| {
+            let _ = None::<u8>.or_invariant(0);
+        });
+        assert_eq!(a.internal_errors(), 3);
+        assert_eq!(b.internal_errors(), 0);
+    }
+
+    // Fallbacks cannot be forced through the public API, so this injects one and calls
+    // the private implementations.
+    #[test]
+    fn nested_private_calls_count_once() {
+        let _guard = crate::invariant::NoPanic::new();
+        let mut c = Calculator::new();
+        c.counting_mut(|c| {
+            let _ = None::<u8>.or_invariant(0);
+            c.press_impl(Key::ALL[0]);
+            let _ = c.display_impl();
+            let _ = c.memory_status_impl();
+        });
+        assert_eq!(c.internal_errors(), 1);
+        // The public methods add nothing when no fallback is taken.
+        c.press(Key::ALL[0]);
+        let _ = c.display();
+        assert_eq!(c.internal_errors(), 1);
+    }
+
+    #[test]
+    fn concurrent_adds_are_not_lost() {
+        let errors = InternalErrors::default();
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..5_000 {
+                        errors.add(0);
+                    }
+                });
+            }
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    for _ in 0..5_000 {
+                        errors.add(1);
+                    }
+                });
+            }
+        });
+        assert_eq!(errors.get(), 10_000);
+        errors.add(u32::MAX);
+        assert_eq!(errors.get(), u32::MAX);
+    }
+
+    #[test]
+    fn internal_errors_clear_clone_and_equality() {
+        let _guard = crate::invariant::NoPanic::new();
+        let mut c = Calculator::new();
+        c.counting(|_| {
+            let _ = None::<u8>.or_invariant(0);
+        });
+        let copy = c.clone();
+        assert_eq!(copy.internal_errors(), 1);
+        assert_eq!(copy, Calculator::new());
+        c.clear_internal_errors();
+        assert_eq!(c.internal_errors(), 0);
+        assert_eq!(copy.internal_errors(), 1);
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn internal_errors_are_not_saved() {
+        let _guard = crate::invariant::NoPanic::new();
+        let c = Calculator::new();
+        c.counting(|_| {
+            let _ = None::<u8>.or_invariant(0);
+        });
+        assert_eq!(c.internal_errors(), 1);
+        let json = serde_json::to_string(&c).unwrap();
+        assert!(!json.contains("internal_errors"));
+        let back: Calculator = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.internal_errors(), 0);
     }
 }

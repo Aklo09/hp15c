@@ -222,6 +222,10 @@ impl Calculator {
     /// assert_eq!(calc.display().text, "10.0000");
     /// ```
     pub fn step(&mut self, max_ops: usize) -> RunState {
+        self.counting_mut(|c| c.step_impl(max_ops))
+    }
+
+    fn step_impl(&mut self, max_ops: usize) -> RunState {
         if max_ops == 0 {
             return self.run;
         }
