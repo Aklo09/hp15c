@@ -1,0 +1,4 @@
+# Personal files that should not be committed. This file sits inside .claude/
+# so that it travels with the folder when the template is copied.
+agent-memory-local/
+settings.local.json

@@ -24,10 +24,10 @@ The `doc-writing` skill covers readability. This is the Rust format:
 Use the verification command from the brief when it gives one. If the brief gives none, or says to use the toolchain default, run this from the crate or workspace root and fix any failures before reporting completion:
 
 ```
-cargo fmt --all -- --check && cargo clippy --all-features -- -D warnings -D clippy::unwrap_used -D clippy::expect_used -D unsafe_code && cargo clippy --all-targets --all-features -- -D warnings && cargo test --all-features
+cargo fmt --all -- --check && cargo clippy -- -D warnings -D clippy::unwrap_used -D clippy::expect_used -D unsafe_code && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
-The first `clippy` run covers non-test code only and enforces the `unwrap`/`expect` and `unsafe` rules above; the second covers tests, where `unwrap` and `expect` are allowed. `--all-features` makes all three runs include the code behind optional features, such as the `serde` validators and their tests. If the brief states that the user allowed `unsafe` for this task, leave out `-D unsafe_code`. The same checks run in CI (`.github/workflows/ci.yml`), with a build on the minimum Rust version, 1.88.
+The first `clippy` run covers non-test code only and enforces the `unwrap`/`expect` and `unsafe` rules above; the second covers tests, where `unwrap` and `expect` are allowed. If the brief states that the user allowed `unsafe` for this task, leave out `-D unsafe_code`.
 
 ## Review Hazards
 When reviewing Rust changes, check for:

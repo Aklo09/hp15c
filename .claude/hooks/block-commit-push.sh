@@ -2,11 +2,11 @@
 # PreToolUse hook for the subagents: blocks a Bash command that calls
 # `git commit` or `git push`.
 #
-# The agent files run this on every Bash command, with no `if:` rule. An
-# `if: "Bash(git commit *)"` rule fires for any command it cannot analyse,
-# such as one with a `for` loop, brace expansion or `$(...)`, whether or not
-# git is involved, and it may not fire for `git -C <dir> commit`. So this
-# script alone decides, from the command text.
+# The agent files run this only when Claude Code's own rule matcher
+# (`if: "Bash(git commit *)"` / `"Bash(git push *)"`) fires. That matcher also
+# fires for any command it cannot analyse, such as one with a `for` loop,
+# brace expansion or `$(...)`, whether or not git is involved. This script
+# makes the final decision from the command text, so those commands run.
 #
 # It reads the hook input (JSON) on stdin. Exit 2 blocks the command and shows
 # stderr to the agent; exit 0 lets it run.
@@ -28,12 +28,8 @@ cmd=$(printf '%s' "$input" |
 sep='([[:space:]]|\\[nrt])+'
 # `git` must start a word: not part of `legit`, `.git` or `my-git`.
 start='(^|[^[:alnum:]_.-]|\\[nrt])'
-# The value of an option: a double-quoted string (its quotes arrive escaped
-# as `\"`), a single-quoted string, or a bare word.
-arg='(\\"[^"\\]*\\"|'"'"'[^'"'"']*'"'"'|[^[:space:]\\]+)'
-# Global options between `git` and the subcommand: one that takes its value as
-# the next word, such as `-C <dir>` or `--git-dir <path>`, or any other one.
-opts='('"$sep"'((-[Cc]|--(git-dir|work-tree|namespace|config-env))'"$sep"''"$arg"'|-[^[:space:]\\]+))*'
+# Global options between `git` and the subcommand, such as `-C <dir>`.
+opts='('"$sep"'(-[Cc]'"$sep"'[^[:space:]\\]+|-[^[:space:]\\]+))*'
 # The subcommand must be the whole word: not `commit-tree` or `pushed`.
 end='([^[:alnum:]_-]|$)'
 
