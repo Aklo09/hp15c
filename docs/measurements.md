@@ -1,6 +1,6 @@
 # Measurements on a real HP-15C
 
-Keystroke checks and their results, all run by the user on an original HP-15C (not the Limited Edition or Collector's Edition). They are the evidence for behavior that the Handbooks leave open. [decisions.md](decisions.md) says which rule each one settles, and the tests cite them. Results recorded in GitHub issues (#5, #11–#16) are not repeated here. [open-issues.md](open-issues.md) lists what is still unchecked.
+Keystroke checks and their results, all run by the user on an original HP-15C (not the Limited Edition or Collector's Edition). They are the evidence for behavior that the Handbooks leave open. [decisions.md](decisions.md) says which rule each one settles, and the tests cite them. Results recorded in GitHub issues (#5, #11–#16) are not repeated here. [open-issues.md](open-issues.md) lists what is still unchecked, and [checks-round3.md](checks-round3.md) has the third round of checks.
 
 ## How to run a check
 
@@ -409,7 +409,7 @@ In P/R mode press each of these and write down the line shown: `RCL Σ+`, `RCL R
 
 ## Not covered by a check
 
-These open questions need a long program, or an outcome the display does not show:
+These open questions need a long program, or an outcome the display does not show. Round 3 ([checks-round3.md](checks-round3.md)) found a way to check four of them: the pending returns after an edit (check 44), MEM and P/R ending digit entry (checks 37 and 38), the instruction sizes, read from MEM (check 45), and an ill-conditioned determinant (check 62).
 - SOLVE on the sunrise polynomial (AFH pp. 14–16, a 15-line program from 1000 and 1100);
 - the annuity program with i = 0 (AFH pp. 26–28, 108 lines);
 - which x SOLVE leaves when several samples tie;

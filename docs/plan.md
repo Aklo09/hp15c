@@ -1,6 +1,6 @@
 # HP-15C emulator: plan and status
 
-## Where things stand (2026-12-09)
+## Where things stand (2026-12-10)
 
 | Milestone | Status |
 |---|---|
@@ -10,7 +10,7 @@
 | 4. Complex numbers | Merged into `main` (PR #3) |
 | 5. Matrices | Merged into `main` (PR #4) |
 | 6. SOLVE and ∫ | Merged into `main` (PR #18) |
-| 7. Finishing the core library | Steps 1–3 and the hardware checklist merged into `main` (PR #19); step 6 (issues #20–#22) done. Both checklist rounds run and their differences fixed (steps 7 and 8); issue #7 done (step 4). Milestone complete |
+| 7. Finishing the core library | Steps 1–3 and the hardware checklist merged into `main` (PR #19); step 6 (issues #20–#22) done. Both checklist rounds run and their differences fixed (steps 7 and 8); issue #7 done (step 4); issues #25 and #26 done (step 9). Milestone complete. A third checklist round is drafted in `docs/checks-round3.md` |
 
 Milestone 7 steps, one at a time because each touches many files:
 1. **Digit separators** (Owner's Handbook p. 61): ON/. swaps the radix mark and the digit-group separator, so 12345.67 shows as `12,345.67` or `12.345,67`. The emulator does not model switching off, so a front end maps the key chord to a `Calculator` method. Done: `Calculator::swap_digit_separators` and `RadixMark`.
@@ -39,6 +39,10 @@ Milestone 7 steps, one at a time because each touches many files:
    - a key that does not fit after a prefix cancels it and then acts as itself.
 
    The rules inferred rather than measured are listed in `docs/open-issues.md`.
+9. **Issues #25 and #26,** for front ends. Done:
+   - #25: `Calculator::internal_errors` counts the invariant fallbacks a release build takes, and the `or_invariant` calls that only narrowed a value the types could express are gone;
+   - #26: `Calculator::pending` returns the instruction waiting for its argument and the argument keys typed so far.
+10. **Third checklist round,** drafted in `docs/checks-round3.md` (checks 35–64), from the open questions in `docs/open-issues.md` and the *unverified* choices in `docs/decisions.md`. Not run yet.
 
 Milestone 6 steps (Owner's Handbook Sections 13 and 14, pp. 180–204, and Appendices C–E; Advanced Functions Handbook Sections 1 and 2, pp. 10–55, and p. 63):
 1. **1, SOLVE:** the instruction (`f ÷ label`, keycode `42,10,n`, two bytes); running the user's function through the executor, with the stack filled with x before each call; the root search; the results in X, Y, Z and T; Error 8 from the keyboard and the skip in a program; the single-estimate rule; Error 7 for SOLVE inside SOLVE; Error 10 when 5 pool registers are not free; the pending returns it uses; R/S halting and resuming it; complex mode using the real stack only. Tested with the examples of Section 13 and Appendix D, in `tests/handbook_m6.rs`. Done: the search is in `math/solve.rs`, its driving in `exec.rs`.
