@@ -312,10 +312,11 @@ mod tests {
 
     #[test]
     fn factorial_next_to_a_pole() {
-        // x = −2.000000001, so z = x + 1 = −1 − 10⁻⁹.
-        // Γ(z) = π / (sin(πz) · Γ(1 − z)), with sin(πz) = −sin(−π·10⁻⁹) = π·10⁻⁹
-        // and Γ(1 − z) = Γ(2 + 10⁻⁹) = 1 + 10⁻⁹·ψ(2) = 1 + 0.42278433509·10⁻⁹.
-        // So Γ(z) = 10⁹ / 1.00000000042278 = 999 999 999.57722, which rounds to
+        // x = −2.000000001: the nearest integer is n = −2, at distance d = −10⁻⁹.
+        // x! = Γ(x + 1) = π / (sin(π(x + 1)) · Γ(−x)), with
+        // sin(π(x + 1)) = −(−1)ⁿ sin(πd) = −sin(−π·10⁻⁹) = π·10⁻⁹
+        // and Γ(−x) = Γ(2 + 10⁻⁹) = 1 + 10⁻⁹·ψ(2) = 1 + 0.42278433509·10⁻⁹.
+        // So x! = 10⁹ / 1.00000000042278 = 999 999 999.57722, which rounds to
         // 9.999999996E8.
         let x = Real::from_scaled(true, 2_000_000_001, -9);
         assert_eq!(factorial(x).unwrap().value.to_string(), "9.999999996E8");
