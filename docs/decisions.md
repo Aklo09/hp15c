@@ -39,7 +39,7 @@ Read this before changing number handling, stack behavior or display formatting.
 - **SCI 7–9** round to n+1 digits but show at most 6 decimals; the hidden digits are cut, not rounded again: 1.23456789 in SCI 9 shows `1.234567 00`. Checked on a real HP-15C.
 - **Rounding past E99:** when rounding a number to the display format would carry past 9.999999999E99, it is not rounded. The display shows the first seven mantissa digits, cut, and the exponent (9.99996E99 in FIX 4 shows `9.999960 99`, and an overflow shows `9.999999 99`), and RND leaves X unchanged. Measured in FIX 4 on a real HP-15C (issue #15), and in SCI 2 and ENG 2 on an original HP-15C (2026-12-09).
 - **RND** rounds to exactly what the display shows.
-- **Annunciators** for prefixes: only `f` and `g` light, and `f` stays lit inside an instruction such as `STO f`. HYP, HYP⁻¹ and an instruction waiting for its argument (STO, GTO, SOLVE and the others) light nothing, as on an original HP-15C (check 10, 2026-12-09). `Display` keeps it that way. Issue #26 proposes a separate accessor, so that a front end can show what is pending if it wants to.
+- **Annunciators** for prefixes: only `f` and `g` light, and `f` stays lit inside an instruction such as `STO f`. HYP, HYP⁻¹ and an instruction waiting for its argument (STO, GTO, SOLVE and the others) light nothing, as on an original HP-15C (check 10, 2026-12-09). `Display` keeps it that way. A front end that wants to show more can read `Calculator::pending()` (issue #26): the instruction waiting for its argument and the argument keys typed so far, such as `STO + .` or the digits of `GTO CHS`.
 
 ## Functions
 

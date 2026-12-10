@@ -7,6 +7,7 @@ use crate::op::{
     AngleMode, ArithOp, DyadicFn, ElementArg, FlagArg, FormatKind, Label, MatrixFn, MonadicFn, Op,
     RegArg, StatFn, Target, Test,
 };
+use crate::pending::Pending as PublicPending;
 
 /// The shift state shown by the `f` and `g` annunciators.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -211,6 +212,58 @@ impl Parser {
     /// The prefix awaiting its function key.
     pub fn prefix(&self) -> Prefix {
         self.prefix
+    }
+
+    /// The instruction waiting for its argument, in its public form.
+    pub fn pending(&self) -> Option<PublicPending> {
+        Some(match self.pending? {
+            Pending::Notation(kind) => PublicPending::Notation(kind),
+            Pending::Memory {
+                recall: false,
+                arith,
+                dot,
+            } => PublicPending::Store { arith, dot },
+            Pending::Memory {
+                recall: true,
+                arith,
+                dot,
+            } => PublicPending::Recall { arith, dot },
+            Pending::RowCol { recall: false } => PublicPending::StoreRowCol,
+            Pending::RowCol { recall: true } => PublicPending::RecallRowCol,
+            Pending::RclDim => PublicPending::RecallDim,
+            Pending::Dim => PublicPending::Dim,
+            Pending::MatrixOf { recall: false } => PublicPending::StoreMatrix,
+            Pending::MatrixOf { recall: true } => PublicPending::RecallMatrix,
+            Pending::MatrixFn => PublicPending::Matrix,
+            Pending::Result => PublicPending::Result,
+            Pending::Hyp { inverse: false } => PublicPending::Hyp,
+            Pending::Hyp { inverse: true } => PublicPending::HypInverse,
+            Pending::Target { gsb: false, dot } => PublicPending::Goto { dot },
+            Pending::Target { gsb: true, dot } => PublicPending::Gosub { dot },
+            Pending::Line(line) => PublicPending::GotoLine {
+                digits: line.digits,
+                value: line.value,
+            },
+            Pending::Label { dot } => PublicPending::Label { dot },
+            Pending::Solve { dot } => PublicPending::Solve { dot },
+            Pending::Integrate { dot } => PublicPending::Integrate { dot },
+            Pending::Test => PublicPending::Test,
+            Pending::Flag(FlagKind::Set) => PublicPending::SetFlag,
+            Pending::Flag(FlagKind::Clear) => PublicPending::ClearFlag,
+            Pending::Flag(FlagKind::Test) => PublicPending::IsFlagSet,
+            Pending::Register {
+                kind: RegisterKind::Exchange,
+                dot,
+            } => PublicPending::Exchange { dot },
+            Pending::Register {
+                kind: RegisterKind::Dse,
+                dot,
+            } => PublicPending::Dse { dot },
+            Pending::Register {
+                kind: RegisterKind::Isg,
+                dot,
+            } => PublicPending::Isg { dot },
+        })
     }
 
     /// Whether no prefix or argument is pending.
