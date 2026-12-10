@@ -12,7 +12,11 @@
       "Bash(cargo build *)",
       "Bash(cargo test *)",
       "Bash(cargo run *)",
-      "Bash(cargo doc *)"
+      "Bash(cargo doc *)",
+      "Bash(swift format *)",
+      "Bash(swift build *)",
+      "Bash(swift test *)",
+      "Bash(swift run *)"
     ]
   }
 }
