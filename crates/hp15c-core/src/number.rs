@@ -139,7 +139,7 @@ fn product_sum(a: Real, b: Real, c: Real, d: Real) -> (bool, u128, i32) {
         return p;
     }
     let (hi, lo) = if p.2 >= q.2 { (p, q) } else { (q, p) };
-    let shift = u32::try_from(hi.2 - lo.2).or_invariant(u32::MAX);
+    let shift = hi.2.abs_diff(lo.2);
     let opposite = hi.0 != lo.0;
     let (base, hi_mag, lo_mag) = if shift <= 18 {
         (lo.2, hi.1 * pow10(shift), lo.1)
@@ -469,8 +469,7 @@ impl Real {
         } else {
             (other, self)
         };
-        let diff = u32::try_from(i32::from(big.exponent) - i32::from(small.exponent))
-            .or_invariant(u32::MAX);
+        let diff = u32::from(big.exponent.abs_diff(small.exponent));
         if diff > 25 {
             // `small` is far below half a unit in the last place of `big`.
             return done(big);

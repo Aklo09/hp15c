@@ -110,7 +110,7 @@ pub(crate) fn load(
     for (index, raw) in text.lines().enumerate() {
         let line = index + 1;
         let fail = |kind| ProgramTextError { line, kind };
-        let code = raw.split('#').next().or_invariant("").trim();
+        let code = raw.split_once('#').map_or(raw, |(code, _)| code).trim();
         if code.is_empty() {
             continue;
         }
