@@ -17,35 +17,41 @@ Each check has three parts:
 `.0000012345 EEX`. Write down the display.
 - **Question:** how many digits show before the exponent when zeros follow the point.
 - **Emulator before:** `0.000001 00`.
-- **Measured:**
+- **Measured:** `0.000001 00`
+- **Note:** Pressing `.` it shows `0.`, then pressing a `0` it shows `0.0`. It never shows `.0`
+    Since it has only a 10 digit display the last `5` is not registered
+    Pressing exactly `.0000012345 EEX ENTER` it shows `1.2340  -06` and the mantissa is `1234000000`
 - **Outcome:**
 
 #### 36. EEX with a zero mantissa
 `0 EEX`, then `5`, then `ENTER`. Write down the display after each of the three.
 - **Question:** whether EEX is accepted after a mantissa of 0.
 - **Emulator before:** `0.       00`, `0.       05`, `0.0000`.
-- **Measured:**
+- **Measured:** `1       00`, `1       05`, `100,000.0000`
 - **Outcome:**
 
 #### 37. Does MEM end digit entry?
 `1 2`, hold `g MEM` and release it, then `3`, then `+`. Write down the MEM display, then the display after `3` and after `+`.
 - **Question:** whether MEM ends the entry of 12, so that 3 starts a new number.
 - **Emulator before:** `19 46  0-0`, `3.`, `15.0000`.
-- **Measured:**
+- **Measured:** `19 46  0-0`, `3`,  `15.0000`
+- **Note:** after pressing `3` there is no dot on display
 - **Outcome:**
 
 #### 38. Does P/R end digit entry?
 `1 2`, `g P/R`, `g P/R`, then `3`, then `+`. Write down the display after the second `g P/R`, after `3` and after `+`.
 - **Question:** whether going to P/R mode and back ends the entry of 12.
 - **Emulator before:** `12.0000`, `3.`, `15.0000`.
-- **Measured:**
+- **Measured:** `12.0000`, `3`, `15.0000`
+- **Note:** again `3` without dot
 - **Outcome:**
 
 #### 39. MEM with a one-digit `uu`
 `5 6 f DIM (i)`, then hold `g MEM`. Write down the display exactly, counting the spaces, and whether the `9` is in the first or the second of its two positions.
 - **Question:** whether a one-digit `uu` is right-aligned like `dd` (check 11b).
 - **Emulator before:** `56  9  0-0`, with the 9 in the second position.
-- **Measured:**
+- **Measured:** `56  9  0-0`
+- **Note:** "56 two spaces 9 two spaces 0-0"
 - **Outcome:**
 
 #### 40. Program lines with a `.n` register
@@ -53,7 +59,8 @@ In P/R mode: `STO . 3`, then `STO + . 3`. Write down the line shown after each, 
 Then swap the digit separators: press `g P/R` to leave P/R mode, turn the calculator off, hold ON, press `.`, release ON. Press `g P/R`, then `GTO CHS 0 0 1`, and write down the line. Press `SST` and write down the line. Swap the separators back the same way.
 - **Question:** the layout of a decimal register in two and three fields, normal and swapped.
 - **Emulator before:** `001- 44  .3`, `002-44,40, .3`; swapped `001- 44  ,3`, `002-44.40. ,3`.
-- **Measured:**
+- **Measured:** `001-  44 .3`, `002-44,40, 3`; swapped `001-  44 ,3`, `002-44.40. 3`
+- **Note:** mismatches in spaces and dots
 - **Outcome:**
 
 ## A key that does not fit an instruction
@@ -62,21 +69,21 @@ Then swap the digit separators: press `g P/R` to leave P/R mode, turn the calcul
 In P/R mode: `GTO f SIN`. Write down the line shown.
 - **Question:** whether the SIN cancels GTO and is recorded, as it is without the `f` (check 31b).
 - **Emulator before:** `001-    23`.
-- **Measured:**
+- **Measured:** `000-`
 - **Outcome:**
 
 #### 42. A second `.` after STO
 `5 STO . .`, then `2`, then `ENTER`. Write down the display after each of the three.
 - **Question:** whether the second `.` cancels STO and continues the entry of 5.
 - **Emulator before:** `5.`, `5.2`, `5.2000`.
-- **Measured:**
+- **Measured:** `5.`, `5.2`, `5.2000`
 - **Outcome:**
 
 #### 43. GTO followed by R/S
 In P/R mode: `f LBL A`, `7`, `g RTN`. Then `g RTN` (back to line 000), `GTO R/S`. Write down the display.
 - **Question:** whether R/S cancels GTO and then starts the program.
 - **Emulator before:** `7.0000`.
-- **Measured:**
+- **Measured:** `005-    31`
 - **Outcome:**
 
 ## Programming
@@ -87,7 +94,7 @@ In P/R mode: `f LBL A`, `GSB 1`, `9`, `g RTN`, `f LBL 1`, `1`, `R/S`, `2`, `g RT
 2. Reset and key in the program again. With an edit: `f A`, `g P/R` and write down the line, `ENTER` (this inserts a line), `g BST` (back to the line written down), `g P/R`, `R/S`. Write down the display.
 - **Question:** whether the inserted line clears the pending return, so that the program ends at `2` and never reaches `9`.
 - **Emulator before:** without the edit `008-     2`, then `9.0000`; with the edit `008-     2`, then `2.0000` (the edit clears it).
-- **Measured:**
+- **Measured:** without the edit `008-     2`, then `9.0000`; with the edit `008-     2`, then `2.0000`
 - **Outcome:**
 
 #### 45. Instruction sizes
@@ -97,19 +104,19 @@ For the USER form, press `f USER` before `g P/R`, and `f USER` again after the r
 
 | Instruction | Keys in P/R mode | Emulator line | Emulator MEM | Measured MEM |
 |---|---|---|---|---|
-| LBL .1 | `f LBL . 1` | `001-42,21, .1` | `1-5` | |
-| GTO .1 | `GTO . 1` | `001- 22  .1` | `1-5` | |
-| GSB .1 | `GSB . 1` | `001- 32  .1` | `1-6` | |
-| SF 1 | `g SF 1` | `001-43, 4, 1` | `1-5` | |
-| FIX 4 | `f FIX 4` | `001-42, 7, 4` | `1-5` | |
-| x⇄ 2 | `f x⇄ 2` | `001-42, 4, 2` | `1-5` | |
-| x⇄ 1 | `f x⇄ 1` | `001-42, 4, 1` | `1-6` | |
-| STO + 1 | `STO + 1` | `001-44,40, 1` | `1-5` | |
-| MATRIX 1 | `f MATRIX 1` | `001-42,16, 1` | `1-5` | |
-| STO MATRIX A | `STO MATRIX A` | `001-44,16,11` | `1-5` | |
-| STO g (i) | `STO g (i)` | `001-44,43,24` | `1-5` | |
-| STO A, USER form | `STO A` in USER mode | `001u 44 11` | `1-5` | |
-| STO A | `STO A` | `001- 44 11` | `1-6` | |
+| LBL .1 | `f LBL . 1` | `001-42,21, .1` | `1-5` | `1-5` |
+| GTO .1 | `GTO . 1` | `001- 22  .1` | `1-5` | `1-5` |
+| GSB .1 | `GSB . 1` | `001- 32  .1` | `1-6` | `1-5` |
+| SF 1 | `g SF 1` | `001-43, 4, 1` | `1-5` | `1-5` |
+| FIX 4 | `f FIX 4` | `001-42, 7, 4` | `1-5` | `1-5` |
+| x⇄ 2 | `f x⇄ 2` | `001-42, 4, 2` | `1-5` | `1-5` |
+| x⇄ 1 | `f x⇄ 1` | `001-42, 4, 1` | `1-6` | `1-6` |
+| STO + 1 | `STO + 1` | `001-44,40, 1` | `1-5` | `1-5` |
+| MATRIX 1 | `f MATRIX 1` | `001-42,16, 1` | `1-5` | `1-5` |
+| STO MATRIX A | `STO MATRIX A` | `001-44,16,11` | `1-5` | `1-5` |
+| STO g (i) | `STO g (i)` | `001-44,43,24` | `1-5` | `1-5` |
+| STO A, USER form | `STO A` in USER mode | `001u 44 11` | `1-5` | `1-5` |
+| STO A | `STO A` | `001- 44 11` | `1-6` | `1-6` |
 
 - **Question:** the two-byte instructions of Appendix C (p. 218), and whether GSB .n, which the list leaves out, is one byte.
 - **Outcome:**
@@ -120,7 +127,7 @@ For the USER form, press `f USER` before `g P/R`, and `f USER` again after the r
 `3 ENTER 4 Σ+`, `7 √x`, `RCL Σ+`, `g LSTx`. Write down the display after `√x`, after `RCL Σ+` and after `g LSTx`.
 - **Question:** whether RCL Σ+ leaves LASTx alone (7 if it does).
 - **Emulator before:** `2.6458`, `4.0000`, `7.0000`.
-- **Measured:**
+- **Measured:** 
 - **Outcome:**
 
 #### 47. RCL Σ+ with a matrix descriptor in R3 or R5
