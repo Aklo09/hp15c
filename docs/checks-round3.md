@@ -127,14 +127,14 @@ For the USER form, press `f USER` before `g P/R`, and `f USER` again after the r
 `3 ENTER 4 Σ+`, `7 √x`, `RCL Σ+`, `g LSTx`. Write down the display after `√x`, after `RCL Σ+` and after `g LSTx`.
 - **Question:** whether RCL Σ+ leaves LASTx alone (7 if it does).
 - **Emulator before:** `2.6458`, `4.0000`, `7.0000`.
-- **Measured:** 
+- **Measured:**  `2.6458`, `4.0000`, `7.0000`
 - **Outcome:**
 
 #### 47. RCL Σ+ with a matrix descriptor in R3 or R5
 `2 ENTER 2 f DIM A`, `RCL MATRIX A`, `STO 3`, `RCL Σ+`. Write down the display. Reset, then the same with `STO 5` in place of `STO 3`.
 - **Question:** which error, if any.
 - **Emulator before:** `Error 1` both times.
-- **Measured:**
+- **Measured:** `Error 1` both times
 - **Outcome:**
 
 ## Complex mode
@@ -142,7 +142,7 @@ For the USER form, press `f USER` before `g P/R`, and `f USER` again after the r
 #### 48. (i) outside Complex mode
 `5`, hold `f (i)`. Write down the display.
 - **Emulator before:** `Error 3`.
-- **Measured:**
+- **Measured:** `Error 3`
 - **Outcome:**
 
 #### 49. Real arguments in Complex mode
@@ -150,13 +150,13 @@ For the USER form, press `f USER` before `g P/R`, and `f USER` again after the r
 
 | Keys | Emulator: X | Emulator: imaginary X | Measured |
 |---|---|---|---|
-| `5 CHS √x` | `0.0000` | `2.2361` | |
-| `1 CHS g LN` | `0.0000` | `3.1416` | |
-| `0 g LN` | `Error 0` | | |
-| `0 ENTER 2 CHS yˣ` | `Error 0` | | |
-| `0 ENTER 2 yˣ` | `0.0000` | | |
-| `2 ENTER 3 yˣ`, and the 10 digits | `8.0000`, `8000000000` | | |
-| `2.404 g SIN⁻¹` | `1.5708` | `-1.5239` | |
+| `5 CHS √x` | `0.0000` | `2.2361` | Re: `0.0000`, Im: `2.2361`|
+| `1 CHS g LN` | `0.0000` | `3.1416` | Re: `0.0000`, Im: `3.1416`|
+| `0 g LN` | `Error 0` | | `Error 0`|
+| `0 ENTER 2 CHS yˣ` | `Error 0` | | `Error 0`|
+| `0 ENTER 2 yˣ` | `0.0000` | | `0.0000`|
+| `2 ENTER 3 yˣ`, and the 10 digits | `8.0000`, `8000000000` | | `8.0000`, `8000000000`|
+| `2.404 g SIN⁻¹` | `1.5708` | `-1.5239` | Re: `1.5708`, Im: `-1.5239|
 
 - **Question:** whether a real argument outside the real function's domain gives the complex value, and whether 2³ is exactly 8.
 - **Outcome:**
@@ -165,14 +165,14 @@ For the USER form, press `f USER` before `g P/R`, and `f USER` again after the r
 `1 ENTER 2 Σ+`, `3 ENTER 4 Σ+`, `5 ENTER 6 f I`, `g CLx`, `g x̄`. Write down X and its imaginary part. Then `x⇄y`, and write down both again.
 - **Question:** which imaginary parts x̄ leaves after CLx.
 - **Emulator before:** `3.0000` with imaginary `6.0000`, then `2.0000` with imaginary `6.0000`.
-- **Measured:**
+- **Measured:** Re: `3.0000` Im: `6.0000`, Re: `2.0000` Im: `6.0000`
 - **Outcome:**
 
 #### 51. CLEAR Σ in Complex mode
 `1 ENTER 2 Σ+`, `5 ENTER 6 f I`, `f CLEAR Σ`. Write down X and its imaginary part. Then `x⇄y`, and write down both again.
 - **Question:** whether CLEAR Σ zeroes the imaginary stack too.
 - **Emulator before:** `0.0000` with imaginary `0.0000`, twice.
-- **Measured:**
+- **Measured:** Re: `0.0000` Im: `6.0000`, then Re: `0.0000` Im: `0.0000`
 - **Outcome:**
 
 ## Matrices
@@ -186,14 +186,14 @@ For the USER form, press `f USER` before `g P/R`, and `f USER` again after the r
 
 Write down the display after each.
 - **Emulator before:** `Error 3` each time.
-- **Measured:**
+- **Measured:**`Error 3` each time
 - **Outcome:**
 
 #### 53. USER-mode STO (i) with a number in I
 `5 STO I`, `1 STO 0`, `STO 1`, `f USER`, `7 STO (i)`, `f USER`. Then `RCL 5`, `RCL 0`, `RCL 1`, writing down each.
 - **Question:** whether STO (i) in USER mode acts on R5 without moving R0 and R1 on.
 - **Emulator before:** `7.0000`, `1.0000`, `1.0000`.
-- **Measured:**
+- **Measured:** `7.0000`, `1.0000`, `1.0000`
 - **Outcome:**
 
 #### 54. STO g (i) and RCL g (i) with a descriptor
@@ -205,6 +205,9 @@ Write down the display after each.
 Write down the display after each.
 - **Emulator before:** `Error 1` each time.
 - **Measured:**
+  1. `A     2. 2`
+  2. `7.0000`
+  3. `7.0000`
 - **Outcome:**
 
 #### 55. x=y with a descriptor and a number
@@ -212,7 +215,7 @@ In P/R mode: `f LBL 1`, `g TEST 5`, `g RTN`, `9`, `g RTN`. When the test is true
 Then `0 ENTER`, `RCL MATRIX A`, `GSB 1`. Write down the display. Then `RCL MATRIX A`, `ENTER`, `GSB 1`, and write down the display.
 - **Question:** whether a descriptor ever equals a number (the second run compares A with A).
 - **Emulator before:** `9.0000`, then `A     0   0`.
-- **Measured:**
+- **Measured:**`9.0000`, then `A     0   0`
 - **Outcome:**
 
 #### 56. 0×0 matrices
@@ -225,12 +228,15 @@ Write down the display after each.
 - **Question:** whether every 0×0 argument is Error 11.
 - **Emulator before:** `Error 11` each time.
 - **Measured:**
+  1. `C     0. 0`
+  2. `C     0. 0`
+  3. `1.0000`
 - **Outcome:**
 
 #### 57. Zero divided by a matrix
 `2 ENTER 2 f DIM A`, `0 STO MATRIX A`, `2 ENTER 1 ENTER 1 STO g A`, `4 ENTER 2 ENTER 2 STO g A`, `f RESULT B`, `0`, `RCL MATRIX A`, `÷`. Write down the display. Then `1 ENTER 1 RCL g B` and `2 ENTER 2 RCL g B`, writing down each.
 - **Emulator before:** `b     2   2`, `0.0000`, `0.0000`.
-- **Measured:**
+- **Measured:** `b     2  2`, `0.0000`, `0.0000`
 - **Outcome:**
 
 #### 58. A matrix divided by itself
@@ -238,7 +244,7 @@ Matrix A as rows (1, 2) and (3, 4): `2 ENTER 2 f DIM A`, `f MATRIX 1`, `f USER`,
 Then `f RESULT B`, `RCL MATRIX A`, `ENTER`, `÷`. Write down the display. Then the four elements of B: `1 ENTER 1 RCL g B`, `1 ENTER 2 RCL g B`, `2 ENTER 1 RCL g B`, `2 ENTER 2 RCL g B`, holding `f CLEAR PREFIX` for the 10 digits of any that is not exactly 0 or 1. Then `RCL MATRIX A`, and write down the display.
 - **Question:** whether B is the identity and A then holds its LU form (`A--`).
 - **Emulator before:** `b     2   2`; `1.0000`, `0.0000`, `1.5000  -10`, `1.0000`; `A--   2   2`.
-- **Measured:**
+- **Measured:** (not measured, istructions not clear)
 - **Outcome:**
 
 #### 59. Pivoting on a tie
@@ -246,13 +252,13 @@ Matrix A as rows (1, 2) and (1, 3): the first line of check 58, storing `1`, `2`
 Reset and repeat with rows (1, 2) and (3, 4).
 - **Question:** which row becomes the pivot when both rows have the same first element. B holds the LU form, so its elements show which row was taken: with rows (1, 2) and (3, 4) the emulator takes row 2. The real calculator may code the row interchanges into the elements differently.
 - **Emulator before:** rows (1, 2), (1, 3): `1.0000`; B `1.0000`, `2.0000`, `1.0000`, `1.0000`. Rows (1, 2), (3, 4): `-2.0000`; B `3.0000`, `4.0000`, `0.3333`, `0.6667`.
-- **Measured:**
+- **Measured:** (not measured, istructions not clear)
 - **Outcome:**
 
 #### 60. A 0 on the diagonal of an LU form
 Matrix A as rows (1, 2) and (3, 4): the first line of check 58. Then `f RESULT B`, `RCL MATRIX A`, `f MATRIX 9` (B now holds the LU form). `0 ENTER 2 ENTER 2 STO g B`. Then `RCL MATRIX B`, `1/x`, and write down the display. Press `←`, then `RCL MATRIX B`, `f MATRIX 9`, and write down the display.
 - **Emulator before:** `Error 0`, then `0.0000`.
-- **Measured:**
+- **Measured:** (not measured, istructions not clear)
 - **Outcome:**
 
 #### 61. Which element sets a zero pivot
@@ -260,7 +266,7 @@ Matrix A as rows (50, 2) and (50, 2): the first line of check 58, storing `50`, 
 Reset and repeat with rows (2, 50) and (2, 50).
 - **Question:** check 26b found that a zero pivot becomes 10⁻¹⁰ times the power of ten of the largest element, but all elements were equal there. In the first matrix the zero pivot is in column 2, whose largest element is 2, while the matrix's largest is 50: the determinant is 5E−9 if the column sets the power of ten, and 5E−8 if the whole matrix does.
 - **Emulator before:** `5.0000  -09` (`5000000000`), then `2.0000  -09` (`2000000000`).
-- **Measured:**
+- **Measured:** (not measured, istructions not clear)
 - **Outcome:**
 
 #### 62. An ill-conditioned matrix, digit by digit
@@ -268,7 +274,7 @@ The 3×3 Hilbert matrix, whose element in row i, column j is 1/(i + j − 1): `3
 Then `f RESULT B`, `RCL MATRIX A`, `f MATRIX 9`, and write down the 10 digits of the determinant (exactly 1/2160 = 4.6296296296…E−4). Then `RCL MATRIX A`, `1/x` (B is the inverse), and write down the 10 digits of B(1, 1), B(2, 2) and B(3, 3) with `RCL g B` (exactly 9, 192 and 180).
 - **Question:** the emulator sums exactly, which may be more precise than the calculator.
 - **Emulator before:** determinant `4629629590`; B(1, 1) `9000000061`, B(2, 2) `1920000017`, B(3, 3) `1800000015`.
-- **Measured:**
+- **Measured:** (not measured, istructions not clear)
 - **Outcome:**
 
 ## ∫
@@ -278,7 +284,7 @@ In P/R mode: `f LBL 0`, `g F? 1`, `g RTN`, `g SF 1`, `0`, `1/x`, `g RTN`. The fu
 Then `0 ENTER 1 f ∫ 0`. Write down the display. Then `←`, `1`, `R/S`, and write down the display. Then `x⇄y`, and write down the display.
 - **Question:** whether R/S goes on with the ∫, as it does with a SOLVE (check 28b). If the ∫ was abandoned, R/S shows `1.0000` (1/1) and stops.
 - **Emulator before:** `Error 0`, then `0.5001`, then `0.0001` (the ∫ goes on).
-- **Measured:**
+- **Measured:** `Error 0`,  the fuction does not terminate after several minutes
 - **Outcome:**
 
 #### 64. The stopping rule for small and large integrals
@@ -286,7 +292,8 @@ In P/R mode: `f LBL 5`, `1`, `STO + 0`, `R↓`, `eˣ`, `EEX 3 CHS`, `×`, `g RTN
 Reset and repeat with `EEX 2 0` in place of `EEX 3 CHS` (10²⁰·eˣ).
 - **Question:** check 33 found 63 samples for 10⁵·eˣ. This checks the stopping rule far from that magnitude.
 - **Emulator before:** `1.718281-03`, `1.000000-12`, `6.300000 01`; then `1.718281 20`, `1.000000 11`, `6.300000 01`.
-- **Measured:**
+- **Measured:** `1.718281-03`, `1.000000-12`, `6.300000 01`;
+    then `1.718281 20`, `1.000000 11`, `6.300000 01`
 - **Outcome:**
 
 ## Not covered
