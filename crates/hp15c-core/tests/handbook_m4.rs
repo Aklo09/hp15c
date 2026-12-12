@@ -7,7 +7,7 @@
 
 mod common;
 
-use common::{assert_display, assert_stack, key_in_program, run_to_stop};
+use common::{assert_display, assert_stack, key_in_program, reg, run_to_stop};
 use hp15c_core::{Calculator, ProgramTextErrorKind, RunState};
 
 /// Asserts the real stack and the imaginary stack, each as `[x, y, z, t]`.
@@ -53,11 +53,11 @@ fn enter_two_complex_numbers() {
     assert!(!c.display().annunciators.complex);
 
     // 2 lifts the real stack; there is no imaginary stack yet.
-    assert_display(&mut c, "2", "2.");
+    assert_display(&mut c, "2", "2");
     assert_stack(&c, [2.0, 6.0, 7.0, 8.0]);
     assert_display(&mut c, "ENTER", "2.0000");
     assert_stack(&c, [2.0, 2.0, 6.0, 7.0]);
-    assert_display(&mut c, "3", "3.");
+    assert_display(&mut c, "3", "3");
     assert_stack(&c, [3.0, 2.0, 6.0, 7.0]);
     assert!(!c.is_complex_mode());
 
@@ -73,13 +73,7 @@ fn enter_two_complex_numbers() {
     assert!(c.display().annunciators.complex);
 
     // Keying in the second number lifts both stacks and puts a zero in imaginary X.
-    step(
-        &mut c,
-        "4",
-        "4.",
-        [4.0, 2.0, 6.0, 7.0],
-        [0.0, 3.0, 0.0, 0.0],
-    );
+    step(&mut c, "4", "4", [4.0, 2.0, 6.0, 7.0], [0.0, 3.0, 0.0, 0.0]);
     step(
         &mut c,
         "ENTER",
@@ -87,13 +81,7 @@ fn enter_two_complex_numbers() {
         [4.0, 4.0, 2.0, 6.0],
         [0.0, 0.0, 3.0, 0.0],
     );
-    step(
-        &mut c,
-        "5",
-        "5.",
-        [5.0, 4.0, 2.0, 6.0],
-        [0.0, 0.0, 3.0, 0.0],
-    );
+    step(&mut c, "5", "5", [5.0, 4.0, 2.0, 6.0], [0.0, 0.0, 3.0, 0.0]);
     step(
         &mut c,
         "f TAN",
@@ -127,13 +115,7 @@ fn clearing_real_x() {
         [8.0, 0.0, 4.0, 4.0],
     );
     // 7 overwrites the cleared value and leaves imaginary X alone: 7 + 8i.
-    step(
-        &mut c,
-        "7",
-        "7.",
-        [7.0, 6.0, 3.0, 3.0],
-        [8.0, 0.0, 4.0, 4.0],
-    );
+    step(&mut c, "7", "7", [7.0, 6.0, 3.0, 3.0], [8.0, 0.0, 4.0, 4.0]);
 
     // CLx (g ←) does the same.
     let mut c = six_plus_eight_i();
@@ -144,13 +126,7 @@ fn clearing_real_x() {
         [0.0, 6.0, 3.0, 3.0],
         [8.0, 0.0, 4.0, 4.0],
     );
-    step(
-        &mut c,
-        "7",
-        "7.",
-        [7.0, 6.0, 3.0, 3.0],
-        [8.0, 0.0, 4.0, 4.0],
-    );
+    step(&mut c, "7", "7", [7.0, 6.0, 3.0, 3.0], [8.0, 0.0, 4.0, 4.0]);
 
     // After ENTER the next number zeroes imaginary X again, so replacing the real part
     // by zero keeps the imaginary part.
@@ -183,7 +159,7 @@ fn clearing_imaginary_x() {
     step(
         &mut c,
         "5",
-        "5.",
+        "5",
         [5.0, 0.0, 0.0, 0.0],
         [-1.0, 0.0, 0.0, 0.0],
     );
@@ -211,13 +187,7 @@ fn clearing_imaginary_x() {
         [4.0, 4.0, 0.0, 0.0],
         [5.0, 5.0, 0.0, 0.0],
     );
-    step(
-        &mut c,
-        "7",
-        "7.",
-        [7.0, 4.0, 0.0, 0.0],
-        [0.0, 5.0, 0.0, 0.0],
-    );
+    step(&mut c, "7", "7", [7.0, 4.0, 0.0, 0.0], [0.0, 5.0, 0.0, 0.0]);
     step(
         &mut c,
         "f TAN",
@@ -241,13 +211,7 @@ fn enter_with_backspace_and_swap() {
         [0.0, 0.0, 0.0, 0.0],
         [7.0, 0.0, 0.0, 0.0],
     );
-    step(
-        &mut c,
-        "8",
-        "8.",
-        [8.0, 0.0, 0.0, 0.0],
-        [7.0, 0.0, 0.0, 0.0],
-    );
+    step(&mut c, "8", "8", [8.0, 0.0, 0.0, 0.0], [7.0, 0.0, 0.0, 0.0]);
     step(
         &mut c,
         "f -",
@@ -263,13 +227,7 @@ fn enter_with_backspace_and_swap() {
         [8.0, 0.0, 0.0, 0.0],
     );
     // Digit entry is not terminated: 9 + 8i is in X and the rest of the stack is as it was.
-    step(
-        &mut c,
-        "9",
-        "9.",
-        [9.0, 0.0, 0.0, 0.0],
-        [8.0, 0.0, 0.0, 0.0],
-    );
+    step(&mut c, "9", "9", [9.0, 0.0, 0.0, 0.0], [8.0, 0.0, 0.0, 0.0]);
     // f (i) ends digit entry and shows the imaginary part.
     assert_display(&mut c, "f COS", "8.0000");
     assert_stacks(&c, [9.0, 0.0, 0.0, 0.0], [8.0, 0.0, 0.0, 0.0]);
@@ -288,7 +246,7 @@ fn enter_real_and_pure_imaginary() {
     step(
         &mut c,
         "4",
-        "4.",
+        "4",
         [4.0, 17.0, 5.0, 3.0],
         [0.0, 144.0, 6.0, 4.0],
     );
@@ -304,7 +262,7 @@ fn enter_real_and_pure_imaginary() {
     step(
         &mut c,
         "1 0",
-        "10.",
+        "10",
         [10.0, 4.0, 17.0, 5.0],
         [0.0, 0.0, 144.0, 6.0],
     );
@@ -486,17 +444,21 @@ fn two_number_function_drops_both_stacks() {
     assert_eq!(c.imaginary_stack().unwrap().last_x().to_f64(), 4.0);
 }
 
-/// CLEAR Σ zeroes both stacks in complex mode.
+/// Check 51 in docs/checks-round3.md, measured on an original HP-15C (2026-12-12): in
+/// complex mode CLEAR Σ zeroes the real X, Y, Z and T and leaves the imaginary stack alone.
 #[test]
-fn clear_sigma_zeroes_both_stacks() {
-    let mut c = six_plus_eight_i();
-    step(
-        &mut c,
-        "f GSB",
-        "0.0000",
-        [0.0, 0.0, 0.0, 0.0],
-        [0.0, 0.0, 0.0, 0.0],
-    );
+fn clear_sigma_leaves_the_imaginary_stack() {
+    let mut c = Calculator::new();
+    c.press_keys("1 ENTER 2 S+ 5 ENTER 6 f TAN").unwrap();
+    c.press_keys("f GSB").unwrap();
+    assert_parts(&mut c, "0.0000", "6.0000");
+    assert_stacks(&c, [0.0, 0.0, 0.0, 0.0], [6.0, 0.0, 0.0, 0.0]);
+    c.press_keys("x<>y").unwrap();
+    assert_parts(&mut c, "0.0000", "0.0000");
+    // The sums are cleared too.
+    for r in 2..=7 {
+        assert_eq!(reg(&c, r, false), 0.0);
+    }
 }
 
 /// SF 8 and CF 8 switch complex mode, and CF 8 discards the imaginary stack.
@@ -620,15 +582,15 @@ fn show_imaginary_gives_way_to_the_next_key() {
     assert_display(&mut c, "f COS", "4.00");
 
     // A digit key after (i) starts a new number.
-    assert_display(&mut c, "7", "7.");
+    assert_display(&mut c, "7", "7");
     // (i) ends digit entry and shows imaginary X, which the new number zeroed.
     assert_display(&mut c, "f COS", "0.00");
     // The next digit starts a new number rather than extending 7, and lift is enabled.
-    assert_display(&mut c, "5", "5.");
+    assert_display(&mut c, "5", "5");
     assert_eq!(c.y().to_f64(), 7.0);
     // (i) leaves stack lift alone: after ENTER the next number overwrites X.
     c.press_keys("ENTER f COS").unwrap();
-    assert_display(&mut c, "6", "6.");
+    assert_display(&mut c, "6", "6");
     assert_eq!(c.y().to_f64(), 5.0);
 }
 
@@ -1107,7 +1069,7 @@ fn complex_conditional_tests() {
         c.press_keys(label).unwrap();
         run_to_stop(&mut c);
         let ran = c.x().to_f64() == 7.0;
-        // CLEAR Σ clears both stacks so that the next case starts afresh.
+        // CLEAR Σ zeroes the real stack; each case keys in its own imaginary parts.
         c.press_keys("f GSB").unwrap();
         ran
     };
@@ -1146,8 +1108,8 @@ fn make_complex_leaves_last_x_alone() {
     assert_eq!(c.last_x().to_f64(), 1.0);
 }
 
-/// Unverified on hardware: with complex mode already on, `f I` leaves LASTx and
-/// imaginary LASTx alone too (issue 12).
+/// With complex mode already on, `f I` leaves LASTx and imaginary LASTx alone too, as on
+/// an original HP-15C (issue 12; check 3b in `docs/measurements.md`, 2026-12-09).
 #[test]
 fn make_complex_leaves_imaginary_last_x_alone() {
     let mut c = Calculator::new();

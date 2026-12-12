@@ -165,7 +165,7 @@ impl From<MatrixName> for Value {
 /// (determinant), ÷ with a matrix in X and the matrix operations that store their result
 /// in an LU form set it (Owner's Handbook p. 148); DIM, storing a number in every element
 /// and every other operation that writes elements clear it. Only a square matrix can
-/// have it. Storing one element keeps it.
+/// have it. Storing an element clears it.
 ///
 /// A matrix in LU form also carries the pivot record of its decomposition: entry `j` is
 /// the row that was exchanged with row `j` when column `j` was reduced (`j` itself if
@@ -304,7 +304,10 @@ impl Matrix {
     }
 
     /// Stores `value` in the element in `row` and `column`, both counted from 1, and
-    /// returns whether the element exists. The LU flag is kept.
+    /// returns whether the element exists. Any write clears the LU flag and the pivot
+    /// record (check 60 in `docs/checks-round3.md`, measured on an
+    /// original HP-15C, 2026-12-12, for `STO g` to a different value). That it also
+    /// happens when the value is the one already there is *unverified*.
     fn set(&mut self, row: usize, column: usize, value: Real) -> bool {
         if row == 0 || column == 0 || row > self.rows || column > self.cols {
             return false;
@@ -312,6 +315,8 @@ impl Matrix {
         match self.elements.get_mut((row - 1) * self.cols + column - 1) {
             Some(element) => {
                 *element = value;
+                self.lu = false;
+                self.pivots.clear();
                 true
             }
             None => false,
@@ -418,8 +423,8 @@ impl Matrices {
     }
 
     /// Stores `value` in the element of `name` in `row` and `column`, both counted from 1,
-    /// and returns whether the element exists. The LU flag is kept: the Handbook does not
-    /// say that storing one element clears it.
+    /// and returns whether the element exists. The LU flag and pivot record of `name` are
+    /// cleared, as [`Matrix::set`] says.
     pub(crate) fn set_element(
         &mut self,
         name: MatrixName,
@@ -595,10 +600,17 @@ mod tests {
         let a = m.get(MatrixName::A);
         assert!(a.is_lu());
         assert_eq!(a.pivots(), [1, 1]);
-        // One element can be stored without losing either.
-        assert!(m.set_element(MatrixName::A, 1, 2, n(9)));
-        assert!(m.get(MatrixName::A).is_lu());
-        assert_eq!(m.get(MatrixName::A).pivots(), [1, 1]);
+        // Storing an element loses both, even if the value is the one already there.
+        for value in [n(9), n(2)] {
+            let mut stored = m.clone();
+            assert!(stored.set_element(MatrixName::A, 1, 2, value));
+            assert!(!stored.get(MatrixName::A).is_lu());
+            assert!(stored.get(MatrixName::A).pivots().is_empty());
+        }
+        // A failed store changes nothing.
+        let mut missed = m.clone();
+        assert!(!missed.set_element(MatrixName::A, 3, 1, n(9)));
+        assert_eq!(missed, m);
         // A copy carries both.
         m.copy(MatrixName::A, MatrixName::B);
         assert_eq!(m.get(MatrixName::B), m.get(MatrixName::A));

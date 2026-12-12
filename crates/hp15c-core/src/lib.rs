@@ -1224,8 +1224,13 @@ impl Calculator {
             }
             Op::StoRowCol(arg) => {
                 let place = self.element_by_stack(arg)?;
-                let value = self.stack.z_value().number()?;
-                self.write_place(place, value.into())?;
+                // A register takes the value as it is, a descriptor included; an element
+                // takes a number.
+                let value = match place {
+                    Place::Slot(_) => self.stack.z_value(),
+                    Place::Element { .. } => Value::Number(self.stack.z_value().number()?),
+                };
+                self.write_place(place, value)?;
                 self.stack.drop_two();
             }
             Op::RclRowCol(arg) => {
@@ -1612,12 +1617,13 @@ impl Calculator {
     ///
     /// For `(i)` with a number in I there is no matrix: the place is the register (i)
     /// names, as for `STO (i)` and `RCL (i)`, and the row in Y and the column in X are
-    /// checked to be numbers but otherwise ignored (measured on an original HP-15C,
-    /// 2026-12-09).
+    /// ignored, even if they hold descriptors (measured on an original HP-15C, 2026-12-09
+    /// and, for descriptors, 2026-12-12, check 54 in `docs/checks-round3.md`).
     ///
     /// # Errors
     ///
-    /// Fails with [`Error::ImproperMatrixOperation`] if X or Y holds a descriptor, with
+    /// Fails with [`Error::ImproperMatrixOperation`] if a matrix is named, by `arg` or by
+    /// a descriptor in I, and X or Y holds a descriptor. Fails with
     /// [`Error::ImproperRegister`] if the matrix has no such element or, for a number in
     /// I, |I| is above 65.
     fn element_by_stack(&self, arg: ElementArg) -> Result<Place, Error> {
@@ -1625,11 +1631,7 @@ impl Calculator {
             ElementArg::Matrix(name) => name,
             ElementArg::Indirect => match self.memory.index_value() {
                 Value::Matrix(name) => name,
-                Value::Number(_) => {
-                    Self::element_number(self.stack.y_value())?;
-                    Self::element_number(self.stack.x_value())?;
-                    return self.resolve(RegArg::Indirect);
-                }
+                Value::Number(_) => return self.resolve(RegArg::Indirect),
             },
         };
         let row = Self::element_number(self.stack.y_value())?;
