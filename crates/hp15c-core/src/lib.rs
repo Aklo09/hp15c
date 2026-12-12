@@ -558,6 +558,49 @@ impl Calculator {
         self.counting(|c| c.display_impl())
     }
 
+    /// Formats `value` as the display would show it in X, with the current display format
+    /// (FIX, SCI or ENG and its digits) and radix mark.
+    ///
+    /// This is for front ends that show more than the real calculator: Y, Z, T, LASTx, a
+    /// storage register or a matrix element. A number gets the display's rounding, its
+    /// switch from FIX to scientific form, the overflow value `9.999999 99` and the digit
+    /// separators; a descriptor gets the matrix name, its dimensions and the LU dashes
+    /// (`A     2   3`, `C--   8   8`). An imaginary part is a plain [`Real`], so it is
+    /// formatted the same way. The text of a number being keyed in is not a [`Value`]:
+    /// [`Calculator::display`] shows it in X.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Calculator, MatrixName, Real, Value};
+    ///
+    /// let mut calc = Calculator::new();
+    /// // 1234.5678 ENTER 2 leaves 1234.5678 in Y.
+    /// calc.press_keys("1 2 3 4 . 5 6 7 8 ENTER 2").unwrap();
+    /// assert_eq!(calc.format(calc.y_value()), "1,234.5678");
+    /// // In SCI 2 (f 8 2) the same value shows in scientific form.
+    /// calc.press_keys("f 8 2").unwrap();
+    /// assert_eq!(calc.format(calc.y_value()), "1.23     03");
+    /// // Any number, such as an element of a matrix, and a descriptor.
+    /// assert_eq!(calc.format(Value::Number(Real::from_scaled(false, 25, -2))), "2.50    -01");
+    /// assert_eq!(calc.format(Value::Matrix(MatrixName::B)), "b     0   0");
+    /// ```
+    pub fn format(&self, value: Value) -> String {
+        self.counting(|c| c.format_impl(value))
+    }
+
+    fn format_impl(&self, value: Value) -> String {
+        match value {
+            Value::Number(x) => self
+                .radix_mark
+                .apply(display::format_real(x, self.notation)),
+            Value::Matrix(name) => {
+                let m = self.matrices.get(name);
+                display::descriptor_text(name, m.rows(), m.cols(), m.is_lu())
+            }
+        }
+    }
+
     fn display_impl(&self) -> Display {
         let mark = self.radix_mark;
         let text = if let Some(e) = self.error {
@@ -567,20 +610,14 @@ impl Calculator {
         } else if self.show_memory {
             self.memory_status_impl().to_string()
         } else if let Some(i) = self.stack.imaginary().filter(|_| self.show_imaginary) {
-            mark.apply(display::format_real(i.x(), self.notation))
+            self.format_impl(Value::Number(i.x()))
         } else if self.program_mode {
             let line = self.program.current();
             mark.apply(display::program_line_text(line, self.program.current_op()))
         } else if let Some(entry) = &self.entry {
             mark.apply(entry.text())
         } else {
-            match self.stack.x_value() {
-                Value::Number(x) => mark.apply(display::format_real(x, self.notation)),
-                Value::Matrix(name) => {
-                    let m = self.matrices.get(name);
-                    display::descriptor_text(name, m.rows(), m.cols(), m.is_lu())
-                }
-            }
+            self.format_impl(self.stack.x_value())
         };
         let prefix = self.parser.prefix();
         Display {
@@ -2012,6 +2049,44 @@ mod tests {
 
     fn slot(n: u8) -> RegArg {
         RegArg::Direct(Reg::numbered(n).unwrap())
+    }
+
+    /// `format` gives the display's text for X whatever X holds: each display format, a
+    /// number too large for FIX, the overflow value, a descriptor with and without LU
+    /// dashes, and either radix mark. It also formats imaginary X as `f (i)` shows it.
+    #[test]
+    fn format_matches_the_display_of_x() {
+        let cases = [
+            "1 2 3 4 . 5 ENTER",
+            "f 8 3 2 ENTER",
+            "f 9 2 1 2 3 4 5 ENTER",
+            "1 EEX 1 2 ENTER",
+            "1 CHS EEX CHS 5 ENTER",
+            "9 . 9 9 9 9 9 EEX 9 9 ENTER 1 0 *",
+            "2 ENTER 2 f SIN sqrt RCL CHS sqrt",
+            "2 ENTER 2 f SIN sqrt f EEX ex RCL CHS sqrt f CHS 9 RCL CHS ex",
+        ];
+        for swap in [false, true] {
+            for keys in cases {
+                let mut c = Calculator::new();
+                if swap {
+                    c.swap_digit_separators();
+                }
+                c.press_keys(keys).unwrap();
+                assert_eq!(
+                    c.format(c.x_value()),
+                    c.display().text,
+                    "{keys}, swap {swap}"
+                );
+            }
+        }
+
+        let mut c = Calculator::new();
+        c.press_keys("1 ENTER 2 . 5 f TAN").unwrap();
+        let imaginary = c.imaginary_stack().map(|i| i.x()).unwrap();
+        c.press_keys("f COS").unwrap();
+        assert_eq!(c.format(Value::Number(imaginary)), c.display().text);
+        assert_eq!(c.display().text, "2.5000");
     }
 
     /// Check 40 in docs/checks-round3.md, measured on an original HP-15C (2026-12-12): a
