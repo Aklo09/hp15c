@@ -6,11 +6,8 @@ use crate::digit::Digit;
 use crate::invariant::Invariant;
 use crate::keys::Key;
 use crate::listing::{Field, Listing};
-use crate::memory::{self, RegKind};
-use crate::op::{
-    AngleMode, ArithOp, DyadicFn, FlagArg, FormatKind, Label, MonadicFn, Op, RegArg, StatFn,
-    Target, Test,
-};
+use crate::memory;
+use crate::op::Op;
 use crate::parser::Parser;
 use crate::program::BYTES_PER_REGISTER;
 use thiserror::Error;
@@ -88,10 +85,16 @@ pub(crate) fn save(lines: &[Op]) -> String {
         text.push_str(&format!(
             "{:03}{mark}{listing:>8}  # {}\n",
             i + 1,
-            mnemonic(op)
+            comment(op)
         ));
     }
     text
+}
+
+/// The comment written after the keycodes of `op`: its name, with ASCII `-` for the `−` of
+/// [`Op`]'s `Display`.
+fn comment(op: Op) -> String {
+    op.to_string().replace('−', "-")
 }
 
 /// Reads program text into program lines, checking that they fit with the data
@@ -237,206 +240,4 @@ fn decode(fields_text: &str, user: bool) -> Result<Op, ProgramTextErrorKind> {
         });
     }
     Ok(op)
-}
-
-/// A short readable name of an instruction, using the key labels, such as `LBL A`,
-/// `STO + 1`, `x⇄ .3` or `RCL DIM (i)`.
-///
-/// It is written as a comment after the keycodes and never read back. Instructions that
-/// cannot be stored in a program are named too.
-pub fn mnemonic(op: Op) -> String {
-    match op {
-        Op::Digit(d) => d.to_string(),
-        Op::DecimalPoint => ".".into(),
-        Op::Eex => "EEX".into(),
-        Op::Chs => "CHS".into(),
-        Op::Backspace => "←".into(),
-        Op::Enter => "ENTER".into(),
-        Op::Arith(a) => arith(a).into(),
-        Op::SwapXY => "x⇄y".into(),
-        Op::RollDown => "R↓".into(),
-        Op::RollUp => "R↑".into(),
-        Op::ClearX => "CLx".into(),
-        Op::LastX => "LSTx".into(),
-        Op::Sto(r) => format!("STO {}", reg(r)),
-        Op::StoArith(a, r) => format!("STO {} {}", arith(a), reg(r)),
-        Op::Rcl(r) => format!("RCL {}", reg(r)),
-        Op::StoUser(e) => format!("USER STO {}", reg(e.into())),
-        Op::RclUser(e) => format!("USER RCL {}", reg(e.into())),
-        Op::StoRowCol(e) => format!("STO g {}", reg(e.into())),
-        Op::RclRowCol(e) => format!("RCL g {}", reg(e.into())),
-        Op::RclArith(a, r) => format!("RCL {} {}", arith(a), reg(r)),
-        Op::Monadic(f) => monadic(f).into(),
-        Op::Dyadic(DyadicFn::Power) => "yˣ".into(),
-        Op::Dyadic(DyadicFn::Permutations) => "Py,x".into(),
-        Op::Dyadic(DyadicFn::Combinations) => "Cy,x".into(),
-        Op::Percent => "%".into(),
-        Op::DeltaPercent => "Δ%".into(),
-        Op::ToPolar => "→P".into(),
-        Op::ToRect => "→R".into(),
-        Op::Pi => "π".into(),
-        Op::Random => "RAN#".into(),
-        Op::StoRandom => "STO RAN#".into(),
-        Op::RclRandom => "RCL RAN#".into(),
-        Op::Stat(StatFn::Add) => "Σ+".into(),
-        Op::Stat(StatFn::Remove) => "Σ-".into(),
-        Op::Stat(StatFn::Clear) => "CLEAR Σ".into(),
-        Op::Stat(StatFn::Mean) => "x̄".into(),
-        Op::Stat(StatFn::StdDev) => "s".into(),
-        Op::Stat(StatFn::LinearRegression) => "L.R.".into(),
-        Op::Stat(StatFn::Estimate) => "ŷ,r".into(),
-        Op::Stat(StatFn::Recall) => "RCL Σ+".into(),
-        Op::ClearReg => "CLEAR REG".into(),
-        Op::ClearPrefix => "CLEAR PREFIX".into(),
-        Op::Fix(n) => format!("FIX {n}"),
-        Op::Sci(n) => format!("SCI {n}"),
-        Op::Eng(n) => format!("ENG {n}"),
-        Op::SetAngle(AngleMode::Deg) => "DEG".into(),
-        Op::SetAngle(AngleMode::Rad) => "RAD".into(),
-        Op::SetAngle(AngleMode::Grad) => "GRD".into(),
-        Op::Label(l) => format!("LBL {}", label(l)),
-        Op::Gto(t) => format!("GTO {}", target(t)),
-        Op::Gsb(t) => format!("GSB {}", target(t)),
-        Op::Solve(l) => format!("SOLVE {}", label(l)),
-        Op::Integrate(l) => format!("∫ {}", label(l)),
-        Op::Rtn => "RTN".into(),
-        Op::RunStop => "R/S".into(),
-        Op::Pause => "PSE".into(),
-        Op::Test(t) => test(t),
-        Op::SetFlag(f) => format!("SF {}", flag(f)),
-        Op::ClearFlag(f) => format!("CF {}", flag(f)),
-        Op::TestFlag(f) => format!("F? {}", flag(f)),
-        Op::Exchange(r) => format!("x⇄ {}", reg(r)),
-        Op::Dse(r) => format!("DSE {}", reg(r)),
-        Op::Isg(r) => format!("ISG {}", reg(r)),
-        Op::DimRegisters => "DIM (i)".into(),
-        Op::RclDim => "RCL DIM (i)".into(),
-        Op::DimIndex => "DIM I".into(),
-        Op::RclDimIndex => "RCL DIM I".into(),
-        Op::DimMatrix(m) => format!("DIM {m}"),
-        Op::RclDimMatrix(m) => format!("RCL DIM {m}"),
-        Op::RclMatrix(m) => format!("RCL MATRIX {m}"),
-        Op::StoMatrix(m) => format!("STO MATRIX {m}"),
-        Op::SetResult(m) => format!("RESULT {m}"),
-        Op::StoResult => "STO RESULT".into(),
-        Op::RclResult => "RCL RESULT".into(),
-        Op::Matrix(f) => format!("MATRIX {}", f.digit()),
-        Op::IndirectFormat(kind) => format!("{} I", format_kind(kind)),
-        Op::GotoLine(n) => format!("GTO CHS {n:03}"),
-        Op::ProgramMode => "P/R".into(),
-        Op::SingleStep => "SST".into(),
-        Op::BackStep => "BST".into(),
-        Op::MemoryStatus => "MEM".into(),
-        Op::ClearProgram => "CLEAR PRGM".into(),
-        Op::UserMode => "USER".into(),
-        Op::MakeComplex => "I".into(),
-        Op::SwapReIm => "Re⇄Im".into(),
-        Op::ShowImaginary => "(i)".into(),
-    }
-}
-
-fn arith(a: ArithOp) -> &'static str {
-    match a {
-        ArithOp::Add => "+",
-        ArithOp::Sub => "-",
-        ArithOp::Mul => "×",
-        ArithOp::Div => "÷",
-    }
-}
-
-fn format_kind(kind: FormatKind) -> &'static str {
-    match kind {
-        FormatKind::Fix => "FIX",
-        FormatKind::Sci => "SCI",
-        FormatKind::Eng => "ENG",
-    }
-}
-
-fn monadic(f: MonadicFn) -> &'static str {
-    match f {
-        MonadicFn::Sqrt => "√x",
-        MonadicFn::Square => "x²",
-        MonadicFn::Exp => "eˣ",
-        MonadicFn::Ln => "LN",
-        MonadicFn::Exp10 => "10ˣ",
-        MonadicFn::Log10 => "LOG",
-        MonadicFn::Reciprocal => "1/x",
-        MonadicFn::Abs => "ABS",
-        MonadicFn::Int => "INT",
-        MonadicFn::Frac => "FRAC",
-        MonadicFn::Round => "RND",
-        MonadicFn::Sin => "SIN",
-        MonadicFn::Cos => "COS",
-        MonadicFn::Tan => "TAN",
-        MonadicFn::Asin => "SIN⁻¹",
-        MonadicFn::Acos => "COS⁻¹",
-        MonadicFn::Atan => "TAN⁻¹",
-        MonadicFn::Sinh => "HYP SIN",
-        MonadicFn::Cosh => "HYP COS",
-        MonadicFn::Tanh => "HYP TAN",
-        MonadicFn::Asinh => "HYP⁻¹ SIN",
-        MonadicFn::Acosh => "HYP⁻¹ COS",
-        MonadicFn::Atanh => "HYP⁻¹ TAN",
-        MonadicFn::Factorial => "x!",
-        MonadicFn::ToHms => "→H.MS",
-        MonadicFn::ToHours => "→H",
-        MonadicFn::ToRad => "→RAD",
-        MonadicFn::ToDeg => "→DEG",
-    }
-}
-
-/// `x≤y` and `x=0` have their own keys; the other tests are named by their TEST digit.
-fn test(t: Test) -> String {
-    let n = match t {
-        Test::XLeY => return "x≤y".into(),
-        Test::XEqZero => return "x=0".into(),
-        Test::XNeZero => 0,
-        Test::XGtZero => 1,
-        Test::XLtZero => 2,
-        Test::XGeZero => 3,
-        Test::XLeZero => 4,
-        Test::XEqY => 5,
-        Test::XNeY => 6,
-        Test::XGtY => 7,
-        Test::XLtY => 8,
-        Test::XGeY => 9,
-    };
-    format!("TEST {n}")
-}
-
-fn label(l: Label) -> String {
-    match l.index() {
-        n @ 0..=9 => n.to_string(),
-        n @ 10..=19 => format!(".{}", n - 10),
-        n => "ABCDE"
-            .chars()
-            .nth(usize::from(n - 20))
-            .map_or_else(String::new, String::from),
-    }
-}
-
-fn target(t: Target) -> String {
-    match t {
-        Target::Label(l) => label(l),
-        Target::Indirect => "I".into(),
-    }
-}
-
-fn reg(r: RegArg) -> String {
-    match r {
-        RegArg::Direct(reg) => match reg.kind() {
-            RegKind::Numbered(n) => n.to_string(),
-            RegKind::Dotted(n) => format!(".{n}"),
-            RegKind::Index => "I".into(),
-        },
-        RegArg::Indirect => "(i)".into(),
-        RegArg::Matrix(name) => name.to_string(),
-    }
-}
-
-fn flag(f: FlagArg) -> String {
-    match f {
-        FlagArg::Number(n) => n.to_string(),
-        FlagArg::Indirect => "I".into(),
-    }
 }

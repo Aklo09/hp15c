@@ -114,6 +114,7 @@ mod matrix_ops;
 mod memory;
 mod number;
 mod op;
+mod op_text;
 mod parser;
 mod pending;
 mod program;
