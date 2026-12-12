@@ -62,6 +62,7 @@ Then swap the digit separators: press `g P/R` to leave P/R mode, turn the calcul
 - **Measured:** `001-  44 .3`, `002-44,40, 3`; swapped `001-  44 ,3`, `002-44.40. 3`
 - **Note:** mismatches in spaces and dots
 - **Outcome:** differs, not fixed yet. In two fields the point sits on the blank cell after `44` (`001-  44 .3`), as the Advanced Functions Handbook prints `44 .1`. Check 66 asks about the point in three fields.
+- Second measurement: `001-  44 .3`, `002-44,40, .3`; swapped `001-  44 ,3`; `002-44.40. ,3`
 
 ## A key that does not fit an instruction
 
@@ -71,6 +72,7 @@ In P/R mode: `GTO f SIN`. Write down the line shown.
 - **Emulator before:** `001-    23`.
 - **Measured:** `000-`
 - **Outcome:** differs, not fixed yet. Check 65 asks what `GTO f SIN` leaves waiting.
+- Second measurement:  `000-`
 
 #### 42. A second `.` after STO
 `5 STO . .`, then `2`, then `ENTER`. Write down the display after each of the three.
@@ -235,6 +237,7 @@ Write down the display after each.
   2. `C     0. 0`
   3. `1.0000`
 - **Outcome:** differs, not fixed yet. Check 68 tries more operations on a 0×0 matrix.
+- Second measurement: same result as first measurement
 
 #### 57. Zero divided by a matrix
 `2 ENTER 2 f DIM A`, `0 STO MATRIX A`, `2 ENTER 1 ENTER 1 STO g A`, `4 ENTER 2 ENTER 2 STO g A`, `f RESULT B`, `0`, `RCL MATRIX A`, `÷`. Write down the display. Then `1 ENTER 1 RCL g B` and `2 ENTER 2 RCL g B`, writing down each.
@@ -401,7 +404,7 @@ Check 41 recorded nothing for `GTO f SIN`. This finds what the calculator is sti
 7. `g P/R` to leave P/R mode.
 - **Question:** in step 3, `001-42,23,11` (DIM A) would mean the `f` stays and `f SIN` starts DIM, which waits for its matrix; `001- 22 11` (GTO A) would mean SIN was ignored and GTO still waits; `001-    11` would mean everything was cancelled. Step 6 asks the same with `f CHS` (MATRIX): `001-42,16, 1` would be MATRIX 1, `001- 22  1` GTO 1.
 - **Emulator before:** `001-    23`, `002-    11`; `001-    16`, `002-     1`.
-- **Measured:**
+- **Measured:** `000-`; `001-42,23,11`; `000-`; `001-42,16 1`; 
 - **Outcome:**
 
 #### 66. The point of a `.n` register in three fields
@@ -413,7 +416,7 @@ Check 40 showed `002-44,40, 3` for `STO + . 3`, without the point, while check 6
 5. `g P/R` to leave P/R mode.
 - **Question:** in each line, look closely at the blank cell just before the last digit: is there a point at its bottom right? Write the line with the point where you see it.
 - **Emulator before:** `001-42,21, .2`, `002-44,40, .3`, `003-45,40, .4`.
-- **Measured:**
+- **Measured:** `001-42,21, .2`, `002-44,40, .3`, `003-45,40, .4`
 - **Outcome:**
 
 #### 67. Digit entry without a typed point
@@ -441,7 +444,14 @@ Check 56 found that a 0×0 matrix is not always Error 11. After a Continuous Mem
 7. `RCL MATRIX B`, `f MATRIX 4` (transpose). Write down the display.
 - **Question:** whether every operation on a 0×0 matrix works as on an empty matrix, giving a 0×0 result or 0 for a norm.
 - **Emulator before:** `Error 11` each time.
-- **Measured:**
+- **Measured:** 
+  2. `0,0000`
+  3. `0,0000`
+  4. `C     0  0`
+  5. `C     0  0`
+  6. `C     0  0`
+  7. `b     0  0`
+
 - **Outcome:**
 
 ## Not covered
