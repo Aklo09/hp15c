@@ -61,7 +61,7 @@ Then swap the digit separators: press `g P/R` to leave P/R mode, turn the calcul
 - **Emulator before:** `001- 44  .3`, `002-44,40, .3`; swapped `001- 44  ,3`, `002-44.40. ,3`.
 - **Measured:** `001-  44 .3`, `002-44,40, 3`; swapped `001-  44 ,3`, `002-44.40. 3`
 - **Note:** mismatches in spaces and dots
-- **Outcome:** differs, not fixed yet. In two fields the point sits on the blank cell after `44` (`001-  44 .3`), as the Advanced Functions Handbook prints `44 .1`. Check 66 asks about the point in three fields.
+- **Outcome:** fixed. In two fields the point sits on the blank cell that joins the fields (`001-  44 .3`), as the Advanced Functions Handbook prints `44 .1`. The second run shows the point in three fields too (`002-44,40, .3`), as the emulator does; the first reading missed it (check 66 agrees).
 - Second measurement: `001-  44 .3`, `002-44,40, .3`; swapped `001-  44 ,3`; `002-44.40. ,3`
 
 ## A key that does not fit an instruction
@@ -71,7 +71,7 @@ In P/R mode: `GTO f SIN`. Write down the line shown.
 - **Question:** whether the SIN cancels GTO and is recorded, as it is without the `f` (check 31b).
 - **Emulator before:** `001-    23`.
 - **Measured:** `000-`
-- **Outcome:** differs, not fixed yet. Check 65 asks what `GTO f SIN` leaves waiting.
+- **Outcome:** fixed, with check 65. `GTO f SIN` cancels GTO and keeps the `f`, so `f SIN` starts DIM, which waits for its matrix and records nothing yet.
 - Second measurement:  `000-`
 
 #### 42. A second `.` after STO
@@ -236,7 +236,7 @@ Write down the display after each.
   1. `C     0. 0`
   2. `C     0. 0`
   3. `1.0000`
-- **Outcome:** differs, not fixed yet. Check 68 tries more operations on a 0×0 matrix.
+- **Outcome:** fixed, with check 68. A 0×0 matrix works as an empty matrix.
 - Second measurement: same result as first measurement
 
 #### 57. Zero divided by a matrix
@@ -405,7 +405,7 @@ Check 41 recorded nothing for `GTO f SIN`. This finds what the calculator is sti
 - **Question:** in step 3, `001-42,23,11` (DIM A) would mean the `f` stays and `f SIN` starts DIM, which waits for its matrix; `001- 22 11` (GTO A) would mean SIN was ignored and GTO still waits; `001-    11` would mean everything was cancelled. Step 6 asks the same with `f CHS` (MATRIX): `001-42,16, 1` would be MATRIX 1, `001- 22  1` GTO 1.
 - **Emulator before:** `001-    23`, `002-    11`; `001-    16`, `002-     1`.
 - **Measured:** `000-`; `001-42,23,11`; `000-`; `001-42,16 1`; 
-- **Outcome:**
+- **Outcome:** fixed. The key cancels GTO and acts as if pressed after `f`: `GTO f SIN √x` records DIM A (`001-42,23,11`) and `GTO f CHS 1` records MATRIX 1 (`001-42,16, 1`).
 
 #### 66. The point of a `.n` register in three fields
 Check 40 showed `002-44,40, 3` for `STO + . 3`, without the point, while check 6b in [measurements.md](measurements.md) showed `001-42.21. ,2` for `LBL . 2` with the separators swapped, with the mark. This puts the two side by side.
@@ -417,7 +417,7 @@ Check 40 showed `002-44,40, 3` for `STO + . 3`, without the point, while check 6
 - **Question:** in each line, look closely at the blank cell just before the last digit: is there a point at its bottom right? Write the line with the point where you see it.
 - **Emulator before:** `001-42,21, .2`, `002-44,40, .3`, `003-45,40, .4`.
 - **Measured:** `001-42,21, .2`, `002-44,40, .3`, `003-45,40, .4`
-- **Outcome:**
+- **Outcome:** matches. Three-field lines carry the point on the blank cell before the digit.
 
 #### 67. Digit entry without a typed point
 Checks 37 and 38 showed `3`, without a point, while a number is keyed in.
@@ -430,8 +430,8 @@ Checks 37 and 38 showed `3`, without a point, while a number is keyed in.
 7. `ENTER`. Write down the display.
 - **Question:** whether the thousands separator shows while a number is keyed in (step 1), and whether a mantissa of 0.0 turns into 1 on EEX, as 0 does (check 36).
 - **Emulator before:** `12,345.`; `12.      00`; `0.0      00`, `0.0      05`, `0.0000`.
-- **Measured:**
-- **Outcome:**
+- **Measured:** `12,345`; `12      00`; `1       00`, `1       05`, `100,000.0000`
+- **Outcome:** matches the rules fixed in this round (checks 36 to 38): commas group thousands while a number is keyed in, a point shows only if typed, and `0.0` turns into 1 on EEX as `0` does.
 
 #### 68. More 0×0 matrices
 Check 56 found that a 0×0 matrix is not always Error 11. After a Continuous Memory reset, matrix B is 0×0. If a step shows an error, press `←` before the next step.
@@ -452,7 +452,7 @@ Check 56 found that a 0×0 matrix is not always Error 11. After a Continuous Mem
   6. `C     0  0`
   7. `b     0  0`
 
-- **Outcome:**
+- **Outcome:** fixed. A 0×0 argument is never Error 11 by itself: results are 0×0, the norms are 0 and the determinant is 1. The readings show `0,0000`: the digit separators may still have been swapped from check 40, which changes nothing here.
 
 ## Not covered
 

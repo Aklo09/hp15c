@@ -344,7 +344,7 @@ fn eng(x: Real, digit: Digit) -> String {
 /// The display text in program mode, cell by cell: the line number and a dash (`u` for
 /// the "User" form of STO and RCL, Owner's Handbook p. 176), then the keycodes
 /// right-aligned in the other 6 of the 10 digit cells, such as `001-42,21,11`,
-/// `002- 43 32`, `004-     2`, `001-42,21, .2` and `003- 44  .3`. A decimal point or a
+/// `002- 43 32`, `004-     2`, `001-42,21, .2` and `001-  44 .3`. A decimal point or a
 /// comma shares the cell before it and takes none, so a field `.n` is a blank cell with
 /// the point, then `n` (see [`Listing::display_cells`]). Line 000, or a line without a
 /// listing, shows only `000-`.
@@ -588,10 +588,16 @@ mod tests {
             program_line_text(1, label(Label::dotted(2))),
             "001-42,21, .2"
         );
-        // Not measured: follows from the rule.
+        // Check 40 in docs/checks-round3.md, measured on an original HP-15C (2026-12-12):
+        // in a two-field line the point sits on the blank cell joining the fields.
         assert_eq!(
-            program_line_text(3, Some(Op::Sto(RegArg::Direct(Reg::dotted(3).unwrap())))),
-            "003- 44  .3"
+            program_line_text(1, Some(Op::Sto(RegArg::Direct(Reg::dotted(3).unwrap())))),
+            "001-  44 .3"
+        );
+        // Not measured: the same rule for the other two-field `.n` lines.
+        assert_eq!(
+            program_line_text(1, Some(Op::Rcl(RegArg::Direct(Reg::dotted(1).unwrap())))),
+            "001-  45 .1"
         );
     }
 }

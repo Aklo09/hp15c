@@ -99,9 +99,10 @@ impl Entry {
     /// "Keying in exponents"; confirmed on an original HP-15C, 2026-12-09). Entry then
     /// goes on as if EEX had not been pressed.
     ///
-    /// `0` EEX shows `1       00`, measured on an original HP-15C (2026-12-12, check 36
-    /// in `docs/checks-round3.md`). Other zero mantissas (`0.0`, `.`, `00`), the kept
-    /// minus sign and the dropped point are *unverified*.
+    /// `0` EEX shows `1       00` and `0.0` EEX does too, then `5` shows `1       05`
+    /// (measured on an original HP-15C, 2026-12-12, checks 36 and 67 in
+    /// `docs/checks-round3.md`). Other zero mantissas (`.`, `00`) and the kept minus sign
+    /// are *unverified*.
     pub fn eex(&mut self) {
         if self.exponent.is_some() {
             return;
@@ -180,9 +181,9 @@ impl Entry {
     /// mantissa digits, the spaces and the exponent characters fill the 10 digit cells
     /// (see [`crate::display::with_exponent`]). Examples: `12,345`, `12.`,
     /// `1.23     05`, `-1.23     -05`, `12      00`. The point shares a digit's cell,
-    /// so leaving it out moves nothing. No point without `.` was measured on an
-    /// original HP-15C (2026-12-12, checks 37 and 38 in `docs/checks-round3.md`); after
-    /// EEX (`12      00`) it is *unverified* (check 67).
+    /// so leaving it out moves nothing. No point without `.`, also after EEX, and the
+    /// comma grouping during entry were measured on an original HP-15C (2026-12-12,
+    /// checks 37, 38 and 67 in `docs/checks-round3.md`).
     ///
     /// Once EEX has been pressed the display has room for seven mantissa digits beside
     /// the exponent, so the digits after the seventh are left out, cut and not rounded:
@@ -307,22 +308,25 @@ mod tests {
 
     #[test]
     fn point_is_shown_only_if_typed() {
-        // Checks 37 and 38 in docs/checks-round3.md, measured on an original HP-15C
+        // Checks 37, 38 and 67 in docs/checks-round3.md, measured on an original HP-15C
         // (2026-12-12).
         assert_eq!(typed("3").text(), "3");
+        assert_eq!(typed("12345").text(), "12,345");
+        assert_eq!(typed("12e").text(), "12      00");
         assert_eq!(typed("12.").text(), "12.");
         assert_eq!(typed(".").text(), "0.");
         assert_eq!(typed(".0").text(), "0.0");
         assert_eq!(typed("1234567e").text(), "1,234,567 00");
-        // Inferred, not measured (step 3 of check 67).
-        assert_eq!(typed("12e").text(), "12      00");
     }
 
     #[test]
     fn eex_with_zero_mantissa_makes_it_one() {
-        // Check 36 in docs/checks-round3.md, measured on an original HP-15C
-        // (2026-12-12): `0 EEX 5` shows `1       05`. The other forms are *unverified*.
+        // Checks 36 and 67 in docs/checks-round3.md, measured on an original HP-15C
+        // (2026-12-12): `0 EEX 5` and `0 . 0 EEX 5` show `1       05`. The `.` and `00`
+        // forms and the kept minus sign are *unverified*.
         assert_eq!(typed("0e5").text(), "1       05");
+        assert_eq!(typed("0.0e5").text(), "1       05");
+        assert_eq!(typed("0.0e5").value(), Real::from_scaled(false, 100_000, 0));
         assert_eq!(typed("0e5").value(), Real::from_scaled(false, 100_000, 0));
         for script in ["00e", ".e", "0.0e"] {
             assert_eq!(typed(script).text(), "1       00", "{script}");
