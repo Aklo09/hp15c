@@ -21,14 +21,14 @@ Each check has three parts:
 - **Note:** Pressing `.` it shows `0.`, then pressing a `0` it shows `0.0`. It never shows `.0`
     Since it has only a 10 digit display the last `5` is not registered
     Pressing exactly `.0000012345 EEX ENTER` it shows `1.2340  -06` and the mantissa is `1234000000`
-- **Outcome:**
+- **Outcome:** matches, including the note: the display holds 10 digits, so the 5 is not taken, and ENTER gives `1.2340  -06` (`1234000000`).
 
 #### 36. EEX with a zero mantissa
 `0 EEX`, then `5`, then `ENTER`. Write down the display after each of the three.
 - **Question:** whether EEX is accepted after a mantissa of 0.
 - **Emulator before:** `0.       00`, `0.       05`, `0.0000`.
 - **Measured:** `1       00`, `1       05`, `100,000.0000`
-- **Outcome:**
+- **Outcome:** fixed. EEX turns a zero mantissa into 1 (`1       00`). Check 67 asks whether `0.0` does the same.
 
 #### 37. Does MEM end digit entry?
 `1 2`, hold `g MEM` and release it, then `3`, then `+`. Write down the MEM display, then the display after `3` and after `+`.
@@ -36,7 +36,7 @@ Each check has three parts:
 - **Emulator before:** `19 46  0-0`, `3.`, `15.0000`.
 - **Measured:** `19 46  0-0`, `3`,  `15.0000`
 - **Note:** after pressing `3` there is no dot on display
-- **Outcome:**
+- **Outcome:** fixed. A number being keyed in shows a point only if `.` was typed, as the Owner's Handbook keystroke tables show (`45`, `3`). MEM ends the entry, as the emulator already did.
 
 #### 38. Does P/R end digit entry?
 `1 2`, `g P/R`, `g P/R`, then `3`, then `+`. Write down the display after the second `g P/R`, after `3` and after `+`.
@@ -44,7 +44,7 @@ Each check has three parts:
 - **Emulator before:** `12.0000`, `3.`, `15.0000`.
 - **Measured:** `12.0000`, `3`, `15.0000`
 - **Note:** again `3` without dot
-- **Outcome:**
+- **Outcome:** fixed, as check 37. P/R ends the entry.
 
 #### 39. MEM with a one-digit `uu`
 `5 6 f DIM (i)`, then hold `g MEM`. Write down the display exactly, counting the spaces, and whether the `9` is in the first or the second of its two positions.
@@ -52,7 +52,7 @@ Each check has three parts:
 - **Emulator before:** `56  9  0-0`, with the 9 in the second position.
 - **Measured:** `56  9  0-0`
 - **Note:** "56 two spaces 9 two spaces 0-0"
-- **Outcome:**
+- **Outcome:** matches.
 
 #### 40. Program lines with a `.n` register
 In P/R mode: `STO . 3`, then `STO + . 3`. Write down the line shown after each, counting the spaces.
@@ -61,7 +61,7 @@ Then swap the digit separators: press `g P/R` to leave P/R mode, turn the calcul
 - **Emulator before:** `001- 44  .3`, `002-44,40, .3`; swapped `001- 44  ,3`, `002-44.40. ,3`.
 - **Measured:** `001-  44 .3`, `002-44,40, 3`; swapped `001-  44 ,3`, `002-44.40. 3`
 - **Note:** mismatches in spaces and dots
-- **Outcome:**
+- **Outcome:** differs, not fixed yet. In two fields the point sits on the blank cell after `44` (`001-  44 .3`), as the Advanced Functions Handbook prints `44 .1`. Check 66 asks about the point in three fields.
 
 ## A key that does not fit an instruction
 
@@ -70,14 +70,14 @@ In P/R mode: `GTO f SIN`. Write down the line shown.
 - **Question:** whether the SIN cancels GTO and is recorded, as it is without the `f` (check 31b).
 - **Emulator before:** `001-    23`.
 - **Measured:** `000-`
-- **Outcome:**
+- **Outcome:** differs, not fixed yet. Check 65 asks what `GTO f SIN` leaves waiting.
 
 #### 42. A second `.` after STO
 `5 STO . .`, then `2`, then `ENTER`. Write down the display after each of the three.
 - **Question:** whether the second `.` cancels STO and continues the entry of 5.
 - **Emulator before:** `5.`, `5.2`, `5.2000`.
 - **Measured:** `5.`, `5.2`, `5.2000`
-- **Outcome:**
+- **Outcome:** matches.
 
 #### 43. GTO followed by R/S
 1. Key in this program: `g P/R`, `f LBL A`, `7`, `g RTN`, then `g P/R` again to leave P/R mode. The display shows `0.0000`.
@@ -87,7 +87,7 @@ In P/R mode: `GTO f SIN`. Write down the line shown.
 - **Emulator before:** `7.0000`.
 - **Earlier run:** still in P/R mode, so `g RTN` became line 004 and `GTO R/S` recorded R/S as line `005-    31`.
 - **Measured:** `7.0000`
-- **Outcome:**
+- **Outcome:** matches. R/S cancels GTO and starts the program.
 
 ## Programming
 
@@ -98,7 +98,7 @@ In P/R mode: `f LBL A`, `GSB 1`, `9`, `g RTN`, `f LBL 1`, `1`, `R/S`, `2`, `g RT
 - **Question:** whether the inserted line clears the pending return, so that the program ends at `2` and never reaches `9`.
 - **Emulator before:** without the edit `008-     2`, then `9.0000`; with the edit `008-     2`, then `2.0000` (the edit clears it).
 - **Measured:** without the edit `008-     2`, then `9.0000`; with the edit `008-     2`, then `2.0000`
-- **Outcome:**
+- **Outcome:** matches. Inserting a line clears the pending return.
 
 #### 45. Instruction sizes
 For each row: in P/R mode key in the instruction, hold `g MEM` and write down the display, then press `f CLEAR PRGM` to empty program memory. One line of one byte leaves `19 45  1-6`; one line of two bytes leaves `19 45  1-5`.
@@ -122,7 +122,7 @@ For the USER form, press `f USER` before `g P/R`, and `f USER` again after the r
 | STO A | `STO A` | `001- 44 11` | `1-6` | `1-6` |
 
 - **Question:** the two-byte instructions of Appendix C (p. 218), and whether GSB .n, which the list leaves out, is one byte.
-- **Outcome:**
+- **Outcome:** fixed. GSB .n is two bytes; every other row matches.
 
 ## Statistics
 
@@ -131,14 +131,14 @@ For the USER form, press `f USER` before `g P/R`, and `f USER` again after the r
 - **Question:** whether RCL Σ+ leaves LASTx alone (7 if it does).
 - **Emulator before:** `2.6458`, `4.0000`, `7.0000`.
 - **Measured:**  `2.6458`, `4.0000`, `7.0000`
-- **Outcome:**
+- **Outcome:** matches.
 
 #### 47. RCL Σ+ with a matrix descriptor in R3 or R5
 `2 ENTER 2 f DIM A`, `RCL MATRIX A`, `STO 3`, `RCL Σ+`. Write down the display. Reset, then the same with `STO 5` in place of `STO 3`.
 - **Question:** which error, if any.
 - **Emulator before:** `Error 1` both times.
 - **Measured:** `Error 1` both times
-- **Outcome:**
+- **Outcome:** matches.
 
 ## Complex mode
 
@@ -146,7 +146,7 @@ For the USER form, press `f USER` before `g P/R`, and `f USER` again after the r
 `5`, hold `f (i)`. Write down the display.
 - **Emulator before:** `Error 3`.
 - **Measured:** `Error 3`
-- **Outcome:**
+- **Outcome:** matches.
 
 #### 49. Real arguments in Complex mode
 `g SF 8`, then each line below in turn, without a reset in between. After an error, press `←`. Read the imaginary part with `f Re⇄Im` as in "How to run a check".
@@ -162,21 +162,21 @@ For the USER form, press `f USER` before `g P/R`, and `f USER` again after the r
 | `2.404 g SIN⁻¹` | `1.5708` | `-1.5239` | Re: `1.5708`, Im: `-1.5239|
 
 - **Question:** whether a real argument outside the real function's domain gives the complex value, and whether 2³ is exactly 8.
-- **Outcome:**
+- **Outcome:** matches.
 
 #### 50. x̄ after CLx in Complex mode
 `1 ENTER 2 Σ+`, `3 ENTER 4 Σ+`, `5 ENTER 6 f I`, `g CLx`, `g x̄`. Write down X and its imaginary part. Then `x⇄y`, and write down both again.
 - **Question:** which imaginary parts x̄ leaves after CLx.
 - **Emulator before:** `3.0000` with imaginary `6.0000`, then `2.0000` with imaginary `6.0000`.
 - **Measured:** Re: `3.0000` Im: `6.0000`, Re: `2.0000` Im: `6.0000`
-- **Outcome:**
+- **Outcome:** matches.
 
 #### 51. CLEAR Σ in Complex mode
 `1 ENTER 2 Σ+`, `5 ENTER 6 f I`, `f CLEAR Σ`. Write down X and its imaginary part. Then `x⇄y`, and write down both again.
 - **Question:** whether CLEAR Σ zeroes the imaginary stack too.
 - **Emulator before:** `0.0000` with imaginary `0.0000`, twice.
 - **Measured:** Re: `0.0000` Im: `6.0000`, then Re: `0.0000` Im: `0.0000`
-- **Outcome:**
+- **Outcome:** fixed. CLEAR Σ zeroes the real stack only and leaves the imaginary stack alone.
 
 ## Matrices
 
@@ -190,14 +190,14 @@ For the USER form, press `f USER` before `g P/R`, and `f USER` again after the r
 Write down the display after each.
 - **Emulator before:** `Error 3` each time.
 - **Measured:**`Error 3` each time
-- **Outcome:**
+- **Outcome:** matches.
 
 #### 53. USER-mode STO (i) with a number in I
 `5 STO I`, `1 STO 0`, `STO 1`, `f USER`, `7 STO (i)`, `f USER`. Then `RCL 5`, `RCL 0`, `RCL 1`, writing down each.
 - **Question:** whether STO (i) in USER mode acts on R5 without moving R0 and R1 on.
 - **Emulator before:** `7.0000`, `1.0000`, `1.0000`.
 - **Measured:** `7.0000`, `1.0000`, `1.0000`
-- **Outcome:**
+- **Outcome:** matches.
 
 #### 54. STO g (i) and RCL g (i) with a descriptor
 `2 ENTER 2 f DIM A`, `5 STO I`. Then each of these, pressing `←` after each:
@@ -211,7 +211,7 @@ Write down the display after each.
   1. `A     2. 2`
   2. `7.0000`
   3. `7.0000`
-- **Outcome:**
+- **Outcome:** fixed. With a number in I, `STO g (i)` and `RCL g (i)` accept a descriptor in Y, in X and as the value stored.
 
 #### 55. x=y with a descriptor and a number
 In P/R mode: `f LBL 1`, `g TEST 5`, `g RTN`, `9`, `g RTN`. When the test is true the program stops at once; when it is false it shows 9.
@@ -219,7 +219,7 @@ Then `0 ENTER`, `RCL MATRIX A`, `GSB 1`. Write down the display. Then `RCL MATRI
 - **Question:** whether a descriptor ever equals a number (the second run compares A with A).
 - **Emulator before:** `9.0000`, then `A     0   0`.
 - **Measured:**`9.0000`, then `A     0   0`
-- **Outcome:**
+- **Outcome:** matches.
 
 #### 56. 0×0 matrices
 `2 ENTER 2 f DIM A`, `f RESULT C`. Matrix B is 0×0 after the reset. Then each of these, pressing `←` after each:
@@ -234,13 +234,13 @@ Write down the display after each.
   1. `C     0. 0`
   2. `C     0. 0`
   3. `1.0000`
-- **Outcome:**
+- **Outcome:** differs, not fixed yet. Check 68 tries more operations on a 0×0 matrix.
 
 #### 57. Zero divided by a matrix
 `2 ENTER 2 f DIM A`, `0 STO MATRIX A`, `2 ENTER 1 ENTER 1 STO g A`, `4 ENTER 2 ENTER 2 STO g A`, `f RESULT B`, `0`, `RCL MATRIX A`, `÷`. Write down the display. Then `1 ENTER 1 RCL g B` and `2 ENTER 2 RCL g B`, writing down each.
 - **Emulator before:** `b     2   2`, `0.0000`, `0.0000`.
 - **Measured:** `b     2  2`, `0.0000`, `0.0000`
-- **Outcome:**
+- **Outcome:** matches.
 
 Checks 58 to 62 key in matrix A element by element, in USER mode. Each check lists every key. To read "the 10 digits" of a number, hold `f CLEAR PREFIX`, write down the 10 digits it shows, and release it.
 
@@ -274,7 +274,7 @@ Read B and A:
   step 11 `1.5000  -10`, `1500000000`
   step 12 `1.0000`, `1000000000`
   step 13 `A--   2  2`
-- **Outcome:**
+- **Outcome:** matches, to the last digit: B is not exactly the identity on the real calculator either, and A holds its LU form.
 
 #### 59. Pivoting on a tie
 Part 1, matrix A with rows (1, 2) and (1, 3), whose rows both start with 1:
@@ -300,7 +300,7 @@ Part 2
   step 7.2 `3.0000`, `4.0000`,  `0.3333`, `0.6667`
   step 8.2 `b--   2  2`
   
-- **Outcome:**
+- **Outcome:** matches. On a tie the first row stays the pivot, and the LU form of swapped rows has the same elements.
 
 #### 60. A 0 on the diagonal of an LU form
 Key in matrix A with rows (1, 2) and (3, 4):
@@ -320,7 +320,7 @@ Then:
 - **Question:** whether a 0 on the diagonal of an LU form gives Error 0 for its inverse, and 0 for its determinant.
 - **Emulator before:** `-2.0000`, `b--   2   2`, `Error 0`, `0.0000`.
 - **Measured:** `-2.0000`, `b     2  2`, `b     2  2`, `-0.7500`
-- **Outcome:**
+- **Outcome:** fixed. Storing an element removes the LU mark, and the matrix is then an ordinary matrix: its inverse and determinant use its elements as they are.
 
 #### 61. Which element sets a zero pivot
 Part 1, matrix A with rows (50, 2) and (50, 2):
@@ -335,7 +335,7 @@ Part 2: a Continuous Memory reset, then steps 1 to 6 again with rows (2, 50) and
 - **Question:** the matrix is singular, so its LU form has a zero pivot, which the calculator replaces with a small number. Check 26b found 10⁻¹⁰ times the power of ten of the largest element, but all its elements were equal. In part 1 the zero pivot is in column 2, whose largest element is 2, while the largest element of the matrix is 50: the determinant is 5E−9 if the column sets the power of ten, and 5E−8 if the whole matrix does.
 - **Emulator before:** part 1 `5.0000  -09` (`5000000000`); part 2 `2.0000  -09` (`2000000000`).
 - **Measured:** part 1 `5.0000  -09` (`5000000000`); part 2 `2.0000  -09` (`2000000000`)
-- **Outcome:**
+- **Outcome:** matches. The largest element of the pivot's column sets the power of ten.
 
 #### 62. An ill-conditioned matrix, digit by digit
 Key in the 3×3 Hilbert matrix, whose element in row i, column j is 1/(i + j − 1). Each fraction is keyed as a division:
@@ -357,7 +357,7 @@ Then:
 - **Question:** how close the calculator comes to the exact values: the determinant is 1/2160 = 4.6296296296…E−4, and B(1, 1), B(2, 2) and B(3, 3) are 9, 192 and 180. The emulator sums exactly, which may be more precise than the calculator.
 - **Emulator before:** `0.0005` (`4629629590`); `9.0000` (`9000000061`), `192.0000` (`1920000017`), `180.0000` (`1800000015`).
 - **Measured:** `0.0005` (`4629629590`);  `9.0000` (`9000000062`), `192.0000` (`1920000017`), `180.0000` (`1800000015`)
-- **Outcome:**
+- **Outcome:** differs in the last digit of B(1, 1): `9000000062` here, `9000000061` in the emulator. The determinant and the other two elements match. Not fixed: one reading cannot show how the calculator rounds its sums. Listed in open-issues.md.
 
 ## ∫
 
@@ -375,7 +375,7 @@ The function is √x, and it counts its calls in R4. Flag 1 is set before the �
 - **Emulator before:** `Error 0`, `-2.5000`, then `4.6667`, `0.0002`, `15.0000`. Without step 2 the ∫ shows the same three values.
 - **Earlier run:** with a function that returned x and divided by 0 on its first call, and `←`, `1`, `R/S` after the error: `Error 0`, then `running` for several minutes. In the emulator the same keys take 4,095 calls, because the keyed-in 1 becomes a wrong sample that keeps the ∫ from converging.
 - **Measured:** `Error 0`, `-2.5000`, then `4.6667`, `0.0002`, `15.0000`
-- **Outcome:**
+- **Outcome:** matches. An error inside ∫'s function keeps the ∫, and R/S runs the failing line again. The earlier run never ended because the keyed-in 1 became a wrong sample.
 
 #### 64. The stopping rule for small and large integrals
 In P/R mode: `f LBL 5`, `1`, `STO + 0`, `R↓`, `eˣ`, `EEX 3 CHS`, `×`, `g RTN` (10⁻³·eˣ). Then `f SCI 9`, `0 STO 0`, `0 ENTER 1 f ∫ 5`. Write down the display, then `x⇄y` and the display, then `RCL 0` (the number of samples).
@@ -384,6 +384,64 @@ Reset and repeat with `EEX 2 0` in place of `EEX 3 CHS` (10²⁰·eˣ).
 - **Emulator before:** `1.718281-03`, `1.000000-12`, `6.300000 01`; then `1.718281 20`, `1.000000 11`, `6.300000 01`.
 - **Measured:** `1.718281-03`, `1.000000-12`, `6.300000 01`;
     then `1.718281 20`, `1.000000 11`, `6.300000 01`
+- **Outcome:** matches.
+
+## Follow-ups
+
+Checks 65 to 68 follow up on readings of checks 36 to 41 and 56 that the emulator cannot explain yet.
+
+#### 65. The key after `GTO f`
+Check 41 recorded nothing for `GTO f SIN`. This finds what the calculator is still waiting for.
+1. `g P/R`. The display shows `000-`.
+2. `GTO f SIN`. Write down the display.
+3. `√x`. Write down the display.
+4. `f CLEAR PRGM`. The display shows `000-` again.
+5. `GTO f CHS`. Write down the display.
+6. `1`. Write down the display.
+7. `g P/R` to leave P/R mode.
+- **Question:** in step 3, `001-42,23,11` (DIM A) would mean the `f` stays and `f SIN` starts DIM, which waits for its matrix; `001- 22 11` (GTO A) would mean SIN was ignored and GTO still waits; `001-    11` would mean everything was cancelled. Step 6 asks the same with `f CHS` (MATRIX): `001-42,16, 1` would be MATRIX 1, `001- 22  1` GTO 1.
+- **Emulator before:** `001-    23`, `002-    11`; `001-    16`, `002-     1`.
+- **Measured:**
+- **Outcome:**
+
+#### 66. The point of a `.n` register in three fields
+Check 40 showed `002-44,40, 3` for `STO + . 3`, without the point, while check 6b in [measurements.md](measurements.md) showed `001-42.21. ,2` for `LBL . 2` with the separators swapped, with the mark. This puts the two side by side.
+1. `g P/R`.
+2. `f LBL . 2`. Write down the line.
+3. `STO + . 3`. Write down the line.
+4. `RCL + . 4`. Write down the line.
+5. `g P/R` to leave P/R mode.
+- **Question:** in each line, look closely at the blank cell just before the last digit: is there a point at its bottom right? Write the line with the point where you see it.
+- **Emulator before:** `001-42,21, .2`, `002-44,40, .3`, `003-45,40, .4`.
+- **Measured:**
+- **Outcome:**
+
+#### 67. Digit entry without a typed point
+Checks 37 and 38 showed `3`, without a point, while a number is keyed in.
+1. `1 2 3 4 5`. Write down the display.
+2. `ENTER`.
+3. `1 2 EEX`. Write down the display.
+4. `ENTER`.
+5. `0 . 0 EEX`. Write down the display.
+6. `5`. Write down the display.
+7. `ENTER`. Write down the display.
+- **Question:** whether the thousands separator shows while a number is keyed in (step 1), and whether a mantissa of 0.0 turns into 1 on EEX, as 0 does (check 36).
+- **Emulator before:** `12,345.`; `12.      00`; `0.0      00`, `0.0      05`, `0.0000`.
+- **Measured:**
+- **Outcome:**
+
+#### 68. More 0×0 matrices
+Check 56 found that a 0×0 matrix is not always Error 11. After a Continuous Memory reset, matrix B is 0×0. If a step shows an error, press `←` before the next step.
+1. `f RESULT C`.
+2. `RCL MATRIX B`, `f MATRIX 7` (row norm). Write down the display.
+3. `RCL MATRIX B`, `f MATRIX 8` (Frobenius norm). Write down the display.
+4. `RCL MATRIX B`, `2`, `×`. Write down the display.
+5. `RCL MATRIX B`, `ENTER`, `×`. Write down the display.
+6. `RCL MATRIX B`, `ENTER`, `÷`. Write down the display.
+7. `RCL MATRIX B`, `f MATRIX 4` (transpose). Write down the display.
+- **Question:** whether every operation on a 0×0 matrix works as on an empty matrix, giving a 0×0 result or 0 for a norm.
+- **Emulator before:** `Error 11` each time.
+- **Measured:**
 - **Outcome:**
 
 ## Not covered

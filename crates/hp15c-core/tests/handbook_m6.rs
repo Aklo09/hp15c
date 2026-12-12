@@ -1843,7 +1843,7 @@ fn missing_label_and_descriptors() {
 }
 
 /// Error 0 (and every other error) inside the function stops the program at the failing
-/// line and keeps the ∫, as it does for a SOLVE (check 28b; *unverified* for ∫): R/S runs
+/// line and keeps the ∫, as it does for a SOLVE (check 28b; for ∫, check 63 in `docs/checks-round3.md`): R/S runs
 /// the failing line again, and a keyboard RTN drops the ∫.
 #[test]
 fn an_error_in_the_function_keeps_the_integral() {

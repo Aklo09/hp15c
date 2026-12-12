@@ -2,27 +2,23 @@
 
 ## Emulator
 
-Both rounds of checks in [measurements.md](measurements.md), run on an original HP-15C on 2026-12-09, are reflected in the code and in [decisions.md](decisions.md). These rules follow from the measured ones but were not measured themselves:
-- Program lines with a decimal field in two fields, such as `STO .3` (`003- 44  .3`), and in three fields, such as `STO + .3` (`003-44,40, .3`).
-- MEM with a one-digit `uu`, right-aligned like `dd` and `pp`.
-- `STO g (i)` and `RCL g (i)` with a number in I and a descriptor in Y, X or the stored value.
-- Zero pivots: whether the largest element of the column sets the power of ten (the measured matrices had all elements equal).
-- An error inside ∫'s function keeping the ∫, as it keeps a SOLVE.
-- A key that does not fit after the `f` inside a pending instruction (`GTO f SIN` gives SIN). Two consequences of the rule: in Run mode `GTO R/S` starts the program, and `5 STO . .` continues the entry as `5.`.
+The first two rounds of checks in [measurements.md](measurements.md) (2026-12-09) and the third round in [checks-round3.md](checks-round3.md) (checks 35–64, 2026-12-12), all run on an original HP-15C, are reflected in the code and in [decisions.md](decisions.md), except for these differences, each with a follow-up check in [checks-round3.md](checks-round3.md):
+- Program lines with a `.n` register (check 40): in two fields the point sits on the blank cell after the first field (`001-  44 .3`), not as `001- 44  .3`; in three fields `STO + .3` showed no point (`002-44,40, 3`) while `LBL .2` showed one. Check 66.
+- A key after the `f` inside a pending instruction (check 41): `GTO f SIN` records nothing, where the emulator records SIN. Perhaps the `f` stays and `f SIN` starts DIM. Check 65.
+- 0×0 matrices (check 56): `+` and `1/x` give a 0×0 result and MATRIX 9 gives 1, where the emulator gives Error 11. Check 68 tries the other operations.
 
-[checks-round3.md](checks-round3.md) has a keystroke check for most of these rules and of the questions below.
+Inferred from the measured rules, not measured themselves (the rule and its check are in [decisions.md](decisions.md)):
+- EEX with a zero mantissa other than `0`, such as `0.0` (check 67), and the thousands separator while a number is keyed in (check 67).
+- Which writes to a matrix element clear its LU form: `STO g` was measured; STO, STO arithmetic, x⇄, ISG and DSE on an element are assumed to do the same.
 
 Still to check against a real HP-15C or the Owner's Handbook (see [reference.md](reference.md)):
-- Digit entry: what EEX shows with leading zeros after the point (`.0000012345 EEX` shows `0.000001 00` here), and EEX with a zero mantissa.
-- Whether program edits clear pending returns, as they do here.
-- RCL Σ+ with a matrix descriptor in R3 or R5 (Error 1 here), and whether it leaves LASTx alone.
-- Matrices: the USER form of STO/RCL (i) with a number in I (no increment, no skip); pivot ties; Error 11 for 0×0 arguments; 0 ÷ matrix (a zero matrix here); A ÷ A; Error 0 for a 0 stored on the diagonal of an LU form. Compare a few determinants and inverses of ill-conditioned matrices digit by digit: the emulator sums exactly, which may be more precise than the calculator.
 - SOLVE: SST through a SOLVE; which x is left after Error 8 when several samples tie.
-- ∫: the stopping floor for integrals far from 1 to 10 (checked at 1.7E5); what happens after very many samples.
+- ∫: what happens after very many samples.
 - SOLVE on the sunrise polynomial (AFH pp. 15–16) from 1000 and 1100: the Handbook shows Error 8 at x = 278.4497 with Z = 7.8948. Here a secant step crosses the hill and the search ends at the root 7.5137 instead.
 - The annuity program (AFH pp. 26–27) with i = 0: p. 27 says Error 0 (Error 4 for PMT), but by the listing, lines 095–096 jump to the missing label 0 first, which is Error 4 for every variable. Here it is Error 4.
 
 Known limits:
+- Ill-conditioned matrices can differ in the last digit: for the inverse of the 3×3 Hilbert matrix an original HP-15C gives B(1, 1) = `9000000062` and the emulator `9000000061`, while the determinant and B(2, 2) and B(3, 3) agree (check 62). The emulator sums products exactly; how the calculator rounds them is not known.
 - RAD trig for |x| ≥ 10⁸ uses plain `f64`, so the last digits can be wrong there. Documented in `math/sci.rs` (`sin_cos`).
 - SOLVE is slow on two kinds of minimum, though it ends correctly: a cusp at 0 such as |x|^0.1 + 1E−9 takes about 345 evaluations before Error 8, and x² from 1, 2 takes about 100 before x² underflows to a root, because the square-root parabola that speeds up x⁴ suits x² badly.
 

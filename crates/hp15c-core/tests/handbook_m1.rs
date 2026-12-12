@@ -287,33 +287,48 @@ fn comma_grouping() {
     ]);
 }
 
+/// Checks 37 and 38 in docs/checks-round3.md, measured on an original HP-15C
+/// (2026-12-12): the display shows a decimal point during entry only if `.` was pressed,
+/// also after MEM or P/R ended the previous number.
+#[test]
+fn entry_shows_a_point_only_if_typed() {
+    run_table(&[
+        ("1 2 g RCL 3", "3"),
+        ("1 2 g R/S g R/S 3", "3"),
+        (". 0", "0.0"),
+        ("1 2 3 . 4 5 6 7 EEX", "123.4567 00"),
+        // Inferred, not measured (step 3 of check 67): no typed point after EEX either.
+        ("1 2 EEX", "12      00"),
+    ]);
+}
+
 #[test]
 fn digit_entry_display() {
     run_table(&[
-        ("1 2 3 4 5", "12,345."),
+        ("1 2 3 4 5", "12,345"),
         ("1 2 3 .", "123."),
         (".", "0."),
         (". 5", "0.5"),
-        ("0", "0."),
-        ("0 0 5", "5."),
+        ("0", "0"),
+        ("0 0 5", "5"),
         ("1 . 2 3 EEX 5", "1.23     05"),
         ("1 . 2 3 EEX 5 CHS", "1.23    -05"),
         ("1 . 2 3 EEX", "1.23     00"),
-        ("EEX", "1.       00"),
-        ("EEX 3", "1.       03"),
-        ("1 EEX 1 2 3", "1.       23"),
-        ("1 2 CHS", "-12."),
-        ("1 2 CHS CHS", "12."),
-        ("1 2 3 BSP", "12."),
-        ("1 . 5 BSP BSP", "1."),
-        ("1 2 . BSP", "12."),
-        ("1 EEX 5 BSP", "1.       00"),
-        ("1 EEX 5 BSP BSP", "1."),
-        ("1 2 3 4 5 6 7 8 9 0", "1,234,567,890."),
-        ("1 2 3 4 5 6 7 8 9 0 1 2", "1,234,567,890."),
+        ("EEX", "1       00"),
+        ("EEX 3", "1       03"),
+        ("1 EEX 1 2 3", "1       23"),
+        ("1 2 CHS", "-12"),
+        ("1 2 CHS CHS", "12"),
+        ("1 2 3 BSP", "12"),
+        ("1 . 5 BSP BSP", "1"),
+        ("1 2 . BSP", "12"),
+        ("1 EEX 5 BSP", "1       00"),
+        ("1 EEX 5 BSP BSP", "1"),
+        ("1 2 3 4 5 6 7 8 9 0", "1,234,567,890"),
+        ("1 2 3 4 5 6 7 8 9 0 1 2", "1,234,567,890"),
         ("1 2 . 3 . 4", "12.34"),
-        ("1 EEX . 5", "1.       05"),
-        ("1 EEX 5 EEX 6", "1.       56"),
+        ("1 EEX . 5", "1       05"),
+        ("1 EEX 5 EEX 6", "1       56"),
         ("1 2 EEX 3 CHS ENTER", "0.0120"),
     ]);
 }
@@ -339,7 +354,7 @@ fn backspace_when_not_entering_clears_x() {
 fn entry_is_terminated_by_operations() {
     let mut calc = Calculator::new();
     assert_display(&mut calc, "1 2 3 ENTER", "123.0000");
-    assert_display(&mut calc, "4 5", "45.");
+    assert_display(&mut calc, "4 5", "45");
     assert_display(&mut calc, "+", "168.0000");
     assert_display(&mut calc, "1 . 5 CHS", "-1.5");
     // CHS outside entry negates X.
@@ -357,7 +372,7 @@ fn division_by_zero() {
     // The next key only clears the error.
     assert_display(&mut calc, "7", "0.0000");
     assert_stack(&calc, [0.0, 5.0, 0.0, 0.0]);
-    assert_display(&mut calc, "7", "7.");
+    assert_display(&mut calc, "7", "7");
     assert_display(&mut calc, "ENTER 0 /", "Error 0");
     assert_display(&mut calc, "ON", "0.0000");
 
@@ -399,7 +414,7 @@ fn overflow_clamps_and_blinks() {
     // Other keys execute and leave the flag set.
     calc.press_keys("1").unwrap();
     assert!(calc.display().blinking);
-    assert_eq!(calc.display().text, "1.");
+    assert_eq!(calc.display().text, "1");
 
     // `<-` clears flag 9 only: X and lift are unchanged.
     let mut calc = Calculator::new();
@@ -511,7 +526,7 @@ fn unknown_mnemonic_is_an_error_and_presses_nothing() {
     assert!(calc.press_keys("1 2 FOO 3").is_err());
     assert_eq!(calc.display().text, "0.0000");
     calc.press(Key::D1);
-    assert_eq!(calc.display().text, "1.");
+    assert_eq!(calc.display().text, "1");
 }
 
 #[test]
@@ -582,7 +597,7 @@ fn digit_separators_in_every_display() {
     calc.swap_digit_separators();
     assert_eq!(calc.radix_mark(), RadixMark::Comma);
     // Digit entry.
-    assert_display(&mut calc, "1 2 3 4 5", "12.345,");
+    assert_display(&mut calc, "1 2 3 4 5", "12.345");
     assert_display(&mut calc, "1 2 3 .", "12.345.123,");
     assert_display(&mut calc, "CHS", "-12.345.123,");
     calc.press_keys("ENTER g BSP").unwrap();
@@ -684,11 +699,11 @@ fn clear_prefix_ends_digit_entry() {
     let mut calc = Calculator::new();
     calc.press_keys("1 2 f BSP").unwrap();
     assert_eq!(calc.mantissa_digits(), "1200000000");
-    assert_display(&mut calc, "3", "3.");
+    assert_display(&mut calc, "3", "3");
     assert_display(&mut calc, "+", "15.0000");
     // Without the key the digits go on: 123.
     let mut calc = Calculator::new();
-    assert_display(&mut calc, "1 2 3", "123.");
+    assert_display(&mut calc, "1 2 3", "123");
     // It cancels a pending prefix and still ends the entry.
     let mut calc = Calculator::new();
     calc.press_keys("1 2 f f BSP 3 +").unwrap();

@@ -176,7 +176,8 @@ pub struct MemoryStatus {
 impl fmt::Display for MemoryStatus {
     /// Formats as the display shows it, with `dd`, `uu` and `pp` each right-aligned in two
     /// cells: `19 46  0-0`, `19 45  1-6`, ` 1 64  0-0`. Measured on an original HP-15C
-    /// (2026-12-09), except `uu` below 10, which is placed like the others (*unverified*).
+    /// (2026-12-09), and `uu` below 10 is placed like the others (`56  9  0-0`, check 39
+    /// in `docs/checks-round3.md`, 2026-12-12).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
