@@ -15,7 +15,7 @@
 Milestone 7 steps, one at a time because each touches many files:
 1. **Digit separators** (Owner's Handbook p. 61): ON/. swaps the radix mark and the digit-group separator, so 12345.67 shows as `12,345.67` or `12.345,67`. The emulator does not model switching off, so a front end maps the key chord to a `Calculator` method. Done: `Calculator::swap_digit_separators` and `RadixMark`.
 2. **Issue #9:** a `Digit` type for the 0–9 values in `Op`, `Notation` and `FlagArg`, so that a saved state with an impossible display format is rejected on load. Done.
-3. **Issue #8:** narrow the public API to what a front end needs. Done: the crate-root re-exports and `math` are the public API; `Op` and `ProgramTextErrorKind` are `#[non_exhaustive]`. A front end has no public way to format a number other than X as the display does; add a `Calculator` method for it when a front end needs one.
+3. **Issue #8:** narrow the public API to what a front end needs. Done: the crate-root re-exports and `math` are the public API; `Op` and `ProgramTextErrorKind` are `#[non_exhaustive]`. `Calculator::format` (issue #29) formats any value as the display formats X.
 4. **Issue #7:** debug assertions beside the silent fallbacks on conversions that cannot fail. Done: `.or_invariant(fallback)` (`invariant.rs`) asserts in debug builds and returns the fallback in release.
 5. **Hardware checklist:** one check per open question in `docs/open-issues.md` and per *unverified* choice in `docs/decisions.md`, each with exact keystrokes from a cleared calculator. `docs/measurements.md` holds each check with the emulator's reading before it, the user's reading and the outcome.
 6. **Issues #20–#22,** from the review of 2026-12-09. Done:
@@ -52,6 +52,10 @@ Milestone 7 steps, one at a time because each touches many files:
     - after follow-up checks 65, 66 and 68: a `.n` register in a two-field program line (`001-  44 .3`); a key that does not fit after the `f` inside GTO acts as an `f`-shifted key (`GTO f SIN` starts DIM); a 0×0 matrix works as an empty matrix.
 
     Check 62 differs in the last digit of one element, a known limit in `docs/open-issues.md`.
+11. **Issues #29–#31,** for front ends that show more than the real display:
+    - #29: `Calculator::format(value)` formats any number or descriptor as the display formats X. Done.
+    - #30: public instruction names (`LBL .2`, `STO + 1`).
+    - #31: an instruction as the keys that key it in (`f LBL . 2`), with the printed key labels.
 
 Milestone 6 steps (Owner's Handbook Sections 13 and 14, pp. 180–204, and Appendices C–E; Advanced Functions Handbook Sections 1 and 2, pp. 10–55, and p. 63):
 1. **1, SOLVE:** the instruction (`f ÷ label`, keycode `42,10,n`, two bytes); running the user's function through the executor, with the stack filled with x before each call; the root search; the results in X, Y, Z and T; Error 8 from the keyboard and the skip in a program; the single-estimate rule; Error 7 for SOLVE inside SOLVE; Error 10 when 5 pool registers are not free; the pending returns it uses; R/S halting and resuming it; complex mode using the real stack only. Tested with the examples of Section 13 and Appendix D, in `tests/handbook_m6.rs`. Done: the search is in `math/solve.rs`, its driving in `exec.rs`.
