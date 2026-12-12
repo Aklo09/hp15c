@@ -26,7 +26,7 @@ Done:
 - **SOLVE and ∫:** finding a root of a function that a program computes, and integrating one with an uncertainty for the result. Each can run inside the other's function.
 
 That covers every function on the keyboard. Left to do:
-- **A few checks on a real HP-15C.** Two rounds of keystroke checks on an original HP-15C ([docs/measurements.md](docs/measurements.md), each check with its result) settled most of the behaviors the Handbooks leave open. [docs/open-issues.md](docs/open-issues.md) lists what is still inferred or unchecked.
+- **A few checks on a real HP-15C.** Three rounds of keystroke checks on an original HP-15C ([docs/measurements.md](docs/measurements.md) and [docs/checks-round3.md](docs/checks-round3.md), each check with its result) settled most of the behaviors the Handbooks leave open. [docs/open-issues.md](docs/open-issues.md) lists what is still inferred or unchecked.
 - **A front end.** This repository has only the core library.
 
 The milestone plan is in [docs/plan.md](docs/plan.md).
@@ -47,6 +47,28 @@ assert_eq!(calc.display().text, "49.0000");
 ```
 
 Programs can be saved as text and loaded back with `Calculator::save_program` and `Calculator::load_program`, which the real calculator cannot do. The text follows the Owner's Handbook listings, for example `001-42,21,11  # LBL A`, so a listing from the Handbook can be typed in and loaded: copy the line numbers and keycodes, and leave out the key names the Handbook prints beside them, or put them after a `#`. The format is described in [docs/decisions.md](docs/decisions.md#program-files).
+
+## For front ends
+
+A front end can show more than the real display has room for. These additions are not on the calculator; `display()` stays as the HP-15C shows it.
+
+- `Calculator::format(value)` formats any number or matrix descriptor as the display formats X, so Y, Z, T, LASTx, registers (`register_value`) and matrix elements (`matrix`) can be shown the calculator's way.
+- An instruction (`Op`, from `program_lines()`) has a name, `op.to_string()`, and the keys that key it in, `op.keys()` and `op.key_labels()`:
+
+```rust
+use hp15c_core::Calculator;
+
+let mut calc = Calculator::new();
+// In P/R mode, key in LBL .2.
+calc.press_keys("g R/S f SST . 2").unwrap();
+let op = calc.program_lines()[0];
+assert_eq!(calc.display().text, "001-42,21, .2");
+assert_eq!(op.to_string(), "LBL .2");
+assert_eq!(op.key_labels(), ["f", "LBL", ".", "2"]);
+```
+
+- `Calculator::pending()` names the instruction waiting for its argument, which the real calculator shows nowhere.
+- `Calculator::internal_errors()` counts the emulator's own invariant failures in a release build, so a front end can offer a bug report.
 
 ## Building
 

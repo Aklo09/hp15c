@@ -205,6 +205,35 @@ fn saved_text_format() {
     assert_eq!(calc.save_program(), expected);
 }
 
+/// Program files keep the ASCII `-` in their comments, though `Op`'s `Display` writes `−`.
+#[test]
+fn saved_comments_keep_the_ascii_minus() {
+    let mut calc = Calculator::new();
+    key_in_program(
+        &mut calc,
+        &[
+            ("-", "30"),
+            ("STO - 1", "44,30, 1"),
+            ("RCL - . 2", "45,30,.2"),
+            ("g S+", "43 49"),
+            ("STO / 3", "44,10, 3"),
+            ("f SST sqrt", "42,21,11"),
+            ("f x<>y", "42 34"),
+        ],
+    );
+    let expected = "\
+# HP-15C program: 7 lines, 10 bytes
+001-      30  # -
+002-44,30, 1  # STO - 1
+003-45,30,.2  # RCL - .2
+004-   43 49  # Σ-
+005-44,10, 3  # STO ÷ 3
+006-42,21,11  # LBL A
+007-   42 34  # CLEAR REG
+";
+    assert_eq!(calc.save_program(), expected);
+}
+
 #[test]
 fn mnemonics_use_key_labels() {
     let ops = [

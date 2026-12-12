@@ -54,8 +54,10 @@ Milestone 7 steps, one at a time because each touches many files:
     Check 62 differs in the last digit of one element, a known limit in `docs/open-issues.md`.
 11. **Issues #29–#31,** for front ends that show more than the real display:
     - #29: `Calculator::format(value)` formats any number or descriptor as the display formats X. Done.
-    - #30: public instruction names (`LBL .2`, `STO + 1`).
-    - #31: an instruction as the keys that key it in (`f LBL . 2`), with the printed key labels.
+    - #30: `Op` implements `Display` with the instruction's name (`LBL .2`, `STO + 1`), the same names saved program files carry as comments. Done.
+    - #31: `Op::keys` and `Op::key_labels` give the keys that key an instruction in and the label each reads in its position (`f LBL . 2`). Done.
+
+    The README's "For front ends" section lists these additions.
 
 Milestone 6 steps (Owner's Handbook Sections 13 and 14, pp. 180–204, and Appendices C–E; Advanced Functions Handbook Sections 1 and 2, pp. 10–55, and p. 63):
 1. **1, SOLVE:** the instruction (`f ÷ label`, keycode `42,10,n`, two bytes); running the user's function through the executor, with the stack filled with x before each call; the root search; the results in X, Y, Z and T; Error 8 from the keyboard and the skip in a program; the single-estimate rule; Error 7 for SOLVE inside SOLVE; Error 10 when 5 pool registers are not free; the pending returns it uses; R/S halting and resuming it; complex mode using the real stack only. Tested with the examples of Section 13 and Appendix D, in `tests/handbook_m6.rs`. Done: the search is in `math/solve.rs`, its driving in `exec.rs`.
@@ -120,7 +122,8 @@ crates/hp15c-core/src/
   stack.rs      X Y Z T, LASTx, stack lift
   program.rs    program memory: the lines, the current line, editing, label search
   exec.rs       running programs: RunState, step(), the return stack, driving SOLVE and ∫
-  program_text.rs  saving and loading programs as text, mnemonics
+  program_text.rs  saving and loading programs as text
+  op_text.rs    an Op's name (Display), keys() and key_labels()
   matrix.rs     matrices A–E, descriptors and the Value type
   matrix_ops.rs the matrix operations: + − × ÷, 1/x, CHS, MATRIX 2–9, Py,x, Cy,x
   memory.rs     R0–R65 up to the highest allocated register (DIM (i)), and I; statistics registers R2–R7
