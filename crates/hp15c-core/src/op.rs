@@ -118,7 +118,8 @@ pub enum StatFn {
     Add,
     /// `Σ−` (g Σ+): remove the pair (X, Y) from the sums.
     Remove,
-    /// `CLEAR Σ` (f GSB): zero R2 to R7 and the stack.
+    /// `CLEAR Σ` (f GSB): zero R2 to R7 and the real X, Y, Z and T. The imaginary stack
+    /// is left alone.
     Clear,
     /// `x̄` (g 0): the means of x and y.
     Mean,
@@ -990,23 +991,20 @@ impl Op {
     /// The program memory the instruction takes, in bytes (1 or 2), or 0 if it is not
     /// programmable.
     ///
-    /// Two bytes: `LBL .n`, `GTO .n`, `SF`, `CF`, `F?`, `FIX`, `SCI` and `ENG` (all
+    /// Two bytes: `LBL .n`, `GTO .n`, `GSB .n`, `SF`, `CF`, `F?`, `FIX`, `SCI` and `ENG` (all
     /// forms), `x⇄`, `DSE` and `ISG` on R2 to R.9, `STO` and `RCL` with an arithmetic
     /// operator, `MATRIX n`, `STO MATRIX A` to `E`, `SOLVE` and `∫` (every label), the "User"
     /// forms
     /// of `STO` and `RCL` ([`Op::StoUser`], [`Op::RclUser`]), and `STO g (i)` and
     /// `RCL g (i)`. Everything
-    /// else, including `GSB .n`, `DIM A` to `E` and `DIM I`, `RCL MATRIX`, the RESULT
-    /// forms and `STO g A` to `E`, takes one byte (Owner's Handbook p. 218 lists the
-    /// two-byte instructions).
+    /// else, including `DIM A` to `E` and `DIM I`, `RCL MATRIX`, the RESULT forms and
+    /// `STO g A` to `E`, takes one byte (Owner's Handbook p. 218 lists the two-byte
+    /// instructions, but not `GSB .n`, which measured as two bytes on an original
+    /// HP-15C, 2026-12-12, check 45 in `docs/checks-round3.md`).
     pub fn bytes(self) -> u8 {
         match self {
-            Op::Label(l) | Op::Gto(Target::Label(l)) => {
-                if l.is_dotted() {
-                    2
-                } else {
-                    1
-                }
+            Op::Label(l) | Op::Gto(Target::Label(l)) | Op::Gsb(Target::Label(l)) => {
+                if l.is_dotted() { 2 } else { 1 }
             }
             Op::SetFlag(_)
             | Op::ClearFlag(_)
@@ -1226,6 +1224,8 @@ mod tests {
             Op::Sci(Digit::D0),
             Op::Eng(Digit::D9),
             Op::IndirectFormat(FormatKind::Sci),
+            Op::Gsb(Target::Label(label(10))),
+            Op::Gsb(Target::Label(label(19))),
             Op::Exchange(reg(2)),
             Op::Dse(reg(9)),
             Op::Isg(dotted(0)),
@@ -1258,7 +1258,7 @@ mod tests {
             Op::Gto(Target::Label(label(9))),
             Op::Gto(Target::Label(label(24))),
             Op::Gto(Target::Indirect),
-            Op::Gsb(Target::Label(label(10))),
+            Op::Gsb(Target::Label(label(9))),
             Op::Gsb(Target::Indirect),
             Op::Exchange(reg(0)),
             Op::Exchange(reg(1)),

@@ -120,7 +120,7 @@ fn run_program(calc: &mut Calculator) {
 fn dimension_a_to_2_by_3() {
     let mut calc = Calculator::new();
     assert_display(&mut calc, "2 ENTER", "2.0000");
-    assert_display(&mut calc, "3", "3.");
+    assert_display(&mut calc, "3", "3");
     // f DIM A: the display shows X, which DIM leaves alone.
     assert_display(&mut calc, "f SIN sqrt", "3.0000");
     assert_eq!(dims(&calc, MatrixName::A), (2, 3));
@@ -1237,7 +1237,7 @@ fn changing_a23_through_r0_and_r1() {
     let mut calc = with_a_one_to_six();
     assert_display(&mut calc, "2 STO 0", "2.0000");
     assert_display(&mut calc, "3 STO 1", "3.0000");
-    assert_display(&mut calc, "9", "9.");
+    assert_display(&mut calc, "9", "9");
     assert_display(&mut calc, "STO sqrt", "9.0000");
     assert_eq!(
         elements(&calc, MatrixName::A),
@@ -1261,7 +1261,7 @@ fn changing_a23_through_r0_and_r1() {
 #[test]
 fn recalling_a21_with_the_stack() {
     let mut calc = with_a_one_to_six();
-    assert_display(&mut calc, "2 ENTER 1", "1.");
+    assert_display(&mut calc, "2 ENTER 1", "1");
     assert_display(&mut calc, "RCL g sqrt", "4.0000");
     // R0 and R1 are untouched, and so is USER mode's effect: it is off here anyway.
     assert_eq!(indices(&calc), (1.0, 1.0));
@@ -1658,10 +1658,32 @@ fn g_forms_with_a_number_in_i() {
     calc.press_keys("1 0 f SIN COS 2 0 STO TAN 1 ENTER 1")
         .unwrap();
     assert_fails(&mut calc, "STO g COS", 3);
+}
 
-    // A descriptor in Y or X, or as the value stored, is Error 1 (unverified).
+/// Check 54 in docs/checks-round3.md, measured on an original HP-15C (2026-12-12): with a
+/// number in I, STO g (i) and RCL g (i) accept descriptors as the value stored, as the
+/// row and as the column. From `2 ENTER 2 f DIM A` and `5 STO I`, with ← between the
+/// parts and no reset.
+#[test]
+fn g_forms_with_a_number_in_i_accept_descriptors() {
     let mut calc = Calculator::new();
     calc.press_keys("2 ENTER 2 f SIN sqrt 5 STO TAN").unwrap();
+    // The descriptor is stored in R5, and X shows the stored value.
+    assert_display(
+        &mut calc,
+        "RCL CHS sqrt ENTER 1 ENTER 1 STO g COS",
+        "A     2   2",
+    );
+    // As the row in Y.
+    calc.press_keys("BSP").unwrap();
+    assert_display(&mut calc, "7 ENTER RCL CHS sqrt 1 STO g COS", "7.0000");
+    // As the column in X; R5 holds 7 from the step before.
+    calc.press_keys("BSP").unwrap();
+    assert_display(&mut calc, "1 ENTER RCL CHS sqrt RCL g COS", "7.0000");
+    // With a descriptor in I nothing changes: Error 1 for a descriptor as row or column
+    // or as the value stored.
+    let mut calc = with_a_one_to_six();
+    calc.press_keys("RCL CHS sqrt STO TAN").unwrap();
     calc.press_keys("RCL CHS sqrt 1").unwrap();
     assert_fails(&mut calc, "RCL g COS", 1);
     calc.press_keys("1 RCL CHS sqrt").unwrap();
@@ -2075,11 +2097,11 @@ fn transpose_p151() {
 fn scalar_with_a_matrix_pp152_153() {
     let mut calc = with(&[(MA, 2, 3, &["1", "2", "3", "4", "5", "9"])]);
     calc.press_keys(&result_keys(MB)).unwrap();
-    assert_display(&mut calc, &format!("{} 2", rcl(MA)), "2.");
+    assert_display(&mut calc, &format!("{} 2", rcl(MA)), "2");
     assert_display(&mut calc, "*", "b     2   3");
     assert_elements(&calc, MB, &[2.0, 4.0, 6.0, 8.0, 10.0, 18.0]);
     // B is the result matrix and the matrix in Y: 1 − gives B − 1 in B.
-    assert_display(&mut calc, "1", "1.");
+    assert_display(&mut calc, "1", "1");
     assert_display(&mut calc, "-", "b     2   3");
     assert_elements(&calc, MB, &[1.0, 3.0, 5.0, 7.0, 9.0, 17.0]);
     assert_eq!(calc.x_value(), B);
@@ -2327,8 +2349,8 @@ fn division_reuses_the_lu_form() {
     assert_eq!(calc.matrix(MA).pivots(), [1, 1]);
 }
 
-/// The pivot record travels with the LU flag: STO MATRIX copies it, storing one element
-/// keeps it, and MATRIX 4, CHS, DIM and a fill drop it.
+/// The pivot record travels with the LU flag: STO MATRIX copies it, and storing one
+/// element, MATRIX 4, CHS, DIM and a fill drop it.
 #[test]
 fn lu_form_and_pivot_record_travel_together() {
     let mut calc = with(&[(MA, 2, 2, &["0", "1", "1", "2"])]);
@@ -2340,10 +2362,12 @@ fn lu_form_and_pivot_record_travel_together() {
     calc.press_keys(&format!("{} {} 1/x", result_keys(MC), rcl(MB)))
         .unwrap();
     assert_elements(&calc, MC, &[-2.0, 1.0, 1.0, 0.0]);
-    // Storing one element keeps the form (p. 144 stores through R0 and R1).
-    calc.press_keys("1 STO 0 1 STO 1 7 STO ex").unwrap();
-    assert!(calc.matrix(MB).is_lu());
-    assert_eq!(calc.matrix(MB).pivots(), [1, 1]);
+    // Storing one element drops the form (p. 144 stores through R0 and R1); inferred from check 60 in
+    // docs/checks-round3.md.
+    let mut stored = calc.clone();
+    stored.press_keys("1 STO 0 1 STO 1 7 STO ex").unwrap();
+    assert!(!stored.matrix(MB).is_lu());
+    assert!(stored.matrix(MB).pivots().is_empty());
     // Operations that write the elements of X clear the form.
     for keys in ["f CHS 4", "CHS"] {
         let mut copy = calc.clone();
@@ -2356,6 +2380,49 @@ fn lu_form_and_pivot_record_travel_together() {
         copy.press_keys(keys).unwrap();
         assert!(!copy.matrix(MB).is_lu(), "{keys}");
         assert!(copy.matrix(MB).pivots().is_empty(), "{keys}");
+    }
+}
+
+/// Check 60 in docs/checks-round3.md, measured on an original HP-15C (2026-12-12): storing
+/// an element clears the LU flag of its matrix, so the
+/// matrix is then inverted as an ordinary one. A is (1, 2), (3, 4), keyed in USER mode.
+#[test]
+fn storing_an_element_clears_the_lu_flag() {
+    let mut calc = Calculator::new();
+    calc.press_keys("2 ENTER 2 f SIN sqrt f CHS 1 f RCL 1 STO sqrt 2 STO sqrt 3 STO sqrt")
+        .unwrap();
+    calc.press_keys("4 STO sqrt f RCL").unwrap();
+    assert_eq!(elements(&calc, MA), [1.0, 2.0, 3.0, 4.0]);
+    calc.press_keys(&format!("{} {}", result_keys(MB), rcl(MA)))
+        .unwrap();
+    assert_display(&mut calc, "f CHS 9", "-2.0000");
+    assert_display(&mut calc, &rcl(MB), "b--   2   2");
+    // STO g B writes 0 into B(2,2), which held about 0.6667; the form is gone.
+    assert_display(&mut calc, "0 ENTER 2 ENTER 2 STO g ex", "0.0000");
+    assert_display(&mut calc, &rcl(MB), "b     2   2");
+    // B is inverted as an ordinary matrix, into itself as the result matrix.
+    assert_display(&mut calc, "1/x", "b     2   2");
+    calc.press_keys(&rcl(MB)).unwrap();
+    assert_display(&mut calc, "f CHS 9", "-0.7500");
+}
+
+/// Every write to an element clears the LU flag: STO arithmetic, x<>y, ISG and DSE (the
+/// rule is inferred from check 60, which measured `STO g` only).
+#[test]
+fn every_element_write_clears_the_lu_flag() {
+    let mut base = with(&[(MA, 2, 2, &["1", "2", "3", "4"])]);
+    base.press_keys(&format!(
+        "{} {} f CHS 9 1 STO 0 1 STO 1",
+        result_keys(MB),
+        rcl(MA)
+    ))
+    .unwrap();
+    assert!(base.matrix(MB).is_lu());
+    for keys in ["5 STO + ex", "f 4 ex", "f 6 ex", "f 5 ex"] {
+        let mut calc = base.clone();
+        calc.press_keys(keys).unwrap();
+        assert!(!calc.matrix(MB).is_lu(), "{keys}");
+        assert!(calc.matrix(MB).pivots().is_empty(), "{keys}");
     }
 }
 
@@ -2469,8 +2536,8 @@ fn chs_on_a_matrix() {
     assert!(!calc.matrix(MA).is_lu());
     assert!(calc.matrix(MA).pivots().is_empty());
     // CHS on a number being entered is the usual sign change.
-    assert_display(&mut calc, "5", "5.");
-    assert_display(&mut calc, "CHS", "-5.");
+    assert_display(&mut calc, "5", "5");
+    assert_display(&mut calc, "CHS", "-5");
     assert_eq!(calc.x().to_f64(), -5.0);
 }
 
@@ -2609,8 +2676,10 @@ fn result_matrix_that_does_not_fit_is_error_10() {
     assert_eq!(elements(&calc, MA), [4.0; 16]);
 }
 
-/// Dividing a matrix by zero is Error 0, after the other checks, and changes nothing. An
-/// LU form edited to have a zero on its diagonal is Error 0 too.
+/// Dividing a matrix by zero is Error 0, after the other checks, and changes nothing.
+/// Inverting the LU form of a singular matrix is not: its zero pivot was replaced, and no
+/// key sequence can put a zero on the diagonal of an LU form, since storing an element
+/// clears the form.
 #[test]
 fn division_by_zero_is_error_0() {
     let mut calc = with(&[(MA, 2, 2, &["1", "2", "3", "4"])]);
@@ -2625,14 +2694,12 @@ fn division_by_zero_is_error_0() {
     calc.press_keys(&format!("{} 0 {} /", result_keys(MB), rcl(MA)))
         .unwrap();
     assert_eq!(elements(&calc, MB), [0.0; 4]);
-    // Zero in a diagonal element of an LU form: 1/x is Error 0.
-    let mut calc = with(&[(MA, 2, 2, &["2", "3", "1", "1"])]);
-    calc.press_keys(&format!("{} f CHS 9", rcl(MA))).unwrap();
-    calc.press_keys("2 STO 0 2 STO 1 0 STO sqrt").unwrap();
-    assert!(calc.matrix(MA).is_lu());
+    let mut calc = with(&[(MA, 2, 2, &["1", "2", "2", "4"])]);
     calc.press_keys(&result_keys(MB)).unwrap();
-    calc.press_keys(&rcl(MA)).unwrap();
-    assert_fails(&mut calc, "1/x", 0);
+    calc.press_keys(&format!("{} f CHS 9", rcl(MA))).unwrap();
+    assert!(calc.matrix(MB).is_lu());
+    calc.press_keys(&rcl(MB)).unwrap();
+    assert_display(&mut calc, "1/x", "b     2   2");
 }
 
 /// MATRIX 6: R − YX with one rounding per element, R keeping its size and losing its LU
@@ -3137,7 +3204,7 @@ fn py_x_and_cy_x_with_numbers_and_descriptors() {
     let mut calc = Calculator::new();
     calc.press_keys("5 ENTER 3").unwrap();
     assert_display(&mut calc, PYX, "60.0000");
-    assert_display(&mut calc, "5 ENTER 3", "3.");
+    assert_display(&mut calc, "5 ENTER 3", "3");
     assert_display(&mut calc, CYX, "10.0000");
     for complex in [false, true] {
         for keys in [PYX, CYX] {

@@ -799,7 +799,7 @@ fn cash_flow() -> Calculator {
 /// stores the next element. Returns the display after each of the elements.
 #[track_caller]
 fn store_cash_flows(c: &mut Calculator, groups: &[(&str, &str)]) -> Vec<String> {
-    assert_eq!(keys(c, &format!("{} ENTER 2", groups.len())), "2.");
+    assert_eq!(keys(c, &format!("{} ENTER 2", groups.len())), "2");
     assert_eq!(keys(c, "f SIN 10x"), "2.00");
     assert_eq!(keys(c, "f CHS 1"), "2.00");
     assert_eq!(keys(c, "f RCL"), "2.00");

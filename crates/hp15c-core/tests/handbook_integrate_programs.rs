@@ -97,7 +97,7 @@ fn subdividing_the_interval_pp43_46() {
     let mut c = with(X_EXP_MINUS_X);
     assert_eq!(keys(&mut c, "f 8 3"), "0.000    00");
     // The calculator underflows at 1000 and 300, but not at 200 or 225.
-    assert_eq!(keys(&mut c, "EEX 3"), "1.       03");
+    assert_eq!(keys(&mut c, "EEX 3"), "1       03");
     assert_eq!(keys(&mut c, "ENTER ENTER ENTER"), "1.000    03");
     assert_eq!(run(&mut c, "GSB 1"), "0.000    00");
     assert_eq!(keys(&mut c, "300 ENTER"), "3.000    02");
@@ -144,7 +144,7 @@ fn first_piece(c: &mut Calculator) {
 fn subdividing_the_integral_pp45_46() {
     let mut c = with(X_EXP_MINUS_X);
     first_piece(&mut c);
-    assert_eq!(keys(&mut c, "228"), "228.");
+    assert_eq!(keys(&mut c, "228"), "228");
     assert_eq!(keys(&mut c, "f 8 0"), "2.       02");
     run(&mut c, "f * 1");
     keys(&mut c, "f 8 3");
@@ -217,7 +217,7 @@ const NINE_U_SQUARED_LN_U: Lines = &[
 fn transformation_of_variables_pp47_48() {
     let mut c = with(NINE_U_SQUARED_LN_U);
     keys(&mut c, "f 8 3");
-    assert_eq!(keys(&mut c, "1 ENTER 0"), "0.");
+    assert_eq!(keys(&mut c, "1 ENTER 0"), "0");
     assert_eq!(run(&mut c, "f * 3"), "1.000    00");
     // The emulator's uncertainty is 3.194 -04, 6 percent above the Handbook's: it is
     // checked to within 15 percent, and the actual error (0) is well inside it.
@@ -323,7 +323,7 @@ fn integrand_that_loses_accuracy_near_zero_p48() {
 
     // The integral over (0, 1) of the better form, in SCI 6.
     keys(&mut c, "f 8 6");
-    assert_eq!(keys(&mut c, "0 ENTER 1"), "1.");
+    assert_eq!(keys(&mut c, "0 ENTER 1"), "1");
     run(&mut c, "f * 1");
     let (integral, uncertainty) = (c.x().to_f64(), c.y().to_f64());
     let reference = gauss(

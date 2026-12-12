@@ -199,7 +199,7 @@ fn solving_a_large_system_of_complex_equations() {
     c.press_keys("g R/S f RDN g R/S").unwrap();
     assert_display(&mut c, "0 f SIN COS", "0.0000");
     assert_display(&mut c, "f CHS 0", "0.0000");
-    assert_display(&mut c, "4 ENTER 8", "8.");
+    assert_display(&mut c, "4 ENTER 8", "8");
     assert_display(&mut c, "f SIN sqrt", "8.0000");
     assert_display(&mut c, "f CHS 1", "8.0000");
     assert_display(&mut c, "f RCL", "8.0000");
@@ -239,9 +239,9 @@ fn solving_a_large_system_of_complex_equations() {
     assert_display(&mut c, "f 1/x", "A     8   8");
 
     // Make room for the right-hand matrix B by dropping the second half of the rows of A.
-    assert_display(&mut c, "4 ENTER 8", "8.");
+    assert_display(&mut c, "4 ENTER 8", "8");
     assert_display(&mut c, "f SIN sqrt", "8.0000");
-    assert_display(&mut c, "4 ENTER 2", "2.");
+    assert_display(&mut c, "4 ENTER 2", "2");
     assert_display(&mut c, "f SIN ex", "2.0000");
     assert_display(&mut c, "f CHS 1", "2.0000");
     assert_display(&mut c, "1 0 STO ex", "10.0000");
@@ -253,7 +253,7 @@ fn solving_a_large_system_of_complex_equations() {
     assert_display(&mut c, "*", "C     4   2");
     assert_display(&mut c, "f CHS 4", "C     2   4");
     assert_display(&mut c, "f CHS 2", "C     2   8");
-    assert_display(&mut c, "1 ENTER 8", "8.");
+    assert_display(&mut c, "1 ENTER 8", "8");
     assert_display(&mut c, "f SIN 10x", "8.0000");
     assert_display(&mut c, "RCL f EEX", "C     1   8");
     assert_display(&mut c, "f CHS 4", "C     8   1");
@@ -373,9 +373,9 @@ fn least_squares_using_normal_equations() {
     // mode: a column of 1s, PPI and UR in A, CPI in B.
     assert_display(&mut c, "1 f SIN COS", "1.0000");
     assert_display(&mut c, "f CHS 0", "1.0000");
-    assert_display(&mut c, "1 1 ENTER 3", "3.");
+    assert_display(&mut c, "1 1 ENTER 3", "3");
     assert_display(&mut c, "f SIN sqrt", "3.0000");
-    assert_display(&mut c, "1 1 ENTER 1", "1.");
+    assert_display(&mut c, "1 1 ENTER 1", "1");
     assert_display(&mut c, "f SIN ex", "1.0000");
     assert_display(&mut c, "f CHS 1", "1.0000");
     assert_display(&mut c, "f RCL", "1.0000");
@@ -406,7 +406,7 @@ fn least_squares_using_normal_equations() {
     // The reduced model drops UR, the last column of A.
     assert_display(&mut c, "RCL CHS sqrt", "A    11   3");
     assert_display(&mut c, "f CHS 4", "A     3  11");
-    assert_display(&mut c, "2 ENTER 1 1", "11.");
+    assert_display(&mut c, "2 ENTER 1 1", "11");
     assert_display(&mut c, "f SIN sqrt", "11.00000000");
     assert_display(&mut c, "RCL CHS sqrt", "A     2  11");
     assert_display(&mut c, "f CHS 4", "A    11   2");
@@ -424,7 +424,7 @@ fn least_squares_using_normal_equations() {
     // The constant alone drops PPI too.
     assert_display(&mut c, "RCL CHS sqrt", "A    11   2");
     assert_display(&mut c, "f CHS 4", "A     2  11");
-    assert_display(&mut c, "1 ENTER 1 1", "11.");
+    assert_display(&mut c, "1 ENTER 1 1", "11");
     assert_display(&mut c, "f SIN sqrt", "11.00000000");
     assert_display(&mut c, "RCL CHS sqrt", "A     1  11");
     assert_display(&mut c, "f CHS 4", "A    11   1");
@@ -557,7 +557,7 @@ fn least_squares_using_successive_rows() {
     assert_display(&mut c, "2 f SIN COS", "2.0000");
     assert_display(&mut c, "f RCL", "2.0000");
     assert_display(&mut c, "f CHS 0", "2.0000");
-    assert_display(&mut c, "5 ENTER 4", "4.");
+    assert_display(&mut c, "5 ENTER 4", "4");
     assert_display(&mut c, "f SIN sqrt", "4.0000");
     assert_display(&mut c, "0 STO CHS sqrt", "0.0000");
 
@@ -1137,7 +1137,7 @@ fn optimization_of_a_box() {
     assert_display(&mut c, "g 5 0", "13.0000");
     assert_display(&mut c, "f RCL", "13.0000");
     assert_display(&mut c, "f CHS 1", "13.0000");
-    assert_display(&mut c, "2 ENTER 1", "1.");
+    assert_display(&mut c, "2 ENTER 1", "1");
     assert_display(&mut c, "f SIN sqrt", "1.0000");
     assert_display(&mut c, "1 5 STO sqrt", "15.0000");
     assert_display(&mut c, "STO sqrt", "15.0000");
@@ -1311,7 +1311,7 @@ fn newton_system() -> Calculator {
     assert_display(&mut c, "5 f SIN COS", "5.0000");
     assert_display(&mut c, "1 1 STO 2", "11.0000");
     assert_display(&mut c, ". 0 5 STO 3", "0.0500");
-    assert_display(&mut c, "2 ENTER 1", "1.");
+    assert_display(&mut c, "2 ENTER 1", "1");
     assert_display(&mut c, "f SIN sqrt", "1.0000");
     assert_display(&mut c, "f RCL", "1.0000");
     assert_display(&mut c, "f CHS 1", "1.0000");

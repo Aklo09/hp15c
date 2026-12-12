@@ -642,7 +642,7 @@ pub fn determinant(lu: &[Real], pivots: &[usize], n: usize) -> Arith {
 /// # Errors
 ///
 /// Returns [`Error::ImproperMath`] (Error 0) if a diagonal element of U is zero. A
-/// decomposition made by [`lu_decompose`] has none, but one the user edited can.
+/// decomposition made by [`lu_decompose`] has none; only a loaded saved state can.
 pub fn solve(
     lu: &[Real],
     pivots: &[usize],

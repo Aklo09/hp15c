@@ -995,8 +995,9 @@ mod tests {
         assert!(c.solver.is_none());
     }
 
-    /// The same for an ∫ (*unverified* on the hardware): `RCL (i)` with 70 in I is Error 3,
-    /// and after I and R1 are set, R/S runs that line again and the integral goes on.
+    /// The same for an ∫, as on an original HP-15C (check 63 in `docs/checks-round3.md`):
+    /// `RCL (i)` with 70 in I is Error 3, and after I and R1 are set, R/S runs that line
+    /// again and the integral goes on.
     #[test]
     fn r_s_after_an_error_in_the_integrand_goes_on_with_the_integral() {
         let mut c = with_program("f SST 0 RCL COS g GSB");

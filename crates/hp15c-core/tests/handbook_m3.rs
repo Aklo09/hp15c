@@ -565,13 +565,30 @@ fn program_mode_errors_clear_on_next_key() {
     assert_display(&mut c, "7", "002-     7");
 }
 
+/// Check 45 in docs/checks-round3.md, measured on an original HP-15C (2026-12-12): one
+/// `GSB .1` line in an empty program leaves `19 45  1-5`, as `GTO .1` does, so `GSB .n`
+/// takes two bytes. A one-byte line (`GSB 1`) leaves `19 45  1-6`.
+#[test]
+fn gsb_dot_n_takes_two_bytes() {
+    for (keys, mem) in [
+        ("GTO . 1", "19 45  1-5"),
+        ("GSB . 1", "19 45  1-5"),
+        ("GSB 1", "19 45  1-6"),
+    ] {
+        let mut c = Calculator::new();
+        c.press_keys("g R/S").unwrap();
+        c.press_keys(keys).unwrap();
+        assert_display(&mut c, "g RCL", mem);
+    }
+}
+
 /// MEM, pp. 76-77 and 216, and the pp-b numbers.
 #[test]
 fn mem_examples() {
     let mut c = Calculator::new();
     assert_display(&mut c, "g RCL", "19 46  0-0");
     // The next key runs normally and is not swallowed.
-    assert_display(&mut c, "5", "5.");
+    assert_display(&mut c, "5", "5");
     assert_display(&mut c, "ENTER 1 f SIN COS", "1.0000");
     assert_display(&mut c, "g RCL", " 1 64  0-0");
     assert_display(&mut c, "1 9 f SIN COS", "19.0000");
@@ -1007,7 +1024,7 @@ fn key_halts_running_program() {
     assert_ne!(c.display().text, "running");
     // The key was not executed: the next key is not shifted.
     c.press_keys("1").unwrap();
-    assert_eq!(c.display().text, "1.");
+    assert_eq!(c.display().text, "1");
 }
 
 /// PSE returns `Paused` from `step` and the next call continues (p. 70).
@@ -1105,10 +1122,10 @@ fn keyboard_branch_error_ends_entry() {
     let mut c = Calculator::new();
     assert_display(&mut c, "1 2 GTO 7", "Error 4");
     c.press_keys("ENTER").unwrap();
-    assert_display(&mut c, "3", "3.");
+    assert_display(&mut c, "3", "3");
     assert_display(&mut c, "4 GSB 7", "Error 4");
     c.press_keys("ENTER 5").unwrap();
-    assert_eq!(c.display().text, "5.");
+    assert_eq!(c.display().text, "5");
 }
 
 /// PSE on the last line reports `Paused` first; the automatic RTN follows on the next

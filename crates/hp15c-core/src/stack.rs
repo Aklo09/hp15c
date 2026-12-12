@@ -427,20 +427,15 @@ impl Stack {
         }
     }
 
-    /// Sets X, Y, Z and T to zero, and in complex mode their imaginary parts. LASTx is
-    /// unchanged.
+    /// Sets X, Y, Z and T to zero. LASTx and, in complex mode, the imaginary stack are
+    /// unchanged (CLEAR Σ; check 51 in `docs/checks-round3.md`, measured on an original
+    /// HP-15C, 2026-12-12).
     pub fn clear_stack(&mut self) {
         let zero = Value::Number(Real::ZERO);
         self.x = zero;
         self.y = zero;
         self.z = zero;
         self.t = zero;
-        if let Some(i) = &mut self.imag {
-            i.x = Real::ZERO;
-            i.y = Real::ZERO;
-            i.z = Real::ZERO;
-            i.t = Real::ZERO;
-        }
     }
 
     /// Finishes `STO g A` to `E`, which used Z, Y and X as value, row and column: the

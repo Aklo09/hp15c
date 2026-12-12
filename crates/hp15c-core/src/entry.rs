@@ -92,11 +92,16 @@ impl Entry {
         self.point = Some(self.digits.len());
     }
 
-    /// Types EEX. With no digits typed the mantissa becomes 1. Ignored if the exponent
+    /// Types EEX. With no digits typed, or a zero mantissa, the mantissa becomes 1 (a
+    /// typed minus sign stays and a typed decimal point is dropped). Ignored if the exponent
     /// has been started already, if more than seven digits precede the decimal point, or
     /// if the mantissa is nonzero and smaller than 0.000001 (Owner's Handbook, section 1,
     /// "Keying in exponents"; confirmed on an original HP-15C, 2026-12-09). Entry then
-    /// goes on as if EEX had not been pressed. The zero mantissa is *unverified*.
+    /// goes on as if EEX had not been pressed.
+    ///
+    /// `0` EEX shows `1       00`, measured on an original HP-15C (2026-12-12, check 36
+    /// in `docs/checks-round3.md`). Other zero mantissas (`0.0`, `.`, `00`), the kept
+    /// minus sign and the dropped point are *unverified*.
     pub fn eex(&mut self) {
         if self.exponent.is_some() {
             return;
@@ -111,8 +116,9 @@ impl Entry {
         {
             return;
         }
-        if self.digits.is_empty() {
-            self.digits.push(1);
+        if self.digits.iter().all(|&d| d == 0) {
+            self.digits = vec![1];
+            self.point = None;
         }
         self.exponent = Some(ExponentEntry::default());
     }
@@ -169,19 +175,22 @@ impl Entry {
         Real::from_scaled_checked(self.negative, magnitude, exp10)
     }
 
-    /// The display text: sign, mantissa with comma grouping and a decimal point, then
-    /// the exponent at the right with spaces between, so that the mantissa digits, the
-    /// spaces and the exponent characters fill the 10 digit cells (see
-    /// [`crate::display::with_exponent`]). Examples: `12,345.`, `1.23     05`,
-    /// `-1.23     -05`.
+    /// The display text: sign, mantissa with comma grouping and the decimal point if one
+    /// was typed, then the exponent at the right with spaces between, so that the
+    /// mantissa digits, the spaces and the exponent characters fill the 10 digit cells
+    /// (see [`crate::display::with_exponent`]). Examples: `12,345`, `12.`,
+    /// `1.23     05`, `-1.23     -05`, `12      00`. The point shares a digit's cell,
+    /// so leaving it out moves nothing. No point without `.` was measured on an
+    /// original HP-15C (2026-12-12, checks 37 and 38 in `docs/checks-round3.md`); after
+    /// EEX (`12      00`) it is *unverified* (check 67).
     ///
     /// Once EEX has been pressed the display has room for seven mantissa digits beside
     /// the exponent, so the digits after the seventh are left out, cut and not rounded:
     /// `1.234567891` then EEX, CHS, 2 shows `1.234567-02`. [`Entry::value`] keeps every
     /// digit. Measured on an original HP-15C (issue 16 and 2026-12-09). The same
     /// reading holds with two to seven digits before the decimal point (`123.4567891`
-    /// EEX shows `123.4567 00`). *Unverified* with leading zeros: `.0000012345` EEX
-    /// shows `0.000001 00`.
+    /// EEX shows `123.4567 00`) and with leading zeros: `.0000012345` EEX shows
+    /// `0.000001 00` (check 35 in `docs/checks-round3.md`, 2026-12-12).
     pub fn text(&self) -> String {
         let int_len = self.point.unwrap_or(self.digits.len());
         let as_text =
@@ -196,7 +205,9 @@ impl Entry {
             out.push('-');
         }
         out.push_str(&group_thousands(&int_text));
-        out.push('.');
+        if self.point.is_some() {
+            out.push('.');
+        }
         let shown_frac = if self.exponent.is_some() {
             &frac_digits[..frac_digits
                 .len()
@@ -238,15 +249,15 @@ mod tests {
 
     #[test]
     fn text_forms() {
-        assert_eq!(typed("12345").text(), "12,345.");
+        assert_eq!(typed("12345").text(), "12,345");
         assert_eq!(typed("123.").text(), "123.");
         assert_eq!(typed(".5").text(), "0.5");
         assert_eq!(typed("1.23e5").text(), "1.23     05");
         assert_eq!(typed("1.23e5~").text(), "1.23    -05");
         assert_eq!(typed("1.23e").text(), "1.23     00");
-        assert_eq!(typed("e").text(), "1.       00");
-        assert_eq!(typed("0005").text(), "5.");
-        assert_eq!(typed("~12").text(), "-12.");
+        assert_eq!(typed("e").text(), "1       00");
+        assert_eq!(typed("0005").text(), "5");
+        assert_eq!(typed("~12").text(), "-12");
     }
 
     #[test]
@@ -270,36 +281,61 @@ mod tests {
         // Measured on an original HP-15C (2026-12-09).
         assert_eq!(typed("1.23e5").text(), "1.23     05");
         assert_eq!(typed("1.234567e~2").text(), "1.234567-02");
-        assert_eq!(typed("e").text(), "1.       00");
+        assert_eq!(typed("e").text(), "1       00");
         assert_eq!(typed("123.4567e").text(), "123.4567 00");
         assert_eq!(typed("~1.5e~3").text(), "-1.5     -03");
-        assert_eq!(typed("1234567e").text(), "1,234,567. 00");
+        assert_eq!(typed("1234567e").text(), "1,234,567 00");
     }
 
     #[test]
     fn eex_is_ignored_for_long_or_tiny_mantissas() {
         // Owner's Handbook, section 1, "Keying in exponents".
-        assert_eq!(typed("12345678e").text(), "12,345,678.");
+        assert_eq!(typed("12345678e").text(), "12,345,678");
         assert_eq!(typed("12345678.9e").text(), "12,345,678.9");
-        assert_eq!(typed("12345678e9").text(), "123,456,789.");
+        assert_eq!(typed("12345678e9").text(), "123,456,789");
         assert_eq!(typed(".00000001e").text(), "0.00000001");
         assert_eq!(typed(".0000009e5").text(), "0.00000095");
         // Boundaries: seven digits before the point, and 0.000001, are accepted.
-        assert_eq!(typed("1234567e").text(), "1,234,567. 00");
+        assert_eq!(typed("1234567e").text(), "1,234,567 00");
         assert_eq!(typed(".000001e").text(), "0.000001 00");
         assert_eq!(typed(".000001e").value(), Real::from_scaled(false, 1, -6));
-        // Leading zeros do not count; a zero mantissa keeps the old behaviour.
-        assert_eq!(typed("00000001e").text(), "1.       00");
-        assert_eq!(typed("0e").text(), "0.       00");
-        assert_eq!(typed("0.0000000e").text(), "0.000000 00");
+        // Leading zeros do not count; a zero mantissa is replaced by 1.
+        assert_eq!(typed("00000001e").text(), "1       00");
+        assert_eq!(typed("0e").text(), "1       00");
+        assert_eq!(typed("0.0000000e").text(), "1       00");
+    }
+
+    #[test]
+    fn point_is_shown_only_if_typed() {
+        // Checks 37 and 38 in docs/checks-round3.md, measured on an original HP-15C
+        // (2026-12-12).
+        assert_eq!(typed("3").text(), "3");
+        assert_eq!(typed("12.").text(), "12.");
+        assert_eq!(typed(".").text(), "0.");
+        assert_eq!(typed(".0").text(), "0.0");
+        assert_eq!(typed("1234567e").text(), "1,234,567 00");
+        // Inferred, not measured (step 3 of check 67).
+        assert_eq!(typed("12e").text(), "12      00");
+    }
+
+    #[test]
+    fn eex_with_zero_mantissa_makes_it_one() {
+        // Check 36 in docs/checks-round3.md, measured on an original HP-15C
+        // (2026-12-12): `0 EEX 5` shows `1       05`. The other forms are *unverified*.
+        assert_eq!(typed("0e5").text(), "1       05");
+        assert_eq!(typed("0e5").value(), Real::from_scaled(false, 100_000, 0));
+        for script in ["00e", ".e", "0.0e"] {
+            assert_eq!(typed(script).text(), "1       00", "{script}");
+        }
+        assert_eq!(typed("~0e").text(), "-1       00");
     }
 
     #[test]
     fn digit_limits() {
-        assert_eq!(typed("123456789012").text(), "1,234,567,890.");
-        assert_eq!(typed("1e123").text(), "1.       23");
+        assert_eq!(typed("123456789012").text(), "1,234,567,890");
+        assert_eq!(typed("1e123").text(), "1       23");
         assert_eq!(typed("1..2").text(), "1.2");
-        assert_eq!(typed("1e.2").text(), "1.       02");
+        assert_eq!(typed("1e.2").text(), "1       02");
     }
 
     #[test]
@@ -307,7 +343,7 @@ mod tests {
         assert_eq!(typed("1.23e45<").text(), "1.23     04");
         assert_eq!(typed("1.23e5<<").text(), "1.23");
         assert_eq!(typed("1.23<").text(), "1.2");
-        assert_eq!(typed("12.<").text(), "12.");
+        assert_eq!(typed("12.<").text(), "12");
         let mut e = typed("5");
         assert!(!e.backspace());
     }
