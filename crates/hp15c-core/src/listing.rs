@@ -57,12 +57,23 @@ impl Listing {
     /// 10 digit cells of the display. A field is two cells: a one-digit code is a blank and
     /// the digit, and a dotted field is a blank cell carrying the point, then the digit.
     /// Two fields are joined by one blank cell; three are joined by commas, which attach
-    /// to the cell before them, so the three fields take 6 cells. For example `42,21,11`,
-    /// `43 32`, ` 2`, `44  .3` and `42,21, .2`.
+    /// to the cell before them, so the three fields take 6 cells. When the second of two
+    /// fields is dotted, the one blank cell that joins them carries its point: `44 .3`
+    /// is `44`, a blank cell with the point, and `3` (measured on an original HP-15C,
+    /// 2026-12-12, check 40 in `docs/checks-round3.md`, for `STO .3`; the other
+    /// two-field `.n` lines are *unverified*). For example `42,21,11`, `43 32`, ` 2`,
+    /// `44 .3` and `42,21, .2`.
     pub(crate) fn display_cells(&self) -> String {
-        let fields = self.fields[..self.len].iter().map(|f| f.cells());
+        let fields = &self.fields[..self.len];
+        if let [first, second @ Field::Dotted(_)] = fields {
+            return format!("{}{}", first.cells(), second.cells());
+        }
         let separator = if self.len == 2 { " " } else { "," };
-        fields.collect::<Vec<_>>().join(separator)
+        fields
+            .iter()
+            .map(|f| f.cells())
+            .collect::<Vec<_>>()
+            .join(separator)
     }
 }
 

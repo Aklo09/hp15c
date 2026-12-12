@@ -149,43 +149,35 @@ fn each(
 }
 
 impl Calculator {
-    /// Reads matrix `name` for an operation.
-    ///
-    /// # Errors
-    ///
-    /// Fails with [`Error::ImproperMatrixArgument`] (Error 11) if the matrix is 0 × 0.
-    /// *Unverified:* Appendix A does not mention it, but no operation has anything to
-    /// work on.
-    fn operand(&self, name: MatrixName) -> Result<Operand, Error> {
+    /// Reads matrix `name` for an operation. A 0 × 0 matrix is an operand like any
+    /// other: the operations work on it as on an empty matrix, so it is Error 11 only
+    /// where its dimensions do not conform (checks 56 and 68 in `docs/checks-round3.md`).
+    fn operand(&self, name: MatrixName) -> Operand {
         let m = self.matrices.get(name);
-        if m.is_empty() {
-            return Err(Error::ImproperMatrixArgument);
-        }
-        Ok(Operand {
+        Operand {
             name,
             rows: m.rows(),
             cols: m.cols(),
             elements: m.elements().to_vec(),
             pivots: m.pivots().to_vec(),
             lu: m.is_lu(),
-        })
+        }
     }
 
     /// The matrix in register X.
     ///
     /// # Errors
     ///
-    /// Fails with [`Error::ImproperMatrixArgument`] if X holds a number or the matrix is
-    /// 0 × 0.
+    /// Fails with [`Error::ImproperMatrixArgument`] if X holds a number.
     fn operand_x(&self) -> Result<Operand, Error> {
         let name = self.stack.x_value().as_matrix();
-        self.operand(name.ok_or(Error::ImproperMatrixArgument)?)
+        Ok(self.operand(name.ok_or(Error::ImproperMatrixArgument)?))
     }
 
     /// The matrix in register Y; the errors are those of [`Calculator::operand_x`].
     fn operand_y(&self) -> Result<Operand, Error> {
         let name = self.stack.y_value().as_matrix();
-        self.operand(name.ok_or(Error::ImproperMatrixArgument)?)
+        Ok(self.operand(name.ok_or(Error::ImproperMatrixArgument)?))
     }
 
     /// Fails unless result matrix `r` can hold `len` elements in the shared pool.
@@ -421,7 +413,7 @@ impl Calculator {
     ///
     /// # Errors
     ///
-    /// [`Error::ImproperMatrixArgument`] if the matrix is 0 × 0.
+    /// [`Error::ImproperMatrixArgument`] if X holds a number.
     pub(crate) fn matrix_negate(&mut self) -> Result<(), Error> {
         let x = self.operand_x()?;
         let result = Arith {
@@ -495,7 +487,7 @@ impl Calculator {
                 if y.cols != x.rows || r == x.name || r == y.name {
                     return Err(Error::ImproperMatrixArgument);
                 }
-                let target = self.operand(r)?;
+                let target = self.operand(r);
                 if (target.rows, target.cols) != (y.rows, x.cols) {
                     return Err(Error::ImproperMatrixArgument);
                 }
@@ -566,7 +558,7 @@ impl Calculator {
     ///
     /// # Errors
     ///
-    /// [`Error::ImproperMatrixArgument`] if X holds a number or a 0 × 0 matrix, if Py,x
+    /// [`Error::ImproperMatrixArgument`] if X holds a number, if Py,x
     /// or MATRIX 3 meets an odd column count, or if Cy,x or MATRIX 2 meets an odd row
     /// count. [`Error::InsufficientMemory`] if the matrix doubled by MATRIX 2 does not fit
     /// in the pool. Nothing changes on an error.

@@ -1231,14 +1231,24 @@ fn a_key_that_does_not_fit_is_recorded_in_program_mode() {
         ("RCL . SIN", "001-    23"),
         ("GTO SIN", "001-    23"),
         ("f 7 SIN", "001-    23"),
-        // After the f inside the instruction (unverified).
-        ("GTO f SIN", "001-    23"),
     ] {
         let mut calc = Calculator::new();
         assert_display(&mut calc, "g R/S", "000-");
         assert_display(&mut calc, keys, shown);
         assert_eq!(calc.program_lines().len(), 1, "{keys}");
     }
+    // Checks 41 and 65 in docs/checks-round3.md, measured on an original HP-15C
+    // (2026-12-12): after the f inside the instruction the key is handled as if it
+    // followed that f. `GTO f SIN` records nothing and starts DIM, which the √x
+    // completes; `GTO f CHS` starts MATRIX, which the 1 completes. The other
+    // instructions are *unverified*.
+    let mut calc = Calculator::new();
+    assert_display(&mut calc, "g R/S", "000-");
+    assert_display(&mut calc, "GTO f SIN", "000-");
+    assert_display(&mut calc, "sqrt", "001-42,23,11");
+    assert_display(&mut calc, "f RDN", "000-");
+    assert_display(&mut calc, "GTO f CHS", "000-");
+    assert_display(&mut calc, "1", "001-42,16, 1");
     // `STO . SIN 7` records SIN and 7.
     let mut calc = Calculator::new();
     calc.press_keys("g R/S STO . SIN 7").unwrap();

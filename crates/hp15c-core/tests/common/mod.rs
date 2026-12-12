@@ -97,12 +97,14 @@ pub fn run_to_stop(calc: &mut Calculator) {
 /// The display text of program line `line` whose Handbook listing is `listing`
 /// (`"44,40, 1"`, `"43 32"`, `"42,21,.2"`), cell by cell: the line number and `mark`, then
 /// the keycodes right-aligned in 6 of the 10 digit cells. A `.n` field is a blank cell
-/// with the point, then `n`; points and commas take no cell.
+/// with the point, then `n` (in a two-field line the joining blank is that cell); points
+/// and commas take no cell.
 pub fn shown_line(line: usize, mark: char, listing: &str) -> String {
     let mut codes = String::new();
     let chars = listing.chars();
     for c in chars {
-        if c == '.' {
+        // After a space (a two-field line) the point sits on the joining blank cell.
+        if c == '.' && !codes.ends_with(' ') {
             codes.push(' ');
         }
         codes.push(c);
