@@ -80,10 +80,13 @@ In P/R mode: `GTO f SIN`. Write down the line shown.
 - **Outcome:**
 
 #### 43. GTO followed by R/S
-In P/R mode: `f LBL A`, `7`, `g RTN`. Then `g RTN` (back to line 000), `GTO R/S`. Write down the display.
-- **Question:** whether R/S cancels GTO and then starts the program.
+1. Key in this program: `g P/R`, `f LBL A`, `7`, `g RTN`, then `g P/R` again to leave P/R mode. The display shows `0.0000`.
+2. `g RTN`. This only moves to line 000; the display still shows `0.0000`.
+3. `GTO`, then `R/S`. Write down the display.
+- **Question:** whether R/S cancels GTO and then starts the program. If it does, the program runs and shows `7.0000`; if R/S only cancels GTO, the display stays `0.0000`.
 - **Emulator before:** `7.0000`.
-- **Measured:** `005-    31`
+- **Earlier run:** still in P/R mode, so `g RTN` became line 004 and `GTO R/S` recorded R/S as line `005-    31`.
+- **Measured:** `7.0000`
 - **Outcome:**
 
 ## Programming
@@ -239,52 +242,139 @@ Write down the display after each.
 - **Measured:** `b     2  2`, `0.0000`, `0.0000`
 - **Outcome:**
 
+Checks 58 to 62 key in matrix A element by element, in USER mode. Each check lists every key. To read "the 10 digits" of a number, hold `f CLEAR PREFIX`, write down the 10 digits it shows, and release it.
+
 #### 58. A matrix divided by itself
-Matrix A as rows (1, 2) and (3, 4): `2 ENTER 2 f DIM A`, `f MATRIX 1`, `f USER`, `1 STO A`, `2 STO A`, `3 STO A`, `4 STO A`, `f USER`.
-Then `f RESULT B`, `RCL MATRIX A`, `ENTER`, `÷`. Write down the display. Then the four elements of B: `1 ENTER 1 RCL g B`, `1 ENTER 2 RCL g B`, `2 ENTER 1 RCL g B`, `2 ENTER 2 RCL g B`, holding `f CLEAR PREFIX` for the 10 digits of any that is not exactly 0 or 1. Then `RCL MATRIX A`, and write down the display.
-- **Question:** whether B is the identity and A then holds its LU form (`A--`).
-- **Emulator before:** `b     2   2`; `1.0000`, `0.0000`, `1.5000  -10`, `1.0000`; `A--   2   2`.
-- **Measured:** (not measured, istructions not clear)
+Key in matrix A with rows (1, 2) and (3, 4):
+1. `2 ENTER 2 f DIM A`. A is now 2×2. The display shows `2.0000`.
+2. `f MATRIX 1`. The next element stored goes to row 1, column 1.
+3. `f USER`. The USER annunciator turns on: each `STO A` stores one element and moves on to the next.
+4. `1 STO A`, `2 STO A`, `3 STO A`, `4 STO A`. The display shows each number as it is stored.
+5. `f USER`. The USER annunciator turns off.
+
+Divide A by itself, with the result in B:
+
+6. `f RESULT B`.
+7. `RCL MATRIX A`. The display shows `A     2   2`.
+8. `ENTER`, then `÷`. Write down the display.
+
+Read B and A:
+
+9. `1 ENTER 1 RCL g B` (row 1, column 1). Write down the display and the 10 digits.
+10. `1 ENTER 2 RCL g B`. Write down the display and the 10 digits.
+11. `2 ENTER 1 RCL g B`. Write down the display and the 10 digits.
+12. `2 ENTER 2 RCL g B`. Write down the display and the 10 digits.
+13. `RCL MATRIX A`. Write down the display.
+- **Question:** whether B is exactly the identity matrix, and whether A then holds its LU form, shown as `A--`.
+- **Emulator before:** step 8 `b     2   2`; steps 9–12 `1.0000` (`9999999998`), `0.0000` (`0000000000`), `1.5000  -10` (`1500000000`), `1.0000` (`1000000000`); step 13 `A--   2   2`.
+- **Measured:** 
+  step 8  `b     2   2`
+  step 9  `1.0000`, `9999999998`
+  step 10 `0.0000`, `0000000000`
+  step 11 `1.5000  -10`, `1500000000`
+  step 12 `1.0000`, `1000000000`
+  step 13 `A--   2  2`
 - **Outcome:**
 
 #### 59. Pivoting on a tie
-Matrix A as rows (1, 2) and (1, 3): the first line of check 58, storing `1`, `2`, `1`, `3`. Then `f RESULT B`, `RCL MATRIX A`, `f MATRIX 9`. Write down the display (the determinant), then the four elements of B as in check 58.
-Reset and repeat with rows (1, 2) and (3, 4).
-- **Question:** which row becomes the pivot when both rows have the same first element. B holds the LU form, so its elements show which row was taken: with rows (1, 2) and (3, 4) the emulator takes row 2. The real calculator may code the row interchanges into the elements differently.
-- **Emulator before:** rows (1, 2), (1, 3): `1.0000`; B `1.0000`, `2.0000`, `1.0000`, `1.0000`. Rows (1, 2), (3, 4): `-2.0000`; B `3.0000`, `4.0000`, `0.3333`, `0.6667`.
-- **Measured:** (not measured, istructions not clear)
+Part 1, matrix A with rows (1, 2) and (1, 3), whose rows both start with 1:
+1. `2 ENTER 2 f DIM A`.
+2. `f MATRIX 1`.
+3. `f USER` (the USER annunciator turns on).
+4. `1 STO A`, `2 STO A`, `1 STO A`, `3 STO A`.
+5. `f USER` (the USER annunciator turns off).
+6. `f RESULT B`, `RCL MATRIX A`, `f MATRIX 9`. MATRIX 9 computes the determinant and leaves the LU form of A in B. Write down the display.
+7. `1 ENTER 1 RCL g B`, `1 ENTER 2 RCL g B`, `2 ENTER 1 RCL g B`, `2 ENTER 2 RCL g B`. Write down the display after each.
+8. `RCL MATRIX B`. Write down the display.
+
+Part 2: a Continuous Memory reset, then steps 1 to 8 again with rows (1, 2) and (3, 4): in step 4 press `1 STO A`, `2 STO A`, `3 STO A`, `4 STO A`.
+- **Question:** which row becomes the pivot when both rows start with the same number. With row 1 as the pivot, B is (1, 2), (1, 1); with row 2, B is (1, 3), (1, −1). Part 2 shows how the calculator stores an LU form whose rows were swapped: the emulator swaps them there, and the real calculator may record the swap differently.
+- **Emulator before:** part 1 `1.0000`; B `1.0000`, `2.0000`, `1.0000`, `1.0000`; `b--   2   2`. Part 2 `-2.0000`; B `3.0000`, `4.0000`, `0.3333`, `0.6667`; `b--   2   2`.
+- **Measured:**
+Part 1
+  step 6 `1.0000`
+  step 7 `1.0000`, `2.0000`, `1.0000`, `1.0000`
+  step 8 `b--   2  2`
+Part 2
+  step 6.2 `-2.0000`
+  step 7.2 `3.0000`, `4.0000`,  `0.3333`, `0.6667`
+  step 8.2 `b--   2  2`
+  
 - **Outcome:**
 
 #### 60. A 0 on the diagonal of an LU form
-Matrix A as rows (1, 2) and (3, 4): the first line of check 58. Then `f RESULT B`, `RCL MATRIX A`, `f MATRIX 9` (B now holds the LU form). `0 ENTER 2 ENTER 2 STO g B`. Then `RCL MATRIX B`, `1/x`, and write down the display. Press `←`, then `RCL MATRIX B`, `f MATRIX 9`, and write down the display.
-- **Emulator before:** `Error 0`, then `0.0000`.
-- **Measured:** (not measured, istructions not clear)
+Key in matrix A with rows (1, 2) and (3, 4):
+1. `2 ENTER 2 f DIM A`.
+2. `f MATRIX 1`.
+3. `f USER` (the USER annunciator turns on).
+4. `1 STO A`, `2 STO A`, `3 STO A`, `4 STO A`.
+5. `f USER` (the USER annunciator turns off).
+
+Then:
+
+6. `f RESULT B`, `RCL MATRIX A`, `f MATRIX 9`. B now holds the LU form of A. Write down the display.
+7. `0 ENTER 2 ENTER 2 STO g B`. This stores 0 in row 2, column 2 of B, on the diagonal of the LU form.
+8. `RCL MATRIX B`. Write down the display.
+9. `1/x`. Write down the display. If it shows an error, press `←`.
+10. `RCL MATRIX B`, `f MATRIX 9`. Write down the display.
+- **Question:** whether a 0 on the diagonal of an LU form gives Error 0 for its inverse, and 0 for its determinant.
+- **Emulator before:** `-2.0000`, `b--   2   2`, `Error 0`, `0.0000`.
+- **Measured:** `-2.0000`, `b     2  2`, `b     2  2`, `-0.7500`
 - **Outcome:**
 
 #### 61. Which element sets a zero pivot
-Matrix A as rows (50, 2) and (50, 2): the first line of check 58, storing `50`, `2`, `50`, `2`. Then `f RESULT B`, `RCL MATRIX A`, `f MATRIX 9`. Write down the display and the 10 digits.
-Reset and repeat with rows (2, 50) and (2, 50).
-- **Question:** check 26b found that a zero pivot becomes 10⁻¹⁰ times the power of ten of the largest element, but all elements were equal there. In the first matrix the zero pivot is in column 2, whose largest element is 2, while the matrix's largest is 50: the determinant is 5E−9 if the column sets the power of ten, and 5E−8 if the whole matrix does.
-- **Emulator before:** `5.0000  -09` (`5000000000`), then `2.0000  -09` (`2000000000`).
-- **Measured:** (not measured, istructions not clear)
+Part 1, matrix A with rows (50, 2) and (50, 2):
+1. `2 ENTER 2 f DIM A`.
+2. `f MATRIX 1`.
+3. `f USER` (the USER annunciator turns on).
+4. `50 STO A`, `2 STO A`, `50 STO A`, `2 STO A`.
+5. `f USER` (the USER annunciator turns off).
+6. `f RESULT B`, `RCL MATRIX A`, `f MATRIX 9`. Write down the display and the 10 digits.
+
+Part 2: a Continuous Memory reset, then steps 1 to 6 again with rows (2, 50) and (2, 50): in step 4 press `2 STO A`, `50 STO A`, `2 STO A`, `50 STO A`.
+- **Question:** the matrix is singular, so its LU form has a zero pivot, which the calculator replaces with a small number. Check 26b found 10⁻¹⁰ times the power of ten of the largest element, but all its elements were equal. In part 1 the zero pivot is in column 2, whose largest element is 2, while the largest element of the matrix is 50: the determinant is 5E−9 if the column sets the power of ten, and 5E−8 if the whole matrix does.
+- **Emulator before:** part 1 `5.0000  -09` (`5000000000`); part 2 `2.0000  -09` (`2000000000`).
+- **Measured:** part 1 `5.0000  -09` (`5000000000`); part 2 `2.0000  -09` (`2000000000`)
 - **Outcome:**
 
 #### 62. An ill-conditioned matrix, digit by digit
-The 3×3 Hilbert matrix, whose element in row i, column j is 1/(i + j − 1): `3 ENTER 3 f DIM A`, `f MATRIX 1`, `f USER`, then store the nine elements with `STO A`: `1`, `2 f 1/x`, `3 f 1/x`, `2 f 1/x`, `3 f 1/x`, `4 f 1/x`, `3 f 1/x`, `4 f 1/x`, `5 f 1/x`, then `f USER`. In USER mode the plain `1/x` key calls label E, so the reciprocal is `f 1/x`.
-Then `f RESULT B`, `RCL MATRIX A`, `f MATRIX 9`, and write down the 10 digits of the determinant (exactly 1/2160 = 4.6296296296…E−4). Then `RCL MATRIX A`, `1/x` (B is the inverse), and write down the 10 digits of B(1, 1), B(2, 2) and B(3, 3) with `RCL g B` (exactly 9, 192 and 180).
-- **Question:** the emulator sums exactly, which may be more precise than the calculator.
-- **Emulator before:** determinant `4629629590`; B(1, 1) `9000000061`, B(2, 2) `1920000017`, B(3, 3) `1800000015`.
-- **Measured:** (not measured, istructions not clear)
+Key in the 3×3 Hilbert matrix, whose element in row i, column j is 1/(i + j − 1). Each fraction is keyed as a division:
+1. `3 ENTER 3 f DIM A`.
+2. `f MATRIX 1`.
+3. `f USER` (the USER annunciator turns on).
+4. Row 1: `1 STO A`, `1 ENTER 2 ÷ STO A`, `1 ENTER 3 ÷ STO A`.
+5. Row 2: `1 ENTER 2 ÷ STO A`, `1 ENTER 3 ÷ STO A`, `1 ENTER 4 ÷ STO A`.
+6. Row 3: `1 ENTER 3 ÷ STO A`, `1 ENTER 4 ÷ STO A`, `1 ENTER 5 ÷ STO A`. The display shows `0.2000`.
+7. `f USER` (the USER annunciator turns off).
+
+Then:
+
+8. `f RESULT B`, `RCL MATRIX A`, `f MATRIX 9`. Write down the display and the 10 digits of the determinant.
+9. `RCL MATRIX A`, `1/x`. B now holds the inverse of A. The display shows `b     3   3`.
+10. `1 ENTER 1 RCL g B`. Write down the display and the 10 digits.
+11. `2 ENTER 2 RCL g B`. Write down the display and the 10 digits.
+12. `3 ENTER 3 RCL g B`. Write down the display and the 10 digits.
+- **Question:** how close the calculator comes to the exact values: the determinant is 1/2160 = 4.6296296296…E−4, and B(1, 1), B(2, 2) and B(3, 3) are 9, 192 and 180. The emulator sums exactly, which may be more precise than the calculator.
+- **Emulator before:** `0.0005` (`4629629590`); `9.0000` (`9000000061`), `192.0000` (`1920000017`), `180.0000` (`1800000015`).
+- **Measured:** `0.0005` (`4629629590`);  `9.0000` (`9000000062`), `192.0000` (`1920000017`), `180.0000` (`1800000015`)
 - **Outcome:**
 
 ## ∫
 
 #### 63. An error inside ∫'s function
-In P/R mode: `f LBL 0`, `g F? 1`, `g RTN`, `g SF 1`, `0`, `1/x`, `g RTN`. The function returns x, except at the first call, which divides by 0 and sets flag 1.
-Then `0 ENTER 1 f ∫ 0`. Write down the display. Then `←`, `1`, `R/S`, and write down the display. Then `x⇄y`, and write down the display.
-- **Question:** whether R/S goes on with the ∫, as it does with a SOLVE (check 28b). If the ∫ was abandoned, R/S shows `1.0000` (1/1) and stops.
-- **Emulator before:** `Error 0`, then `0.5001`, then `0.0001` (the ∫ goes on).
-- **Measured:** `Error 0`,  the fuction does not terminate after several minutes
+The function is √x, and it counts its calls in R4. Flag 1 is set before the ∫, so the first call changes the sign of x, takes the square root of a negative number (Error 0) and clears flag 1; every later call takes √x.
+1. Key in this program: `g P/R`, `f LBL 6`, `1`, `STO + 4`, `R↓`, `g F? 1`, `CHS`, `g CF 1`, `√x`, `g RTN`, then `g P/R` again to leave P/R mode.
+2. `g SF 1`.
+3. `1 ENTER 4 f ∫ 6`. Write down the display.
+4. `←`. Write down the display: the first sample, with its sign changed.
+5. `CHS`. X is now positive, so if the `√x` line runs again it gives a correct sample.
+6. `R/S`. Write down the display. If `running` still shows after one minute, press `R/S` to stop it, and write down the display.
+7. `x⇄y`. Write down the display.
+8. `RCL 4`. Write down the display: the number of calls.
+- **Question:** whether R/S goes on with the ∫, running the failing line again, as it does with a SOLVE (check 28b). If it does, steps 6 to 8 show the integral 4.6667, its uncertainty and a count above 1, the same as a run without the error. If the ∫ was abandoned, R/S only finishes the first call: step 6 shows the square root of the first sample, and the count is 1.
+- **Emulator before:** `Error 0`, `-2.5000`, then `4.6667`, `0.0002`, `15.0000`. Without step 2 the ∫ shows the same three values.
+- **Earlier run:** with a function that returned x and divided by 0 on its first call, and `←`, `1`, `R/S` after the error: `Error 0`, then `running` for several minutes. In the emulator the same keys take 4,095 calls, because the keyed-in 1 becomes a wrong sample that keeps the ∫ from converging.
+- **Measured:** `Error 0`, `-2.5000`, then `4.6667`, `0.0002`, `15.0000`
 - **Outcome:**
 
 #### 64. The stopping rule for small and large integrals
