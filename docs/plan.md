@@ -58,6 +58,7 @@ Milestone 7 steps, one at a time because each touches many files:
     - #31: `Op::keys` and `Op::key_labels` give the keys that key an instruction in and the label each reads in its position (`f LBL . 2`). Done.
 
     The README's "For front ends" section lists these additions.
+12. **Fourth checklist round,** drafted in `docs/checks-round4.md` (checks 69–81), from the questions still open in `docs/open-issues.md`. Not run yet.
 
 Milestone 6 steps (Owner's Handbook Sections 13 and 14, pp. 180–204, and Appendices C–E; Advanced Functions Handbook Sections 1 and 2, pp. 10–55, and p. 63):
 1. **1, SOLVE:** the instruction (`f ÷ label`, keycode `42,10,n`, two bytes); running the user's function through the executor, with the stack filled with x before each call; the root search; the results in X, Y, Z and T; Error 8 from the keyboard and the skip in a program; the single-estimate rule; Error 7 for SOLVE inside SOLVE; Error 10 when 5 pool registers are not free; the pending returns it uses; R/S halting and resuming it; complex mode using the real stack only. Tested with the examples of Section 13 and Appendix D, in `tests/handbook_m6.rs`. Done: the search is in `math/solve.rs`, its driving in `exec.rs`.

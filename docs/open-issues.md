@@ -4,6 +4,8 @@
 
 The first two rounds of checks in [measurements.md](measurements.md) (2026-12-09) and the third round in [checks-round3.md](checks-round3.md) (checks 35–68, 2026-12-12), all run on an original HP-15C, are reflected in the code and in [decisions.md](decisions.md).
 
+[checks-round4.md](checks-round4.md) (checks 69–81) has a keystroke check for each item below except the annuity program.
+
 Inferred from the measured rules, not measured themselves (the rule and its check are in [decisions.md](decisions.md)):
 - EEX with a zero mantissa other than `0` and `0.0`, such as `.` or `00`, and with a typed minus sign.
 - Which writes to a matrix element clear its LU form: `STO g` was measured; STO, STO arithmetic, x⇄, ISG and DSE on an element are assumed to do the same.
