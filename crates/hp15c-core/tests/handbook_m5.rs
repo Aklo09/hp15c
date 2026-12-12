@@ -2541,6 +2541,60 @@ fn chs_on_a_matrix() {
     assert_eq!(calc.x().to_f64(), -5.0);
 }
 
+/// Checks 56 and 68 in docs/checks-round3.md, measured on an original HP-15C
+/// (2026-12-12): from a Continuous Memory reset, with C the result matrix, a 0 × 0
+/// matrix is no error by itself and the operations work as on an empty matrix. Only the
+/// listed operations were measured; the other 0 × 0 cases (MATRIX 2, 3, 5 and 6, Py,x,
+/// Cy,x, CHS, and the scalar + and - and ÷ and the scalar × with the scalar first) are
+/// *unverified*. The check starts from `2 ENTER 2 f DIM A`, which dimensions A and
+/// leaves B and C 0 × 0.
+#[test]
+fn zero_by_zero_matrices_work_as_empty_matrices() {
+    let b = rcl(MB);
+    let new_calc = || {
+        let mut calc = Calculator::new();
+        calc.press_keys("2 ENTER 2 f SIN sqrt").unwrap();
+        calc
+    };
+    let cases = [
+        (format!("{b} ENTER +"), "C     0   0"),
+        (format!("{b} 1/x"), "C     0   0"),
+        (format!("{b} f CHS 9"), "1.0000"),
+        (format!("{b} 2 *"), "C     0   0"),
+        (format!("{b} ENTER *"), "C     0   0"),
+        (format!("{b} ENTER /"), "C     0   0"),
+        (format!("{b} f CHS 4"), "b     0   0"),
+    ];
+    for (keys, shown) in cases {
+        let mut calc = new_calc();
+        calc.press_keys(&result_keys(MC)).unwrap();
+        assert_display(&mut calc, &keys, shown);
+        assert!(!calc.matrix(MC).is_lu(), "{keys}");
+        assert!(!calc.matrix(MB).is_lu(), "{keys}");
+        assert!(calc.matrix(MB).is_empty() && calc.matrix(MC).is_empty());
+    }
+    // The norms of a 0 x 0 matrix are 0.
+    for keys in ["f CHS 7", "f CHS 8"] {
+        let mut calc = new_calc();
+        calc.press_keys(&format!("{} {b}", result_keys(MC)))
+            .unwrap();
+        assert_display(&mut calc, keys, "0.0000");
+    }
+    // The dimensions still have to conform: 2 x 2 times 0 x 0 is Error 11.
+    let mut calc = with(&[(MA, 2, 2, &["1", "2", "3", "4"])]);
+    calc.press_keys(&format!("{} {} {b}", result_keys(MC), rcl(MA)))
+        .unwrap();
+    assert_fails(&mut calc, "*", 11);
+    // The other operations on a 0 x 0 matrix leave a 0 x 0 matrix (*unverified*).
+    for keys in [PYX, CYX, MATRIX_2, MATRIX_3] {
+        let mut calc = new_calc();
+        assert_display(&mut calc, &format!("{b} {keys}"), "b     0   0");
+    }
+    let mut calc = new_calc();
+    calc.press_keys(&result_keys(MC)).unwrap();
+    assert_display(&mut calc, &format!("{b} ENTER f CHS 5"), "C     0   0");
+}
+
 /// A calculator for the error tests: A 2×3, B 3×2, C 2×2, D 2×2 in LU form, and E left
 /// 0 × 0.
 fn error_bed() -> Calculator {
@@ -2591,18 +2645,10 @@ fn improper_matrix_arguments_are_error_11() {
         (MD, format!("5 {a}"), "f CHS 6"),
         (MD, format!("{a} 5"), "f CHS 6"),
         (MD, "5".to_string(), "f CHS 9"),
-        // A 0 × 0 matrix, either as an argument or as the matrix to take the residual in.
-        (MD, format!("{e} 1"), "+"),
-        (MD, format!("1 {e}"), "-"),
-        (MD, format!("{e} {e}"), "+"),
+        // A 0 × 0 matrix whose dimensions do not conform, or the 0 × 0 matrix to take the
+        // residual in (a 0 × 0 argument alone is not an error, see
+        // `zero_by_zero_matrices_work_as_empty_matrices`).
         (MD, format!("{c} {e}"), "*"),
-        (MD, format!("{e} {e}"), "/"),
-        (MD, e.clone(), "1/x"),
-        (MD, e.clone(), "CHS"),
-        (MD, e.clone(), "f CHS 4"),
-        (MD, e.clone(), "f CHS 7"),
-        (MD, e.clone(), "f CHS 8"),
-        (MD, e.clone(), "f CHS 9"),
         (MatrixName::E, format!("{c} {c}"), "f CHS 6"),
     ];
     for (r, setup, keys) in cases {
@@ -3084,7 +3130,7 @@ fn complex_system_pp169_to_171() {
 }
 
 /// The Error 11 cases: an odd column count for Py,x and MATRIX 3, an odd row count for
-/// Cy,x and MATRIX 2 (Appendix A, p. 208), a number in X for MATRIX 2 and 3, and 0×0.
+/// Cy,x and MATRIX 2 (Appendix A, p. 208), and a number in X for MATRIX 2 and 3.
 /// `assert_fails` checks that nothing changes.
 #[test]
 fn complex_transforms_error_11() {
@@ -3110,12 +3156,6 @@ fn complex_transforms_error_11() {
     for keys in [MATRIX_2, MATRIX_3] {
         let mut calc = with_a(2, 2);
         calc.press_keys("5").unwrap();
-        assert_fails(&mut calc, keys, 11);
-    }
-    // 0 × 0 (E has not been dimensioned), for all four.
-    for keys in [PYX, CYX, MATRIX_2, MATRIX_3] {
-        let mut calc = with_a(2, 2);
-        calc.press_keys(&rcl(MatrixName::E)).unwrap();
         assert_fails(&mut calc, keys, 11);
     }
     // A matrix in LU form keeps its LU flag and pivot record on an error.

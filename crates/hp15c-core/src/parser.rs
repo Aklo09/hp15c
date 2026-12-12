@@ -181,9 +181,11 @@ fn follows_gold(pending: Pending, key: Key) -> bool {
 /// no function here are ignored and clear any prefix.
 ///
 /// An instruction waiting for an argument accepts an `f` before a key that is a gold
-/// function (`STO f TAN` for `STO I`, `STO f √x` for `STO A`); the `f` has no other
-/// effect. CHS (MATRIX) and EEX (RESULT) are accepted after that `f` only for a plain STO
-/// or RCL (`RCL f CHS` for `RCL MATRIX`).
+/// function (`STO f TAN` for `STO I`, `STO f √x` for `STO A`). CHS (MATRIX) and EEX
+/// (RESULT) are accepted after that `f` only for a plain STO or RCL (`RCL f CHS` for
+/// `RCL MATRIX`). A key that does not fit after that `f` cancels the instruction and is
+/// handled as if pressed right after the `f`, so the `f` counts: `GTO f SIN` starts DIM
+/// and `GTO f CHS` starts MATRIX (see [`Parser::feed_checked`]).
 ///
 /// STO, RCL, `x⇄`, DSE and ISG take a matrix letter A to E as a register: the element at
 /// row R0 and column R1. A plain STO or RCL followed by `g` and then a letter or `(i)` is
@@ -300,7 +302,8 @@ impl Parser {
     ///
     /// `ON` resets the parser. `f` and `g` set the prefix, replacing the other one. A key
     /// that does not fit after a pending instruction cancels the instruction and is then
-    /// handled as a fresh key (see [`Parser::feed_checked`]).
+    /// handled as a fresh key, or as a key after `f` if the instruction had an `f` (see
+    /// [`Parser::feed_checked`]).
     pub fn feed(&mut self, key: Key) -> Option<Op> {
         self.feed_checked(key).0
     }
@@ -312,8 +315,10 @@ impl Parser {
     ///
     /// The cancelling key is then handled as if no instruction had been pending: `f` and
     /// `g` start their prefix, and any other key acts as itself (`GTO SIN` gives SIN). The
-    /// exceptions are `ON`, which resets the parser, and `←`, which only cancels. This
-    /// holds after the `f` of a pending instruction as well (`GTO f SIN` gives SIN).
+    /// exceptions are `ON`, which resets the parser, and `←`, which only cancels. After
+    /// the `f` of a pending instruction the key is handled as if it followed that `f`
+    /// (`GTO f SIN` starts DIM and `GTO f CHS` starts MATRIX; measured on an original
+    /// HP-15C, 2026-12-12, checks 41 and 65 in `docs/checks-round3.md`, for GTO only).
     pub fn feed_checked(&mut self, key: Key) -> (Option<Op>, bool) {
         if key == Key::On {
             self.reset();
@@ -336,6 +341,11 @@ impl Parser {
         }
         if key == Key::Backspace {
             return (None, true);
+        }
+        // After the `f` of the instruction the key is handled as if pressed right after
+        // that `f` (`GTO f SIN` is DIM, `GTO f CHS` is MATRIX; checks 41 and 65).
+        if gold {
+            self.prefix = Prefix::F;
         }
         (self.feed_fresh(key), true)
     }
@@ -873,10 +883,11 @@ mod tests {
         );
         // ON ends the prefix without doing anything.
         assert_eq!(run(&[Key::F, Key::On, Key::Enter]), vec![Op::Enter]);
-        // An invalid argument cancels the pending STO and is then a fresh key.
+        // A key that does not fit after the `f` cancels the pending STO and is handled as
+        // if it followed that `f`: `f 1` is →R.
         assert_eq!(
             run(&[Key::Sto, Key::F, Key::D1, Key::D2]),
-            vec![Op::Digit(Digit::D1), Op::Digit(Digit::D2)]
+            vec![Op::ToRect, Op::Digit(Digit::D2)]
         );
         assert_eq!(
             run(&[Key::Sto, Key::D1, Key::D2]),
@@ -917,8 +928,14 @@ mod tests {
             run(&[Key::Sto, Key::Dot, Key::Sin, Key::D7]),
             vec![sin[0], Op::Digit(Digit::D7)]
         );
-        // After the f inside the instruction (*unverified*).
-        assert_eq!(run(&[Key::Gto, Key::F, Key::Sin]), sin);
+        // After the f inside the instruction the key is handled as if it followed that f:
+        // `GTO f SIN` starts DIM, which the √x completes (checks 41 and 65 in
+        // docs/checks-round3.md, measured on an original HP-15C, 2026-12-12).
+        assert_eq!(run(&[Key::Gto, Key::F, Key::Sin]), vec![]);
+        assert_eq!(
+            run(&[Key::Gto, Key::F, Key::Sin, Key::Sqrt]),
+            vec![Op::DimMatrix(MatrixName::A)]
+        );
         // A fresh f or g starts its prefix, and the cancelling key keeps no prefix.
         assert_eq!(
             run(&[Key::Gto, Key::G, Key::Sin]),
@@ -991,7 +1008,10 @@ mod tests {
         // STO has no such form, and an f, an operator or a dot cancels it: Σ+ is then the
         // fresh key.
         let add = vec![Op::Stat(StatFn::Add)];
-        assert_eq!(run(&[Key::Rcl, Key::F, Key::SigmaPlus]), add);
+        assert_eq!(
+            run(&[Key::Rcl, Key::F, Key::SigmaPlus]),
+            vec![Op::Stat(StatFn::LinearRegression)]
+        );
         assert_eq!(run(&[Key::Sto, Key::SigmaPlus]), add);
         assert_eq!(run(&[Key::Rcl, Key::Add, Key::SigmaPlus]), add);
         assert_eq!(run(&[Key::Rcl, Key::Dot, Key::SigmaPlus]), add);
@@ -1054,7 +1074,7 @@ mod tests {
             assert_eq!(run(&[head, Key::Dot, Key::Dot]), vec![Op::DecimalPoint]);
             assert_eq!(
                 run(&[head, Key::F, Key::D1, Key::D2]),
-                vec![Op::Digit(Digit::D1), Op::Digit(Digit::D2)]
+                vec![Op::ToRect, Op::Digit(Digit::D2)]
             );
             // A fresh f starts its prefix: f 2 is →H.MS.
             assert_eq!(
@@ -1065,10 +1085,12 @@ mod tests {
                 run(&[head, Key::Dot, Key::F, Key::D2]),
                 vec![Op::Monadic(MonadicFn::ToHms)]
             );
-            // After the f inside the instruction the same holds (*unverified*).
+            // After the f inside the instruction the key is handled as if it followed
+            // that f: f SIN is DIM, which waits for its matrix (check 41 in
+            // docs/checks-round3.md, measured for GTO; GSB is *unverified*).
             assert_eq!(
-                run(&[head, Key::F, Key::Sin]),
-                vec![Op::Monadic(MonadicFn::Sin)]
+                run(&[head, Key::F, Key::Sin, Key::Sqrt]),
+                vec![Op::DimMatrix(MatrixName::A)]
             );
             assert_eq!(run(&[head, Key::Sin]), vec![Op::Monadic(MonadicFn::Sin)]);
         }
@@ -1119,7 +1141,7 @@ mod tests {
         );
         assert_eq!(
             run(&[Key::F, Key::Sst, Key::F, Key::Tan]),
-            vec![Op::Monadic(MonadicFn::Tan)]
+            vec![Op::MakeComplex]
         );
         assert_eq!(
             run(&[Key::F, Key::Sst, Key::Dot, Key::Sqrt]),
@@ -1168,7 +1190,7 @@ mod tests {
         // The f is the one inside TEST, and the 1 a fresh key.
         assert_eq!(
             run(&[Key::G, Key::Subtract, Key::F, Key::D1]),
-            vec![Op::Digit(Digit::D1)]
+            vec![Op::ToRect]
         );
     }
 
@@ -1197,10 +1219,7 @@ mod tests {
                 run(&[Key::G, key, Key::Dot, Key::D1]),
                 vec![Op::DecimalPoint, Op::Digit(Digit::D1)]
             );
-            assert_eq!(
-                run(&[Key::G, key, Key::F, Key::D1]),
-                vec![Op::Digit(Digit::D1)]
-            );
+            assert_eq!(run(&[Key::G, key, Key::F, Key::D1]), vec![Op::ToRect]);
         }
     }
 
@@ -1245,7 +1264,7 @@ mod tests {
             );
             assert_eq!(
                 run(&[Key::F, key, Key::F, Key::D1, Key::D2]),
-                vec![Op::Digit(Digit::D1), Op::Digit(Digit::D2)]
+                vec![Op::ToRect, Op::Digit(Digit::D2)]
             );
         }
     }
@@ -1344,13 +1363,15 @@ mod tests {
 
     #[test]
     fn matrix_keys() {
-        // CHS and EEX after an `f` are MATRIX and RESULT only after a plain STO or RCL:
-        // everywhere else the `f` cancels the instruction and the key is a fresh key.
+        // After a plain STO or RCL, `f CHS` and `f EEX` are the MATRIX and RESULT
+        // arguments. After any other instruction the `f` cancels it, and the key is then
+        // handled as if pressed right after that `f`: `GTO f CHS` starts MATRIX (check 65
+        // in docs/checks-round3.md, measured on an original HP-15C, 2026-12-12, for GTO;
+        // the other instructions are *unverified*).
         assert_eq!(
             run(&[Key::Gto, Key::F, Key::Chs, Key::D0, Key::D0, Key::D2]),
             vec![
-                Op::Chs,
-                Op::Digit(Digit::D0),
+                Op::Matrix(MatrixFn::ClearAll),
                 Op::Digit(Digit::D0),
                 Op::Digit(Digit::D2)
             ]
@@ -1372,8 +1393,14 @@ mod tests {
             for key in [Key::Chs, Key::Eex] {
                 let mut keys = head.clone();
                 keys.extend([Key::F, key, Key::D1]);
-                let fresh = if key == Key::Chs { Op::Chs } else { Op::Eex };
-                assert_eq!(run(&keys), vec![fresh, Op::Digit(Digit::D1)], "{keys:?}");
+                // `f CHS` starts MATRIX, which the 1 completes; `f EEX` starts RESULT,
+                // which the 1 cancels and which then is a digit.
+                let expected = if key == Key::Chs {
+                    vec![Op::Matrix(MatrixFn::from_digit(1).unwrap())]
+                } else {
+                    vec![Op::Digit(Digit::D1)]
+                };
+                assert_eq!(run(&keys), expected, "{keys:?}");
             }
         }
         use MatrixName::{A, B, C, D, E};
@@ -1600,10 +1627,7 @@ mod tests {
             run(&[Key::F, Key::D7, Key::Cos, Key::D1]),
             vec![Op::Monadic(MonadicFn::Cos), Op::Digit(Digit::D1)]
         );
-        assert_eq!(
-            run(&[Key::F, Key::D7, Key::F, Key::D1]),
-            vec![Op::Digit(Digit::D1)]
-        );
+        assert_eq!(run(&[Key::F, Key::D7, Key::F, Key::D1]), vec![Op::ToRect]);
     }
 
     #[test]
@@ -1709,11 +1733,11 @@ mod tests {
         );
         assert_eq!(
             run(&[Key::F, Key::Divide, Key::F, Key::Tan, Key::D1]),
-            vec![tan, Op::Digit(Digit::D1)]
+            vec![Op::MakeComplex, Op::Digit(Digit::D1)]
         );
         assert_eq!(
             run(&[Key::F, Key::Divide, Key::F, Key::D1, Key::D2]),
-            vec![Op::Digit(Digit::D1), Op::Digit(Digit::D2)]
+            vec![Op::ToRect, Op::Digit(Digit::D2)]
         );
         // A fresh f starts its prefix: f 2 is →H.MS.
         assert_eq!(
@@ -1792,11 +1816,11 @@ mod tests {
         }
         assert_eq!(
             run(&[Key::F, Key::Multiply, Key::F, Key::Tan, Key::D1]),
-            vec![tan, Op::Digit(Digit::D1)]
+            vec![Op::MakeComplex, Op::Digit(Digit::D1)]
         );
         assert_eq!(
             run(&[Key::F, Key::Multiply, Key::F, Key::D1, Key::D2]),
-            vec![Op::Digit(Digit::D1), Op::Digit(Digit::D2)]
+            vec![Op::ToRect, Op::Digit(Digit::D2)]
         );
         assert_eq!(
             run(&[Key::F, Key::Multiply, Key::Dot, Key::Dot]),

@@ -2014,6 +2014,27 @@ mod tests {
         RegArg::Direct(Reg::numbered(n).unwrap())
     }
 
+    /// Check 40 in docs/checks-round3.md, measured on an original HP-15C (2026-12-12): a
+    /// two-field line with a `.n` register puts the point on the joining blank cell, and
+    /// a three-field line keeps the point in the blank cell of its own field.
+    #[test]
+    fn dotted_register_in_a_two_field_line() {
+        let mut c = Calculator::new();
+        c.press_keys("g R/S STO . 3").unwrap();
+        assert_eq!(c.display().text, "001-  44 .3");
+        c.press_keys("STO + . 3").unwrap();
+        assert_eq!(c.display().text, "002-44,40, .3");
+        c.press_keys("RCL + . 4").unwrap();
+        assert_eq!(c.display().text, "003-45,40, .4");
+        c.press_keys("BSP").unwrap();
+        c.swap_digit_separators();
+        assert_eq!(c.display().text, "002-44.40. ,3");
+        c.press_keys("BSP BSP STO . 3").unwrap();
+        assert_eq!(c.display().text, "001-  44 ,3");
+        // The program text keeps the Handbook format.
+        assert!(c.save_program().contains("001-   44 .3"));
+    }
+
     #[test]
     fn program_lines_follow_the_digit_separators() {
         let mut c = Calculator::new();
@@ -2110,6 +2131,9 @@ mod tests {
             ("STO CHS", Pending::StoreMatrix),
             ("RCL CHS", Pending::RecallMatrix),
             ("f SIN", Pending::Dim),
+            // Checks 41 and 65: the key after the f of GTO is handled as if it followed an f.
+            ("GTO f SIN", Pending::Dim),
+            ("GTO f CHS", Pending::Matrix),
             ("RCL SIN", Pending::RecallDim),
             ("f CHS", Pending::Matrix),
             ("f EEX", Pending::Result),

@@ -2,14 +2,14 @@
 
 ## Emulator
 
-The first two rounds of checks in [measurements.md](measurements.md) (2026-12-09) and the third round in [checks-round3.md](checks-round3.md) (checks 35–64, 2026-12-12), all run on an original HP-15C, are reflected in the code and in [decisions.md](decisions.md), except for these differences, each with a follow-up check in [checks-round3.md](checks-round3.md):
-- Program lines with a `.n` register (check 40): in two fields the point sits on the blank cell after the first field (`001-  44 .3`), not as `001- 44  .3`; in three fields `STO + .3` showed no point (`002-44,40, 3`) while `LBL .2` showed one. Check 66.
-- A key after the `f` inside a pending instruction (check 41): `GTO f SIN` records nothing, where the emulator records SIN. Perhaps the `f` stays and `f SIN` starts DIM. Check 65.
-- 0×0 matrices (check 56): `+` and `1/x` give a 0×0 result and MATRIX 9 gives 1, where the emulator gives Error 11. Check 68 tries the other operations.
+The first two rounds of checks in [measurements.md](measurements.md) (2026-12-09) and the third round in [checks-round3.md](checks-round3.md) (checks 35–68, 2026-12-12), all run on an original HP-15C, are reflected in the code and in [decisions.md](decisions.md).
 
 Inferred from the measured rules, not measured themselves (the rule and its check are in [decisions.md](decisions.md)):
-- EEX with a zero mantissa other than `0`, such as `0.0` (check 67), and the thousands separator while a number is keyed in (check 67).
+- EEX with a zero mantissa other than `0` and `0.0`, such as `.` or `00`, and with a typed minus sign.
 - Which writes to a matrix element clear its LU form: `STO g` was measured; STO, STO arithmetic, x⇄, ISG and DSE on an element are assumed to do the same.
+- Program lines with RCL, GTO or GSB and a `.n` register: laid out like the measured `STO .3` (`001-  44 .3`).
+- A key that does not fit after the `f` inside an instruction other than GTO: handled as if pressed after `f`, as measured for GTO.
+- 0×0 matrices in the operations checks 56 and 68 did not try (MATRIX 2, 3, 5, 6, Py,x, Cy,x and the others): treated as empty matrices.
 
 Still to check against a real HP-15C or the Owner's Handbook (see [reference.md](reference.md)):
 - SOLVE: SST through a SOLVE; which x is left after Error 8 when several samples tie.

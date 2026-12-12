@@ -197,12 +197,19 @@ fn rcl_arithmetic_leaves_last_x_alone() {
 }
 
 #[test]
-fn sto_with_invalid_argument_is_cancelled() {
+fn backspace_cancels_a_pending_sto_and_f_gives_the_gold_key() {
     let mut calc = Calculator::new();
-    calc.press_keys("5 ENTER STO f 1").unwrap();
-    // The 1 cancels the STO and is then keyed in as a fresh digit.
+    calc.press_keys("5 ENTER STO BSP 1").unwrap();
+    // The ← cancels the STO, and the 1 is keyed in as a fresh digit.
     assert_eq!(reg(&calc, 1, false), 0.0);
     assert_stack(&calc, [1.0, 5.0, 0.0, 0.0]);
+    // (`STO SIN` cancels the STO the same way, and SIN is then a fresh key.)
+    // After the f inside the STO the key is handled as if it followed that f (checks 41
+    // and 65, measured for GTO): `f 1` is →R.
+    let mut calc = Calculator::new();
+    calc.press_keys("5 ENTER STO f 1").unwrap();
+    assert_eq!(reg(&calc, 1, false), 0.0);
+    assert_stack(&calc, [4.98097349, 0.4357787137, 0.0, 0.0]);
     assert!(!calc.display().annunciators.f);
     // f CLEAR PREFIX cancels a pending prefix.
     let mut calc = Calculator::new();
@@ -287,9 +294,10 @@ fn comma_grouping() {
     ]);
 }
 
-/// Checks 37 and 38 in docs/checks-round3.md, measured on an original HP-15C
+/// Checks 37, 38 and 67 in docs/checks-round3.md, measured on an original HP-15C
 /// (2026-12-12): the display shows a decimal point during entry only if `.` was pressed,
-/// also after MEM or P/R ended the previous number.
+/// also after MEM or P/R ended the previous number and after EEX (`12      00`). That
+/// commas group thousands during entry (`12,345`, check 67) is in `digit_entry_display`.
 #[test]
 fn entry_shows_a_point_only_if_typed() {
     run_table(&[
@@ -297,7 +305,6 @@ fn entry_shows_a_point_only_if_typed() {
         ("1 2 g R/S g R/S 3", "3"),
         (". 0", "0.0"),
         ("1 2 3 . 4 5 6 7 EEX", "123.4567 00"),
-        // Inferred, not measured (step 3 of check 67): no typed point after EEX either.
         ("1 2 EEX", "12      00"),
     ]);
 }
@@ -505,7 +512,7 @@ fn angle_mode_annunciators() {
 }
 
 #[test]
-fn unmapped_gold_keys_are_ignored() {
+fn f_divide_and_f_multiply_wait_for_a_label() {
     // f with ÷ and × waits for a label (SOLVE and ∫, tested in handbook_m6), so nothing
     // happens yet and the f annunciator goes off. (f with the A-E keys is GSB A to
     // GSB E, tested in handbook_m3; f CHS and f EEX are MATRIX and RESULT, tested in
@@ -515,9 +522,15 @@ fn unmapped_gold_keys_are_ignored() {
     calc.press_keys("5 ENTER f /").unwrap();
     assert!(!calc.display().annunciators.f);
     assert_stack(&calc, [5.0, 5.0, 0.0, 0.0]);
+    // After the f inside the SOLVE the `*` is handled as if it followed that f: it
+    // cancels the SOLVE and starts ∫, which waits for a label.
     calc.press_keys("f *").unwrap();
     assert!(!calc.display().annunciators.f);
-    assert_stack(&calc, [25.0, 0.0, 0.0, 0.0]);
+    assert_eq!(
+        calc.pending(),
+        Some(hp15c_core::Pending::Integrate { dot: false })
+    );
+    assert_stack(&calc, [5.0, 5.0, 0.0, 0.0]);
 }
 
 #[test]
