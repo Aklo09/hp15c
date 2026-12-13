@@ -61,6 +61,7 @@ Milestone 7 steps, one at a time because each touches many files:
     The README's "For front ends" section lists these additions.
 12. **Fourth checklist round,** drafted in `docs/checks-round4.md` (checks 69–81), from the questions still open in `docs/open-issues.md`, with follow-ups 82 and 83. Checks 69–75 are run; the rest are not run yet.
 13. **Issue #34:** `Key::labels` gives the labels printed on and around each key, for front ends that draw the keyboard. Done.
+14. **Issue #36:** `Pending` implements `Display` with the instruction waiting for its argument and the keys typed so far (`STO + .`, `GTO CHS 01`), in the same symbols as `Op`'s names. The app's side panel uses it. Done.
 
 Milestone 8 steps, a prototype front end on eframe/egui, so the emulator can be tried by hand and gaps in the core's API show up:
 1. **Desktop app:** the crate `crates/hp15c-app`. It shows the display and the 39-key keyboard, clickable and typed, and a side panel with the stack, LASTx, the registers, the pending instruction and the program listing. The state persists like Continuous Memory, and a menu offers Reset, the digit-separator swap and program text in and out. The core is not changed; a gap in its API becomes a GitHub issue. Done.
