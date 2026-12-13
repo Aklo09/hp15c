@@ -1,0 +1,12 @@
+[package]
+name = "hp15c-app"
+version = "0.1.0"
+edition = "2024"
+description = "Desktop front end of the HP-15C calculator emulator"
+license = "MIT"
+publish = false
+
+[dependencies]
+hp15c-core = { path = "../hp15c-core", features = ["serde"] }
+eframe = { version = "0.38", features = ["persistence"] }
+serde_json = "1"
