@@ -1,5 +1,6 @@
 //! The application: calculator state, program stepping, persistence and the window layout.
 
+use crate::keyboard::KeyAction;
 use crate::{display, keyboard, panel};
 use eframe::egui::{self, Context, Ui};
 use hp15c_core::{Calculator, Key, RunState};
@@ -11,6 +12,9 @@ const STORAGE_KEY: &str = "calculator";
 const OPS_PER_FRAME: usize = 500;
 /// How long X stays shown after a `PSE`, in seconds.
 const PAUSE_SECS: f64 = 1.0;
+/// How long a key is held before the calculator is told with `hold_timeout`, in seconds.
+/// An HP-15C shows `null` for a held matrix element STO or RCL after about this long.
+const HOLD_TIMEOUT_SECS: f64 = 3.0;
 
 /// When the app wants to be called again after [`Runner::advance`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -85,10 +89,29 @@ struct ProgramTextWindow {
     result: Option<Result<String, String>>,
 }
 
+/// What holds a key down: the mouse or touch pointer, or a PC key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    Pointer,
+    Keyboard,
+}
+
+/// The key the calculator is holding, and since when.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct HeldKey {
+    key: Key,
+    source: Source,
+    /// When the key went down (egui clock, seconds).
+    since: f64,
+    /// Whether `hold_timeout` was already called for this hold.
+    timed_out: bool,
+}
+
 /// The calculator and everything the window needs around it.
 pub struct App {
     calc: Calculator,
     runner: Runner,
+    held: Option<HeldKey>,
     panel: panel::PanelState,
     program_text: ProgramTextWindow,
 }
@@ -113,6 +136,7 @@ impl App {
         Self {
             calc,
             runner: Runner::default(),
+            held: None,
             panel: panel::PanelState::default(),
             program_text: ProgramTextWindow::default(),
         }
@@ -131,10 +155,79 @@ impl App {
         &self.calc
     }
 
-    /// Presses `key`. Both clicks and the PC keyboard come through here.
+    /// Presses `key` as a whole keystroke, such as a typed character. It ends any key
+    /// that is held.
     pub fn press(&mut self, key: Key) {
         self.calc.press(key);
         self.runner.reset();
+        self.held = None;
+    }
+
+    /// Puts `key` down at time `now` (seconds), held by `source`, until it comes up.
+    fn hold(&mut self, key: Key, source: Source, now: f64) {
+        self.calc.hold(key);
+        self.runner.reset();
+        self.held = Some(HeldKey {
+            key,
+            source,
+            since: now,
+            timed_out: false,
+        });
+    }
+
+    /// Lets go of the held key.
+    fn release(&mut self) {
+        self.calc.release();
+        self.runner.reset();
+        self.held = None;
+    }
+
+    /// Carries out what the user did to a key, at time `now` (seconds).
+    ///
+    /// A key coming up only ends the hold of the same source: the pointer button ends a
+    /// key put down by the pointer, and a PC key ends the same PC key.
+    pub fn apply(&mut self, action: KeyAction, now: f64) {
+        match action {
+            KeyAction::Press(key) => self.press(key),
+            KeyAction::PointerDown(key) => self.hold(key, Source::Pointer, now),
+            KeyAction::KeyDown(key) => self.hold(key, Source::Keyboard, now),
+            KeyAction::PointerUp => {
+                if self.held.is_some_and(|h| h.source == Source::Pointer) {
+                    self.release();
+                }
+            }
+            KeyAction::KeyUp(key) => {
+                if self
+                    .held
+                    .is_some_and(|h| h.source == Source::Keyboard && h.key == key)
+                {
+                    self.release();
+                }
+            }
+        }
+    }
+
+    /// Lets go of a held key when the window loses focus, since the key-up may never
+    /// arrive then.
+    pub fn focus_lost(&mut self) {
+        if self.held.is_some() {
+            self.release();
+        }
+    }
+
+    /// Tells the calculator once that the held key has been down for 3 seconds.
+    ///
+    /// Returns how long to wait before calling again (0 right after the timeout fired,
+    /// so that the frame shows its effect), or `None` when no hold is waiting.
+    pub fn check_hold(&mut self, now: f64) -> Option<f64> {
+        let held = self.held.as_mut().filter(|h| !h.timed_out)?;
+        let remaining = held.since + HOLD_TIMEOUT_SECS - now;
+        if remaining > 0.0 {
+            return Some(remaining);
+        }
+        held.timed_out = true;
+        self.calc.hold_timeout();
+        Some(0.0)
     }
 
     /// Runs the program for one frame; see [`Runner::advance`].
@@ -225,10 +318,17 @@ impl eframe::App for App {
 
         // Keys typed on the PC keyboard, unless a widget has keyboard focus (a text box, or a
         // menu button reached with Tab, which Space and Enter would also click).
+        if ctx.input(|i| {
+            i.events
+                .iter()
+                .any(|e| matches!(e, egui::Event::WindowFocused(false)))
+        }) {
+            self.focus_lost();
+        }
         if ctx.memory(|m| m.focused().is_none()) {
-            let keys = ctx.input(|i| keyboard::keys_from_events(&i.events));
-            for key in keys {
-                self.press(key);
+            let actions = ctx.input(|i| keyboard::keys_from_events(&i.events));
+            for action in actions {
+                self.apply(action, now);
             }
         }
 
@@ -247,14 +347,18 @@ impl eframe::App for App {
                 ui.add_space(8.0);
                 display::show(ui, &self.calc.display(), now);
                 ui.add_space(12.0);
-                if let Some(key) = keyboard::show(ui) {
-                    self.press(key);
+                for action in keyboard::show(ui) {
+                    self.apply(action, now);
                 }
                 ui.add_space(8.0);
                 ui.label(egui::RichText::new(keyboard::HINT).small().weak());
             });
         });
         self.program_text_window(&ctx);
+
+        if let Some(wait) = self.check_hold(now) {
+            ctx.request_repaint_after(Duration::from_secs_f64(wait));
+        }
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -286,14 +390,95 @@ mod tests {
     fn pc_events_press_the_same_keys() {
         let mut app = App::with_calculator(Calculator::new());
         let events = [Event::Text("12".to_owned()), Event::Text("+".to_owned())];
-        for key in keyboard::keys_from_events(&events) {
-            app.press(key);
+        for action in keyboard::keys_from_events(&events) {
+            app.apply(action, 0.0);
         }
         assert_eq!(app.calculator().x_value(), {
             let mut c = Calculator::new();
             c.press_keys("1 2 +").unwrap();
             c.x_value()
         });
+    }
+
+    /// A 2 x 3 matrix A with R0 = R1 = 1, USER mode on and 7 keyed in after STO.
+    fn waiting_to_store() -> App {
+        let mut calc = Calculator::new();
+        calc.press_keys("2 ENTER 3 f SIN sqrt 1 STO 0 1 STO 1 f RCL 7 STO")
+            .unwrap();
+        App::with_calculator(calc)
+    }
+
+    #[test]
+    fn losing_focus_releases_the_held_key() {
+        let mut app = waiting_to_store();
+        app.apply(KeyAction::KeyDown(Key::Enter), 0.0);
+        assert!(app.calculator().is_held());
+        app.focus_lost();
+        assert!(!app.calculator().is_held());
+        assert_eq!(app.check_hold(10.0), None);
+    }
+
+    #[test]
+    fn a_held_matrix_letter_shows_the_element_and_stores_on_release() {
+        let mut app = waiting_to_store();
+        app.apply(KeyAction::PointerDown(Key::Sqrt), 1.0);
+        assert_eq!(app.calculator().display().text, "A  1,1");
+        assert_eq!(app.check_hold(2.0), Some(2.0));
+        app.apply(KeyAction::PointerUp, 2.5);
+        assert!(!app.calculator().is_held());
+        assert_eq!(app.calculator().display().text, "7.0000");
+        assert_eq!(app.check_hold(10.0), None);
+    }
+
+    #[test]
+    fn the_timeout_fires_once_after_three_seconds() {
+        let mut app = waiting_to_store();
+        app.apply(KeyAction::PointerDown(Key::Sqrt), 1.0);
+        let wait = app.check_hold(3.9).unwrap();
+        assert!((wait - 0.1).abs() < 1e-9, "{wait}");
+        assert_eq!(app.calculator().display().text, "A  1,1");
+        assert_eq!(app.check_hold(4.0), Some(0.0));
+        assert_eq!(app.calculator().display().text, "null");
+        assert_eq!(app.check_hold(5.0), None);
+        app.apply(KeyAction::PointerUp, 6.0);
+        assert_eq!(app.calculator().display().text, "7");
+    }
+
+    #[test]
+    fn a_pc_key_holds_and_releases_by_itself() {
+        let mut app = App::with_calculator(Calculator::new());
+        press_all(&mut app, "g EEX f");
+        app.apply(KeyAction::KeyDown(Key::Backspace), 0.0);
+        assert_eq!(app.calculator().display().text, "3141592654");
+        // Another key coming up, or the pointer button, does not end it.
+        app.apply(KeyAction::KeyUp(Key::Enter), 0.1);
+        app.apply(KeyAction::PointerUp, 0.2);
+        assert_eq!(app.calculator().display().text, "3141592654");
+        app.apply(KeyAction::KeyUp(Key::Backspace), 0.3);
+        assert_eq!(app.calculator().display().text, "3.1416");
+    }
+
+    #[test]
+    fn a_typed_character_ends_a_held_key() {
+        let mut app = waiting_to_store();
+        app.apply(KeyAction::KeyDown(Key::Backspace), 0.0);
+        app.apply(KeyAction::Press(Key::D5), 0.1);
+        assert!(!app.calculator().is_held());
+        assert_eq!(app.check_hold(9.0), None);
+        // The pointer button coming up later does nothing.
+        app.apply(KeyAction::PointerUp, 0.2);
+    }
+
+    #[test]
+    fn a_pointer_key_ends_a_held_pc_key() {
+        let mut app = waiting_to_store();
+        app.apply(KeyAction::KeyDown(Key::Backspace), 0.0);
+        app.apply(KeyAction::PointerDown(Key::D5), 0.1);
+        // The PC key coming up no longer matters; the pointer's key is the held one.
+        app.apply(KeyAction::KeyUp(Key::Backspace), 0.2);
+        assert!(app.calculator().is_held());
+        app.apply(KeyAction::PointerUp, 0.3);
+        assert!(!app.calculator().is_held());
     }
 
     /// LBL A, 1, PSE, 2, RTN, started with f A.

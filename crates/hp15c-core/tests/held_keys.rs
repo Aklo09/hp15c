@@ -1,0 +1,480 @@
+//! Held keys: `Calculator::hold`, `release` and `hold_timeout`.
+//!
+//! Readings from an original HP-15C (2026-12-13, checks 84 to 86 in
+//! `docs/checks-round4.md`) and the Owner's Handbook. Inferred, not measured: the
+//! STO and RCL forms other than the USER-mode STO, two-digit rows and columns, the radix
+//! mark in the element text, the descriptor shown while a result-matrix operation is held,
+//! the `null` of that operation, the display after a `null` and its release (the digits
+//! keyed in, with entry going on), and SST ignoring the timeout.
+
+use hp15c_core::{Calculator, Key, MatrixName, RunState, Value};
+
+/// A dimensioned 2 x 3 with R0 = R1 = 1.
+fn matrix_a_2x3() -> Calculator {
+    let mut c = Calculator::new();
+    c.press_keys("2 ENTER 3 f SIN sqrt 1 STO 0 1 STO 1")
+        .unwrap();
+    c
+}
+
+/// A = [[1, 2], [3, 4]], B = the identity and C the result matrix, with RCL MATRIX A and
+/// RCL MATRIX B leaving A in Y and B in X.
+fn a_and_b_in_the_stack() -> Calculator {
+    let mut c = Calculator::new();
+    c.press_keys("2 ENTER 2 f SIN sqrt 2 ENTER 2 f SIN ex")
+        .unwrap();
+    c.press_keys("1 STO 0 1 STO 1 f RCL").unwrap(); // USER on
+    c.press_keys("1 STO sqrt 2 STO sqrt 3 STO sqrt 4 STO sqrt")
+        .unwrap();
+    c.press_keys("1 STO 0 1 STO 1").unwrap();
+    c.press_keys("1 STO ex 0 STO ex 0 STO ex 1 STO ex").unwrap();
+    c.press_keys("f RCL").unwrap(); // USER off
+    c.press_keys("f EEX 10x").unwrap(); // RESULT C
+    c.press_keys("RCL CHS sqrt RCL CHS ex").unwrap();
+    c
+}
+
+/// Check 85: an ordinary key acts on key-down.
+#[test]
+fn an_ordinary_key_acts_at_hold() {
+    let mut c = Calculator::new();
+    c.press_keys("5 ENTER 4").unwrap();
+    c.hold(Key::Add);
+    assert_eq!(c.display().text, "9.0000");
+    assert!(c.is_held());
+    c.release();
+    assert!(!c.is_held());
+    assert_eq!(c.display().text, "9.0000");
+    assert_eq!(c.x().to_f64(), 9.0);
+}
+
+#[test]
+fn release_with_nothing_held_does_nothing() {
+    let mut c = Calculator::new();
+    c.press_keys("5 ENTER 4").unwrap();
+    let before = c.clone();
+    c.release();
+    c.hold_timeout();
+    assert_eq!(c, before);
+}
+
+/// Check 84 and Handbook p. 60: the 10 digits of pi, and no sign for a negative X.
+#[test]
+fn clear_prefix_held_shows_the_mantissa_without_a_sign() {
+    let mut c = Calculator::new();
+    c.press_keys("g EEX f").unwrap(); // pi, then the f prefix
+    c.hold(Key::Backspace);
+    assert_eq!(c.display().text, "3141592654");
+    c.release();
+    assert_eq!(c.display().text, "3.1416");
+
+    c.press_keys("CHS f").unwrap();
+    c.hold(Key::Backspace);
+    assert_eq!(c.display().text, "3141592654");
+    c.release();
+    assert_eq!(c.display().text, "-3.1416");
+}
+
+#[test]
+fn a_pressed_clear_prefix_shows_the_mantissa_until_the_next_key() {
+    let mut c = Calculator::new();
+    c.press_keys("1 2 3 f BSP").unwrap();
+    assert_eq!(c.display().text, "1230000000");
+    // A release with no key held does not end it.
+    c.release();
+    assert_eq!(c.display().text, "1230000000");
+    // It ended digit entry and kept stack lift: the next digit starts a new X.
+    c.press_keys("4").unwrap();
+    assert_eq!(c.display().text, "4");
+    assert_eq!(c.y().to_f64(), 123.0);
+}
+
+/// Handbook p. 60 for MEM: shown while the key is held.
+#[test]
+fn memory_status_shows_while_held_and_after_press() {
+    let mut c = Calculator::new();
+    c.press_keys("7 g").unwrap();
+    c.hold(Key::Rcl);
+    let status = c.memory_status().to_string();
+    assert_eq!(c.display().text, status);
+    c.release();
+    assert_eq!(c.display().text, "7.0000");
+
+    // `press` keeps it until the next key.
+    c.press_keys("g RCL").unwrap();
+    assert_eq!(c.display().text, status);
+    c.press_keys("ENTER").unwrap();
+    assert_eq!(c.display().text, "7.0000");
+}
+
+/// Handbook p. 124: imaginary X while `(i)` is held.
+#[test]
+fn imaginary_x_shows_while_held_and_after_press() {
+    let mut c = Calculator::new();
+    c.press_keys("2 ENTER 3 f TAN f").unwrap(); // 2 + 3i
+    assert_eq!(c.display().text, "2.0000");
+    c.hold(Key::Cos);
+    assert_eq!(c.display().text, "3.0000");
+    c.release();
+    assert_eq!(c.display().text, "2.0000");
+
+    c.press_keys("f COS").unwrap();
+    assert_eq!(c.display().text, "3.0000");
+    c.press_keys("ENTER").unwrap();
+    assert_eq!(c.display().text, "2.0000");
+}
+
+/// A program LBL A, 2, x, RTN, as in the `Calculator::step` example.
+fn program_with_label_a() -> Calculator {
+    let mut c = Calculator::new();
+    c.press_keys("g R/S f SST sqrt 2 * g GSB g R/S").unwrap();
+    c
+}
+
+/// Handbook p. 83: after GTO A, holding SST shows line 001 (`LBL A`) and releasing runs it.
+#[test]
+fn sst_held_shows_the_line_and_release_runs_it() {
+    let mut c = program_with_label_a();
+    c.press_keys("5 GTO sqrt").unwrap();
+    c.hold(Key::Sst);
+    assert_eq!(c.display().text, "001-42,21,11");
+    assert_eq!(c.run_state(), RunState::Stopped);
+    c.release();
+    // Line 001 ran; the next SST shows line 002, the digit 2.
+    assert_eq!(c.display().text, "5.0000");
+    c.hold(Key::Sst);
+    assert_eq!(c.display().text, "002-     2");
+    assert_eq!(c.x().to_f64(), 5.0);
+    c.release();
+    assert_eq!(c.x().to_f64(), 2.0);
+    assert_eq!(c.y().to_f64(), 5.0);
+}
+
+/// From line 000 SST runs line 001, so that is the line it shows.
+#[test]
+fn sst_from_line_000_shows_line_001() {
+    let mut c = program_with_label_a();
+    c.press_keys("f RDN").unwrap(); // CLEAR PRGM in Run mode: back to line 000
+    c.hold(Key::Sst);
+    assert_eq!(c.display().text, "001-42,21,11");
+    c.release();
+}
+
+/// A held SST has no time limit: it still runs on release after the timeout.
+#[test]
+fn sst_still_runs_after_the_timeout() {
+    let mut c = program_with_label_a();
+    c.press_keys("5 GTO sqrt").unwrap();
+    c.hold(Key::Sst);
+    c.hold_timeout();
+    assert_eq!(c.display().text, "001-42,21,11");
+    c.release();
+    c.hold(Key::Sst);
+    c.release();
+    assert_eq!(c.x().to_f64(), 2.0);
+}
+
+/// Check 86: USER mode, `7 STO`, then A held shows the element.
+#[test]
+fn user_sto_of_a_matrix_letter_waits_for_the_release() {
+    let mut c = matrix_a_2x3();
+    c.press_keys("f RCL 7 STO").unwrap(); // USER, 7, STO
+    c.hold(Key::Sqrt);
+    assert_eq!(c.display().text, "A  1,1");
+    assert_eq!(c.matrix(MatrixName::A).get(1, 1).unwrap().to_f64(), 0.0);
+    c.release();
+    assert_eq!(c.matrix(MatrixName::A).get(1, 1).unwrap().to_f64(), 7.0);
+    assert_eq!(c.display().text, "7.0000");
+    // The USER mode advance of R0 and R1 happened at the release too.
+    c.press_keys("RCL 0 RCL 1").unwrap();
+    assert_eq!((c.y().to_f64(), c.x().to_f64()), (1.0, 2.0));
+}
+
+/// Check 86: after about 3 seconds the display shows `null`.
+#[test]
+fn user_sto_timeout_shows_null_and_the_release_does_nothing() {
+    let mut c = matrix_a_2x3();
+    c.press_keys("f RCL 7 STO").unwrap();
+    c.hold(Key::Sqrt);
+    c.hold_timeout();
+    assert_eq!(c.display().text, "null");
+    c.hold_timeout();
+    assert_eq!(c.display().text, "null");
+    c.release();
+    assert_eq!(c.display().text, "7");
+    assert_eq!(c.matrix(MatrixName::A).get(1, 1).unwrap().to_f64(), 0.0);
+    c.press_keys("RCL 0 RCL 1").unwrap();
+    assert_eq!((c.y().to_f64(), c.x().to_f64()), (1.0, 1.0));
+}
+
+/// The other STO and RCL forms with a matrix letter, inferred from check 86. R0 = 2 and
+/// R1 = 3 name the element A(2,3), which holds 4; X is 9.
+#[test]
+fn every_element_form_waits_for_the_release() {
+    // (keys before the letter, A(2,3) after the release, X after the release)
+    let cases = [
+        ("STO", 9.0, 9.0),
+        ("STO +", 13.0, 9.0),
+        ("STO -", -5.0, 9.0),
+        ("RCL", 4.0, 4.0),
+        ("RCL +", 4.0, 13.0),
+        ("RCL -", 4.0, 5.0),
+        ("f RCL STO", 9.0, 9.0),
+        ("f RCL RCL", 4.0, 4.0),
+    ];
+    for (keys, element, x) in cases {
+        let mut c = matrix_a_2x3();
+        c.press_keys("2 STO 0 3 STO 1 4 STO sqrt 9").unwrap();
+        c.press_keys(keys).unwrap();
+        let before = c.clone();
+        c.hold(Key::Sqrt);
+        assert_eq!(c.display().text, "A  2,3", "{keys}");
+        // Nothing has happened yet.
+        assert_eq!(c.x_value(), before.x_value(), "{keys}");
+        assert_eq!(
+            c.matrix(MatrixName::A),
+            before.matrix(MatrixName::A),
+            "{keys}"
+        );
+        c.release();
+        assert_eq!(
+            c.matrix(MatrixName::A).get(2, 3).unwrap().to_f64(),
+            element,
+            "{keys}"
+        );
+        assert_eq!(c.x().to_f64(), x, "{keys}");
+    }
+}
+
+/// The forms that are not an element of a matrix letter act at once.
+#[test]
+fn other_store_and_recall_forms_act_at_hold() {
+    let mut c = matrix_a_2x3();
+    c.press_keys("9 STO").unwrap();
+    c.hold(Key::D5); // R5
+    assert_eq!(c.display().text, "9.0000");
+    c.release();
+    c.press_keys("g BSP RCL").unwrap();
+    c.hold(Key::D5);
+    assert_eq!(c.x().to_f64(), 9.0);
+    c.release();
+    // STO g and RCL g with a matrix letter are not elements.
+    c.press_keys("RCL CHS").unwrap();
+    c.hold(Key::Sqrt);
+    assert_eq!(c.x_value(), Value::Matrix(MatrixName::A));
+    c.release();
+}
+
+/// An element that cannot be resolved acts at once, so the error shows.
+#[test]
+fn an_unresolvable_element_acts_at_once() {
+    // B is not dimensioned.
+    let mut c = matrix_a_2x3();
+    c.press_keys("5 STO").unwrap();
+    c.hold(Key::Ex);
+    assert_eq!(c.display().text, "Error 3");
+    c.release();
+    assert_eq!(c.display().text, "Error 3");
+
+    // Row 5 is outside A.
+    let mut c = matrix_a_2x3();
+    c.press_keys("5 STO 0 RCL").unwrap();
+    c.hold(Key::Sqrt);
+    assert_eq!(c.display().text, "Error 3");
+    c.release();
+    assert_eq!(c.display().text, "Error 3");
+}
+
+/// Two-digit rows and columns and the radix mark are inferred.
+#[test]
+fn the_element_text_aligns_the_row_and_swaps_the_radix_mark() {
+    let mut c = Calculator::new();
+    c.press_keys("1 2 ENTER 3 f SIN sqrt 1 2 STO 0 3 STO 1 STO")
+        .unwrap();
+    c.hold(Key::Sqrt);
+    assert_eq!(c.display().text, "A 12,3");
+    c.release();
+
+    let mut c = Calculator::new();
+    c.press_keys("3 ENTER 1 2 f SIN sqrt 1 STO 0 1 2 STO 1 STO")
+        .unwrap();
+    c.hold(Key::Sqrt);
+    assert_eq!(c.display().text, "A  1,12");
+    c.release();
+
+    let mut c = matrix_a_2x3();
+    c.swap_digit_separators();
+    c.press_keys("STO").unwrap();
+    c.hold(Key::Sqrt);
+    assert_eq!(c.display().text, "A  1.1");
+    c.release();
+}
+
+/// A result-matrix operation shows the result matrix's descriptor while held. C is the
+/// result matrix and is not dimensioned yet.
+#[test]
+fn a_result_matrix_operation_waits_for_the_release() {
+    let mut c = a_and_b_in_the_stack();
+    c.hold(Key::Add);
+    assert_eq!(c.display().text, "C     0   0");
+    assert_eq!(c.x_value(), Value::Matrix(MatrixName::B));
+    assert_eq!(c.matrix(MatrixName::C).rows(), 0);
+    c.release();
+    assert_eq!(c.display().text, "C     2   2");
+    assert_eq!(c.matrix(MatrixName::C).get(2, 2).unwrap().to_f64(), 5.0);
+}
+
+#[test]
+fn a_result_matrix_operation_timeout_cancels_it() {
+    let mut c = a_and_b_in_the_stack();
+    c.hold(Key::Multiply);
+    c.hold_timeout();
+    assert_eq!(c.display().text, "null");
+    c.release();
+    assert_eq!(c.x_value(), Value::Matrix(MatrixName::B));
+    assert_eq!(c.matrix(MatrixName::C).rows(), 0);
+}
+
+/// Every operation that stores into the result matrix waits; the others act at once.
+#[test]
+fn only_operations_that_store_into_the_result_matrix_wait() {
+    // 1/x with a descriptor in X (the inverse of B into C).
+    let mut c = a_and_b_in_the_stack();
+    c.hold(Key::Reciprocal);
+    assert_eq!(c.display().text, "C     0   0");
+    c.release();
+    assert_eq!(c.display().text, "C     2   2");
+
+    // MATRIX 9 (determinant, which leaves the LU form in the result matrix).
+    let mut c = a_and_b_in_the_stack();
+    c.press_keys("f CHS").unwrap();
+    c.hold(Key::D9);
+    assert_eq!(c.display().text, "C     0   0");
+    c.release();
+    assert_eq!(c.matrix(MatrixName::C).rows(), 2);
+
+    // MATRIX 4 (transpose) works in place on X: at once.
+    let mut c = a_and_b_in_the_stack();
+    c.press_keys("f CHS").unwrap();
+    c.hold(Key::D4);
+    assert_eq!(c.display().text, "b     2   2");
+    c.release();
+
+    // A number-only operation acts at once.
+    let mut c = Calculator::new();
+    c.press_keys("2 ENTER 3").unwrap();
+    c.hold(Key::Multiply);
+    assert_eq!(c.display().text, "6.0000");
+    c.release();
+    // And so does 1/x of a number.
+    c.hold(Key::Reciprocal);
+    assert_eq!(c.display().text, "0.1667");
+}
+
+/// MEM and the other plain holds ignore the timeout.
+#[test]
+fn the_timeout_does_nothing_for_other_holds() {
+    let mut c = Calculator::new();
+    c.press_keys("g").unwrap();
+    c.hold(Key::Rcl);
+    let shown = c.display().text;
+    c.hold_timeout();
+    assert_eq!(c.display().text, shown);
+    assert_ne!(shown, "null");
+    c.release();
+    assert_eq!(c.display().text, "0.0000");
+}
+
+#[test]
+fn hold_while_held_releases_the_first_key() {
+    let mut c = matrix_a_2x3();
+    c.press_keys("7 STO").unwrap();
+    c.hold(Key::Sqrt);
+    // The second key goes down: the STO happens first.
+    c.hold(Key::D5);
+    assert_eq!(c.matrix(MatrixName::A).get(1, 1).unwrap().to_f64(), 7.0);
+    assert_eq!(c.display().text, "5");
+    c.release();
+    assert_eq!(c.display().text, "5");
+}
+
+#[test]
+fn press_while_held_releases_the_first_key() {
+    let mut c = matrix_a_2x3();
+    c.press_keys("7 STO").unwrap();
+    c.hold(Key::Sqrt);
+    c.press(Key::D5);
+    assert!(!c.is_held());
+    assert_eq!(c.matrix(MatrixName::A).get(1, 1).unwrap().to_f64(), 7.0);
+    assert_eq!(c.display().text, "5");
+
+    // Held MEM is over when a key is pressed.
+    let mut c = Calculator::new();
+    c.press_keys("g").unwrap();
+    c.hold(Key::Rcl);
+    c.press(Key::D5);
+    assert_eq!(c.display().text, "5");
+}
+
+/// A failing deferred action shows its error at the release.
+#[test]
+fn an_error_in_the_deferred_operation_shows_at_the_release() {
+    let mut c = Calculator::new();
+    c.press_keys("2 ENTER 3 f SIN sqrt 2 ENTER 2 f SIN ex RCL CHS sqrt RCL CHS ex")
+        .unwrap();
+    // A is 2 x 3 and B is empty: the dimensions do not match for +.
+    c.hold(Key::Add);
+    assert_eq!(c.display().text, "A     2   3");
+    c.release();
+    assert_eq!(c.display().text, "Error 11");
+}
+
+/// A key that halts a running program does nothing more, and release has nothing to do.
+#[test]
+fn hold_stops_a_running_program() {
+    let mut c = program_with_label_a();
+    c.press_keys("5 f sqrt").unwrap(); // f A
+    assert_eq!(c.run_state(), RunState::Running);
+    c.hold(Key::Sst);
+    assert_eq!(c.run_state(), RunState::Stopped);
+    assert!(!c.is_held());
+    c.release();
+    assert_ne!(c.display().text, "running");
+}
+
+/// In program mode `hold` acts as `press` does.
+#[test]
+fn hold_in_program_mode_records_the_line() {
+    let mut c = Calculator::new();
+    c.press_keys("g R/S").unwrap();
+    c.hold(Key::D7);
+    assert_eq!(c.display().text, "001-     7");
+    c.release();
+    assert_eq!(c.display().text, "001-     7");
+    c.hold(Key::Sst);
+    c.release();
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn a_loaded_calculator_has_nothing_held() {
+    let mut c = matrix_a_2x3();
+    c.press_keys("7 STO").unwrap();
+    c.hold(Key::Sqrt);
+    assert!(c.is_held());
+    let json = serde_json::to_string(&c).unwrap();
+    assert!(!json.contains("held"));
+    let mut back: Calculator = serde_json::from_str(&json).unwrap();
+    assert!(!back.is_held());
+    assert_eq!(back.display().text, "7");
+    back.release();
+    // The store did not happen in the copy.
+    assert_eq!(back.matrix(MatrixName::A).get(1, 1).unwrap().to_f64(), 0.0);
+
+    // The pressed mantissa display is saved, as MEM's is.
+    let mut c = Calculator::new();
+    c.press_keys("1 2 3 f BSP").unwrap();
+    let back: Calculator = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+    assert_eq!(back.display().text, "1230000000");
+    assert_eq!(back, c);
+}
