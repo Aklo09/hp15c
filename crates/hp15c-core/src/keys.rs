@@ -115,7 +115,119 @@ define_keys! {
     Add, "+", 40;
 }
 
+/// The labels printed on and around one key, from [`Key::labels`].
+///
+/// These are the printed labels. USER mode swaps the primary and gold functions of the
+/// A to E keys (the top row) but not what is printed, so the labels do not change with
+/// it. The symbols are the calculator's own (`√x`, `÷`, `−` U+2212, `Σ+`, `SIN⁻¹`). The
+/// exchange keys read `⇄`, where the faceplate prints `≷`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct KeyLabels {
+    /// The label on the key top, such as `"√x"`, `"ENTER"` or `"f"`.
+    pub primary: &'static str,
+    /// The gold label above the key, such as `"A"` on the √x key. `None` for ON, `f`
+    /// and `g`.
+    pub gold: Option<&'static str>,
+    /// The blue label on the slanted front face of the key, such as `"x²"` on the √x
+    /// key. `None` for ON, `f` and `g`.
+    pub blue: Option<&'static str>,
+    /// The gold label printed once over a bracket spanning several keys. It is
+    /// `Some("CLEAR")` on GSB, R↓, x⇄y and ←, whose own gold labels (`Σ`, `PRGM`,
+    /// `REG`, `PREFIX`) sit under that bracket. `None` on every other key.
+    pub bracket: Option<&'static str>,
+}
+
+impl KeyLabels {
+    const fn new(
+        primary: &'static str,
+        gold: Option<&'static str>,
+        blue: Option<&'static str>,
+    ) -> KeyLabels {
+        KeyLabels {
+            primary,
+            gold,
+            blue,
+            bracket: None,
+        }
+    }
+
+    const fn bracketed(
+        primary: &'static str,
+        bracket: &'static str,
+        gold: &'static str,
+        blue: &'static str,
+    ) -> KeyLabels {
+        KeyLabels {
+            primary,
+            gold: Some(gold),
+            blue: Some(blue),
+            bracket: Some(bracket),
+        }
+    }
+}
+
 impl Key {
+    /// The labels printed on and around this key, for drawing the keyboard. See
+    /// [`KeyLabels`] for what each field holds.
+    ///
+    /// ```
+    /// use hp15c_core::Key;
+    ///
+    /// let sqrt = Key::Sqrt.labels();
+    /// assert_eq!(sqrt.primary, "√x");
+    /// assert_eq!(sqrt.gold, Some("A"));
+    /// assert_eq!(sqrt.blue, Some("x²"));
+    /// assert_eq!(sqrt.bracket, None);
+    ///
+    /// let gsb = Key::Gsb.labels();
+    /// assert_eq!(gsb.bracket, Some("CLEAR"));
+    /// assert_eq!(gsb.gold, Some("Σ"));
+    /// ```
+    pub const fn labels(self) -> KeyLabels {
+        match self {
+            Key::Sqrt => KeyLabels::new("√x", Some("A"), Some("x²")),
+            Key::Ex => KeyLabels::new("eˣ", Some("B"), Some("LN")),
+            Key::TenX => KeyLabels::new("10ˣ", Some("C"), Some("LOG")),
+            Key::Yx => KeyLabels::new("yˣ", Some("D"), Some("%")),
+            Key::Reciprocal => KeyLabels::new("1/x", Some("E"), Some("Δ%")),
+            Key::Chs => KeyLabels::new("CHS", Some("MATRIX"), Some("ABS")),
+            Key::D7 => KeyLabels::new("7", Some("FIX"), Some("DEG")),
+            Key::D8 => KeyLabels::new("8", Some("SCI"), Some("RAD")),
+            Key::D9 => KeyLabels::new("9", Some("ENG"), Some("GRD")),
+            Key::Divide => KeyLabels::new("÷", Some("SOLVE"), Some("x≤y")),
+            Key::Sst => KeyLabels::new("SST", Some("LBL"), Some("BST")),
+            Key::Gto => KeyLabels::new("GTO", Some("HYP"), Some("HYP⁻¹")),
+            Key::Sin => KeyLabels::new("SIN", Some("DIM"), Some("SIN⁻¹")),
+            Key::Cos => KeyLabels::new("COS", Some("(i)"), Some("COS⁻¹")),
+            Key::Tan => KeyLabels::new("TAN", Some("I"), Some("TAN⁻¹")),
+            Key::Eex => KeyLabels::new("EEX", Some("RESULT"), Some("π")),
+            Key::D4 => KeyLabels::new("4", Some("x⇄"), Some("SF")),
+            Key::D5 => KeyLabels::new("5", Some("DSE"), Some("CF")),
+            Key::D6 => KeyLabels::new("6", Some("ISG"), Some("F?")),
+            Key::Multiply => KeyLabels::new("×", Some("∫ˣᵧ"), Some("x=0")),
+            Key::RunStop => KeyLabels::new("R/S", Some("PSE"), Some("P/R")),
+            Key::Gsb => KeyLabels::bracketed("GSB", "CLEAR", "Σ", "RTN"),
+            Key::RollDown => KeyLabels::bracketed("R↓", "CLEAR", "PRGM", "R↑"),
+            Key::SwapXY => KeyLabels::bracketed("x⇄y", "CLEAR", "REG", "RND"),
+            Key::Backspace => KeyLabels::bracketed("←", "CLEAR", "PREFIX", "CLx"),
+            Key::Enter => KeyLabels::new("ENTER", Some("RAN#"), Some("LSTx")),
+            Key::D1 => KeyLabels::new("1", Some("→R"), Some("→P")),
+            Key::D2 => KeyLabels::new("2", Some("→H.MS"), Some("→H")),
+            Key::D3 => KeyLabels::new("3", Some("→RAD"), Some("→DEG")),
+            Key::Subtract => KeyLabels::new("−", Some("Re⇄Im"), Some("TEST")),
+            Key::On => KeyLabels::new("ON", None, None),
+            Key::F => KeyLabels::new("f", None, None),
+            Key::G => KeyLabels::new("g", None, None),
+            Key::Sto => KeyLabels::new("STO", Some("FRAC"), Some("INT")),
+            Key::Rcl => KeyLabels::new("RCL", Some("USER"), Some("MEM")),
+            Key::D0 => KeyLabels::new("0", Some("x!"), Some("x̄")),
+            Key::Dot => KeyLabels::new(".", Some("ŷ,r"), Some("s")),
+            Key::SigmaPlus => KeyLabels::new("Σ+", Some("L.R."), Some("Σ−")),
+            Key::Add => KeyLabels::new("+", Some("Py,x"), Some("Cy,x")),
+        }
+    }
+
     /// Looks a key up by its mnemonic. Matching is exact and case-sensitive.
     ///
     /// ```
@@ -183,6 +295,40 @@ mod tests {
             codes.push(k.keycode());
         }
         assert_eq!(codes.len(), 39);
+    }
+
+    #[test]
+    fn only_on_f_g_lack_gold_and_blue_labels() {
+        for k in Key::ALL {
+            let l = k.labels();
+            let bare = matches!(k, Key::On | Key::F | Key::G);
+            assert_eq!(l.gold.is_none(), bare, "{k:?}");
+            assert_eq!(l.blue.is_none(), bare, "{k:?}");
+        }
+    }
+
+    #[test]
+    fn top_row_gold_labels_are_the_letters() {
+        let gold: Vec<_> = Key::ALL[..5].iter().map(|k| k.labels().gold).collect();
+        assert_eq!(gold, ["A", "B", "C", "D", "E"].map(Some));
+    }
+
+    #[test]
+    fn clear_bracket_spans_four_consecutive_keys() {
+        let bracketed: Vec<Key> = Key::ALL
+            .into_iter()
+            .filter(|k| k.labels().bracket == Some("CLEAR"))
+            .collect();
+        assert_eq!(
+            bracketed,
+            [Key::Gsb, Key::RollDown, Key::SwapXY, Key::Backspace]
+        );
+        let start = Key::ALL.iter().position(|k| *k == Key::Gsb).unwrap();
+        assert_eq!(Key::ALL[start..start + 4], bracketed[..]);
+        assert!(Key::ALL.iter().all(|k| {
+            let l = k.labels();
+            l.bracket.is_none() || l.bracket == Some("CLEAR")
+        }));
     }
 
     #[test]
