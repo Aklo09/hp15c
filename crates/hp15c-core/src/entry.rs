@@ -68,14 +68,14 @@ impl TryFrom<EntryRepr> for Entry {
 
 impl Entry {
     /// Adds a digit to the mantissa, or to the exponent after EEX, where the last two
-    /// digits typed are kept. A lone leading zero is replaced, so `0 5` reads as 5, and
-    /// digits past the tenth are ignored.
+    /// digits typed are kept. Leading zeros are kept and count towards the 10 digits, so
+    /// `0 5` reads `05` and `0 0 0 0 1 2 3 4 5 6 7` shows `0,000,123,456`; digits past
+    /// the tenth are ignored. Measured on an original HP-15C (2026-12-13, checks 69, 82,
+    /// 88 and 89 in `docs/checks-round4.md`).
     pub fn digit(&mut self, d: Digit) {
         let d = d.get();
         if let Some(exp) = &mut self.exponent {
             exp.value = (exp.value % 10) * 10 + d;
-        } else if self.digits == [0] && self.point.is_none() {
-            self.digits = vec![d];
         } else if self.digits.len() < MAX_DIGITS {
             self.digits.push(d);
         }
@@ -93,16 +93,17 @@ impl Entry {
     }
 
     /// Types EEX. With no digits typed, or a zero mantissa, the mantissa becomes 1 (a
-    /// typed minus sign stays and a typed decimal point is dropped). Ignored if the exponent
-    /// has been started already, if more than seven digits precede the decimal point, or
-    /// if the mantissa is nonzero and smaller than 0.000001 (Owner's Handbook, section 1,
-    /// "Keying in exponents"; confirmed on an original HP-15C, 2026-12-09). Entry then
-    /// goes on as if EEX had not been pressed.
+    /// typed decimal point is dropped). Ignored if the exponent has been started already,
+    /// if more than seven digits precede the decimal point (leading zeros count, which is
+    /// *unverified*), or if the mantissa is nonzero and smaller than 0.000001 (Owner's
+    /// Handbook, section 1, "Keying in exponents"; confirmed on an original HP-15C,
+    /// 2026-12-09). Entry then goes on as if EEX had not been pressed.
     ///
     /// `0` EEX shows `1       00` and `0.0` EEX does too, then `5` shows `1       05`
     /// (measured on an original HP-15C, 2026-12-12, checks 36 and 67 in
-    /// `docs/checks-round3.md`). Other zero mantissas (`.`, `00`) and the kept minus sign
-    /// are *unverified*.
+    /// `docs/checks-round3.md`); `0 0 EEX` and `. EEX` show it too (checks 82 and 88 in
+    /// `docs/checks-round4.md`). A zero mantissa never has a minus sign, see
+    /// [`Entry::change_sign`].
     pub fn eex(&mut self) {
         if self.exponent.is_some() {
             return;
@@ -124,17 +125,28 @@ impl Entry {
         self.exponent = Some(ExponentEntry::default());
     }
 
-    /// CHS: negates the exponent if EEX was typed, otherwise the mantissa.
+    /// CHS: negates the exponent if EEX was typed, otherwise the mantissa. A mantissa
+    /// of zero is not negated and no sign comes back later: `0 CHS 5` shows `05`, and
+    /// `0 CHS EEX 5` shows a positive `1       05` (measured on an original HP-15C,
+    /// 2026-12-13, checks 69 and 89 in `docs/checks-round4.md`).
     pub fn change_sign(&mut self) {
-        match &mut self.exponent {
-            Some(exp) => exp.negative = !exp.negative,
-            None => self.negative = !self.negative,
+        if let Some(exp) = &mut self.exponent {
+            exp.negative = !exp.negative;
+        } else if !self.mantissa_is_zero() {
+            self.negative = !self.negative;
         }
+    }
+
+    fn mantissa_is_zero(&self) -> bool {
+        self.digits.iter().all(|&d| d == 0)
     }
 
     /// `←`: deletes the last character typed. The characters, last first, are: the
     /// exponent digits (one per press, then the exponent itself), the decimal point if
     /// it ends the number, then mantissa digits.
+    ///
+    /// A mantissa left at zero loses its minus sign, as the calculator has no negative
+    /// zero during entry (`0 1 CHS ←` shows `0`; *unverified*).
     ///
     /// Returns `false` when nothing is left to show.
     pub fn backspace(&mut self) -> bool {
@@ -148,6 +160,9 @@ impl Entry {
             self.point = None;
         } else {
             self.digits.pop();
+        }
+        if self.exponent.is_none() && self.mantissa_is_zero() {
+            self.negative = false;
         }
         !self.digits.is_empty()
     }
@@ -179,11 +194,11 @@ impl Entry {
     /// The display text: sign, mantissa with comma grouping and the decimal point if one
     /// was typed, then the exponent at the right with spaces between, so that the
     /// mantissa digits, the spaces and the exponent characters fill the 10 digit cells
-    /// (see [`crate::display::with_exponent`]). Examples: `12,345`, `12.`,
-    /// `1.23     05`, `-1.23     -05`, `12      00`. The point shares a digit's cell,
-    /// so leaving it out moves nothing. No point without `.`, also after EEX, and the
-    /// comma grouping during entry were measured on an original HP-15C (2026-12-12,
-    /// checks 37, 38 and 67 in `docs/checks-round3.md`).
+    /// (see [`crate::display::with_exponent`]). Examples: `12,345`, `12.`, `0,005`,
+    /// `1.23     05`, `-1.23     -05`, `12      00`. Leading zeros are shown. The point
+    /// shares a digit's cell, so leaving it out moves nothing. No point without `.`, also
+    /// after EEX, and the comma grouping during entry were measured on an original HP-15C
+    /// (2026-12-12, checks 37, 38 and 67 in `docs/checks-round3.md`).
     ///
     /// Once EEX has been pressed the display has room for seven mantissa digits beside
     /// the exponent, so the digits after the seventh are left out, cut and not rounded:
@@ -257,8 +272,8 @@ mod tests {
         assert_eq!(typed("1.23e5~").text(), "1.23    -05");
         assert_eq!(typed("1.23e").text(), "1.23     00");
         assert_eq!(typed("e").text(), "1       00");
-        assert_eq!(typed("0005").text(), "5");
-        assert_eq!(typed("~12").text(), "-12");
+        assert_eq!(typed("0005").text(), "0,005");
+        assert_eq!(typed("1~2").text(), "-12");
     }
 
     #[test]
@@ -284,7 +299,7 @@ mod tests {
         assert_eq!(typed("1.234567e~2").text(), "1.234567-02");
         assert_eq!(typed("e").text(), "1       00");
         assert_eq!(typed("123.4567e").text(), "123.4567 00");
-        assert_eq!(typed("~1.5e~3").text(), "-1.5     -03");
+        assert_eq!(typed("1~.5e~3").text(), "-1.5     -03");
         assert_eq!(typed("1234567e").text(), "1,234,567 00");
     }
 
@@ -300,8 +315,11 @@ mod tests {
         assert_eq!(typed("1234567e").text(), "1,234,567 00");
         assert_eq!(typed(".000001e").text(), "0.000001 00");
         assert_eq!(typed(".000001e").value(), Real::from_scaled(false, 1, -6));
-        // Leading zeros do not count; a zero mantissa is replaced by 1.
-        assert_eq!(typed("00000001e").text(), "1       00");
+        // Leading zeros count towards the seven digits (*unverified*); a zero mantissa is
+        // replaced by 1.
+        assert_eq!(typed("00000001e").text(), "00,000,001");
+        assert_eq!(typed("0000001e").text(), "0,000,001 00");
+        assert_eq!(typed("001e").text(), "001     00");
         assert_eq!(typed("0e").text(), "1       00");
         assert_eq!(typed("0.0000000e").text(), "1       00");
     }
@@ -331,7 +349,30 @@ mod tests {
         for script in ["00e", ".e", "0.0e"] {
             assert_eq!(typed(script).text(), "1       00", "{script}");
         }
-        assert_eq!(typed("~0e").text(), "-1       00");
+        // Checks 82 and 88 in docs/checks-round4.md.
+        assert_eq!(typed("0~e").text(), "1       00");
+        assert_eq!(typed("1~0<<").text(), "0");
+    }
+
+    #[test]
+    fn chs_on_zero_is_ignored() {
+        // Checks 69 and 89 in docs/checks-round4.md, measured on an original HP-15C
+        // (2026-12-13): `0 CHS 5` shows `05`; `0 CHS EEX 5` shows `1       05`.
+        assert_eq!(typed("0~").text(), "0");
+        assert_eq!(typed("0~5").text(), "05");
+        assert_eq!(typed("0~5").value(), Real::from_scaled(false, 5, 0));
+        assert_eq!(typed("0~e5").text(), "1       05");
+        assert_eq!(typed("0~e5").value(), Real::from_scaled(false, 100_000, 0));
+        assert_eq!(typed("0.0~").text(), "0.0");
+        // After EEX the exponent takes the sign; a nonzero mantissa still toggles.
+        assert_eq!(typed("0e~5").text(), "1      -05");
+        assert_eq!(typed("1~").text(), "-1");
+        assert_eq!(typed("1~~").text(), "1");
+        // Backspacing down to zero drops the sign (*unverified*).
+        let e = typed("01~<");
+        assert_eq!(e.text(), "0");
+        assert_eq!(e.value(), Real::ZERO);
+        assert_eq!(typed("01~<5").text(), "05");
     }
 
     #[test]
@@ -339,6 +380,32 @@ mod tests {
         assert_eq!(typed("123456789012").text(), "1,234,567,890");
         assert_eq!(typed("1e123").text(), "1       23");
         assert_eq!(typed("1..2").text(), "1.2");
+        // Leading zeros are kept and count towards the 10 digits (checks 69, 82, 88 and
+        // 89 in docs/checks-round4.md, measured on an original HP-15C, 2026-12-13).
+        let shown: Vec<_> = (1..=10)
+            .map(|n| typed(&"0000123456789"[..n]).text())
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                "0",
+                "00",
+                "000",
+                "0,000",
+                "00,001",
+                "000,012",
+                "0,000,123",
+                "00,001,234",
+                "000,012,345",
+                "0,000,123,456"
+            ]
+        );
+        assert_eq!(typed("00001234567").text(), "0,000,123,456");
+        assert_eq!(typed("05").text(), "05");
+        assert_eq!(
+            typed("00001234567").value(),
+            Real::from_scaled(false, 123_456, 0)
+        );
         assert_eq!(typed("1e.2").text(), "1       02");
     }
 
@@ -371,7 +438,7 @@ mod tests {
     fn values() {
         assert_eq!(typed("1.5e3").value(), Real::from_scaled(false, 1500, 0));
         assert_eq!(typed("25e2~").value(), Real::from_scaled(false, 25, -2));
-        assert_eq!(typed("~5").value(), Real::from_scaled(true, 5, 0));
-        assert_eq!(typed("~0").value(), Real::ZERO);
+        assert_eq!(typed("5~").value(), Real::from_scaled(true, 5, 0));
+        assert_eq!(typed("0~").value(), Real::ZERO);
     }
 }

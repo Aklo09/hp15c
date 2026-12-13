@@ -1000,8 +1000,9 @@ fn single_step_follows_branches() {
     let mut c = with_program("1 2");
     c.press_keys("SST SST").unwrap();
     assert_eq!(c.current_line(), 0);
-    // Each SST key ends the number of the line before it, so the digits are two numbers.
-    assert_stack(&c, [2.0, 1.0, 0.0, 0.0]);
+    // SST on a digit line leaves the entry open and the next SST on a digit line
+    // continues it, so the digits are one number (check 99 in docs/checks-round4.md).
+    assert_stack(&c, [12.0, 0.0, 0.0, 0.0]);
     // An error stops on the failing line.
     let mut c = with_program("1 GTO 5");
     c.press_keys("SST SST").unwrap();

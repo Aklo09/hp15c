@@ -213,6 +213,10 @@ pub struct Calculator {
     /// The key held down by [`Calculator::hold`]. It is transient and not saved.
     #[cfg_attr(feature = "serde", serde(skip))]
     held: Option<Held>,
+    /// Whether the number being keyed in was started by a program line run with `SST`,
+    /// which the next `SST` continues if its line is another digit-entry line. Only set
+    /// while `entry` is.
+    program_entry: bool,
     #[cfg_attr(feature = "serde", serde(skip))]
     internal_errors: InternalErrors,
 }
@@ -318,6 +322,7 @@ struct CalculatorRepr {
     integrator: Option<IntegratorRun>,
     digits: DigitCount,
     end_after_pause: bool,
+    program_entry: bool,
 }
 
 #[cfg(feature = "serde")]
@@ -392,6 +397,9 @@ impl TryFrom<CalculatorRepr> for Calculator {
                 v.run
             ));
         }
+        if v.program_entry && v.entry.is_none() {
+            return Err("program_entry is set but no number is being keyed in".to_string());
+        }
         if v.end_after_pause && v.run != RunState::Paused {
             return Err("end_after_pause is set but the program is not paused".to_string());
         }
@@ -419,6 +427,7 @@ impl TryFrom<CalculatorRepr> for Calculator {
             digits: v.digits,
             end_after_pause: v.end_after_pause,
             held: None,
+            program_entry: v.program_entry,
             internal_errors: InternalErrors::default(),
         })
     }
@@ -1204,6 +1213,7 @@ impl Calculator {
         )?;
         self.program.replace_lines(lines);
         self.clear_returns();
+        self.program_entry = false;
         if self.run != RunState::Stopped {
             self.stop();
         }
@@ -1416,6 +1426,7 @@ impl Calculator {
 
     /// Ends the number being keyed in, setting flag 9 if it overflowed.
     fn end_entry(&mut self) {
+        self.program_entry = false;
         if let Some(entry) = self.entry.take()
             && entry.value_checked().overflow
         {
@@ -2829,6 +2840,18 @@ mod tests {
             with_b(40)(v);
         };
         assert!(load(&one_line).is_err());
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn deserialize_rejects_an_sst_entry_flag_without_an_entry() {
+        let mut c = Calculator::new();
+        c.press_keys("5").unwrap();
+        let mut state = serde_json::to_value(&c).unwrap();
+        state["program_entry"] = true.into();
+        assert!(serde_json::from_value::<Calculator>(state.clone()).is_ok());
+        state["entry"] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<Calculator>(state).is_err());
     }
 
     #[cfg(feature = "serde")]

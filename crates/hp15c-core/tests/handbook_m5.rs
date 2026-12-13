@@ -2362,12 +2362,17 @@ fn lu_form_and_pivot_record_travel_together() {
     calc.press_keys(&format!("{} {} 1/x", result_keys(MC), rcl(MB)))
         .unwrap();
     assert_elements(&calc, MC, &[-2.0, 1.0, 1.0, 0.0]);
-    // Storing one element drops the form (p. 144 stores through R0 and R1); inferred from check 60 in
-    // docs/checks-round3.md.
+    // Storing in element (2, 2) drops the form (p. 144 stores through R0 and R1; check 60 in
+    // docs/checks-round3.md); another element keeps it (checks 76 and 90 in
+    // docs/checks-round4.md).
     let mut stored = calc.clone();
-    stored.press_keys("1 STO 0 1 STO 1 7 STO ex").unwrap();
+    stored.press_keys("2 STO 0 2 STO 1 7 STO ex").unwrap();
     assert!(!stored.matrix(MB).is_lu());
     assert!(stored.matrix(MB).pivots().is_empty());
+    let mut stored = calc.clone();
+    stored.press_keys("1 STO 0 2 STO 1 7 STO ex").unwrap();
+    assert!(stored.matrix(MB).is_lu());
+    assert_eq!(stored.matrix(MB).pivots(), [1, 1]);
     // Operations that write the elements of X clear the form.
     for keys in ["f CHS 4", "CHS"] {
         let mut copy = calc.clone();
@@ -2406,23 +2411,26 @@ fn storing_an_element_clears_the_lu_flag() {
     assert_display(&mut calc, "f CHS 9", "-0.7500");
 }
 
-/// Every write to an element clears the LU flag: STO arithmetic, x<>y, ISG and DSE (the
-/// rule is inferred from check 60, which measured `STO g` only).
+/// Every kind of write to element (2, 2) clears the LU flag, and to any other element of a
+/// 2 x 2 keeps it: STO arithmetic, x<>y, ISG and DSE (checks 76 and 90 in
+/// docs/checks-round4.md, measured on an original HP-15C, 2026-12-13).
 #[test]
-fn every_element_write_clears_the_lu_flag() {
+fn every_element_write_clears_the_lu_flag_only_at_2_2() {
     let mut base = with(&[(MA, 2, 2, &["1", "2", "3", "4"])]);
-    base.press_keys(&format!(
-        "{} {} f CHS 9 1 STO 0 1 STO 1",
-        result_keys(MB),
-        rcl(MA)
-    ))
-    .unwrap();
+    base.press_keys(&format!("{} {} f CHS 9", result_keys(MB), rcl(MA)))
+        .unwrap();
     assert!(base.matrix(MB).is_lu());
     for keys in ["5 STO + ex", "f 4 ex", "f 6 ex", "f 5 ex"] {
         let mut calc = base.clone();
-        calc.press_keys(keys).unwrap();
+        calc.press_keys(&format!("2 STO 0 2 STO 1 {keys}")).unwrap();
         assert!(!calc.matrix(MB).is_lu(), "{keys}");
         assert!(calc.matrix(MB).pivots().is_empty(), "{keys}");
+        for (row, column) in [(1, 2), (2, 1)] {
+            let mut calc = base.clone();
+            calc.press_keys(&format!("{row} STO 0 {column} STO 1 {keys}"))
+                .unwrap();
+            assert!(calc.matrix(MB).is_lu(), "{keys} at ({row}, {column})");
+        }
     }
 }
 

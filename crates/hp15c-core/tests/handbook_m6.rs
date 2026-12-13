@@ -942,8 +942,9 @@ const SINGLE_DIGIT_QUADRATIC: Lines = &[
     ("g GSB", "43 32"),
 ];
 
-/// SST on a SOLVE line starts the search and stops at the function's first line; SST
-/// through the function's RTN lets the solver run, and the last SST ends as SOLVE does.
+/// SST on a SOLVE line starts the search and runs the function's LBL line, stopping at the
+/// line after it (check 72 in docs/checks-round4.md); SST through the function's RTN lets
+/// the solver run, and the last SST ends as SOLVE does.
 #[test]
 fn single_step_through_a_solve() {
     let mut c = with(&[SOLVE_IN_A_PROGRAM, SINGLE_DIGIT_QUADRATIC]);
@@ -956,8 +957,9 @@ fn single_step_through_a_solve() {
     }
     assert_eq!(c.current_line(), 5);
     c.press_keys("SST").unwrap();
-    // The function starts at line 8 (LBL 0); the stack holds the first estimate.
-    assert_eq!(c.current_line(), 8);
+    // The function starts at line 8 (LBL 0), which SST ran too; the stack holds the first
+    // estimate.
+    assert_eq!(c.current_line(), 9);
     assert_eq!(c.run_state(), RunState::Stopped);
     assert_eq!(stack(&c), [0.0, 0.0, 0.0, 0.0]);
     let mut evaluations = 1;
@@ -970,6 +972,7 @@ fn single_step_through_a_solve() {
         if was_rtn {
             // The RTN gave f to the solver: either another run starts at the label or
             // the SOLVE is over and the program goes on at the line after it.
+            // The next run stops on the label line, as in check 72.
             assert!([8, 6].contains(&c.current_line()), "{}", c.current_line());
             if c.current_line() == 8 {
                 evaluations += 1;
@@ -1393,8 +1396,9 @@ fn run_stop_halts_and_resumes_the_integral_p257() {
     assert_eq!((c.display().text, c.x().to_f64(), c.y().to_f64()), plain);
 }
 
-/// SST on a ∫ line starts the integral and stops at the function's first line; SST through
-/// the function's RTN lets the integrator run, and the last SST ends as ∫ does.
+/// SST on a ∫ line starts the integral and runs the function's LBL line, stopping at the
+/// line after it (by analogy with SOLVE, *unverified*); SST through the function's RTN lets
+/// the integrator run, and the last SST ends as ∫ does.
 #[test]
 fn single_step_through_an_integral() {
     let main: Lines = &[
@@ -1413,8 +1417,9 @@ fn single_step_through_an_integral() {
     }
     assert_eq!(c.current_line(), 5);
     c.press_keys("SST").unwrap();
-    // The function starts at line 7 (LBL 1); the stack holds the first x, the middle.
-    assert_eq!(c.current_line(), 7);
+    // The function starts at line 7 (LBL 1), which SST ran too, so it stops at the RTN on
+    // line 8; the stack holds the first x, the middle.
+    assert_eq!(c.current_line(), 8);
     assert_eq!(stack(&c), [0.5, 0.5, 0.5, 0.5]);
     let mut runs = 1;
     let mut steps = 0;
