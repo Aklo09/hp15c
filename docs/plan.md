@@ -58,7 +58,8 @@ Milestone 7 steps, one at a time because each touches many files:
     - #31: `Op::keys` and `Op::key_labels` give the keys that key an instruction in and the label each reads in its position (`f LBL . 2`). Done.
 
     The README's "For front ends" section lists these additions.
-12. **Fourth checklist round,** drafted in `docs/checks-round4.md` (checks 69–81), from the questions still open in `docs/open-issues.md`. Not run yet.
+12. **Fourth checklist round,** drafted in `docs/checks-round4.md` (checks 69–81), from the questions still open in `docs/open-issues.md`, with follow-ups 82 and 83. Checks 69–75 are run; the rest are not run yet.
+13. **Issue #34:** `Key::labels` gives the labels printed on and around each key, for front ends that draw the keyboard. Done.
 
 Milestone 6 steps (Owner's Handbook Sections 13 and 14, pp. 180–204, and Appendices C–E; Advanced Functions Handbook Sections 1 and 2, pp. 10–55, and p. 63):
 1. **1, SOLVE:** the instruction (`f ÷ label`, keycode `42,10,n`, two bytes); running the user's function through the executor, with the stack filled with x before each call; the root search; the results in X, Y, Z and T; Error 8 from the keyboard and the skip in a program; the single-estimate rule; Error 7 for SOLVE inside SOLVE; Error 10 when 5 pool registers are not free; the pending returns it uses; R/S halting and resuming it; complex mode using the real stack only. Tested with the examples of Section 13 and Appendix D, in `tests/handbook_m6.rs`. Done: the search is in `math/solve.rs`, its driving in `exec.rs`.
@@ -114,7 +115,7 @@ Cargo.toml                    workspace; members = ["crates/hp15c-core"]
 crates/hp15c-core/src/
   lib.rs        Calculator: press(), press_keys(), display(), the executor
   number.rs     Real: 10-digit decimal (u64 mantissa, exponent −99..=99)
-  keys.rs       Key (39 keys, HP keycodes) and key mnemonics
+  keys.rs       Key (39 keys, HP keycodes), key mnemonics and printed labels (KeyLabels)
   digit.rs      Digit: a value from 0 to 9 (digit keys, FIX/SCI/ENG, flag numbers)
   op.rs         Op: one decoded instruction, a plain Copy value
   parser.rs     Key presses → Op (f/g prefixes, pending STO/RCL/HYP arguments)
