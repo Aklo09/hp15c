@@ -313,132 +313,35 @@ const LETTERS: [Step; 5] = [
 
 /// The label of `key` with no prefix before it.
 fn primary(key: Key) -> &'static str {
-    match key {
-        Key::Sqrt => "√x",
-        Key::Ex => "eˣ",
-        Key::TenX => "10ˣ",
-        Key::Yx => "yˣ",
-        Key::Reciprocal => "1/x",
-        Key::Chs => "CHS",
-        Key::D7 => "7",
-        Key::D8 => "8",
-        Key::D9 => "9",
-        Key::Divide => "÷",
-        Key::Sst => "SST",
-        Key::Gto => "GTO",
-        Key::Sin => "SIN",
-        Key::Cos => "COS",
-        Key::Tan => "TAN",
-        Key::Eex => "EEX",
-        Key::D4 => "4",
-        Key::D5 => "5",
-        Key::D6 => "6",
-        Key::Multiply => "×",
-        Key::RunStop => "R/S",
-        Key::Gsb => "GSB",
-        Key::RollDown => "R↓",
-        Key::SwapXY => "x⇄y",
-        Key::Backspace => "←",
-        Key::Enter => "ENTER",
-        Key::D1 => "1",
-        Key::D2 => "2",
-        Key::D3 => "3",
-        Key::Subtract => "−",
-        Key::On => "ON",
-        Key::F => "f",
-        Key::G => "g",
-        Key::Sto => "STO",
-        Key::Rcl => "RCL",
-        Key::D0 => "0",
-        Key::Dot => ".",
-        Key::SigmaPlus => "Σ+",
-        Key::Add => "+",
-    }
+    key.labels().primary
 }
 
-/// The label of `key` after `f`, the gold label above it. The A to E labels of the top
-/// row, which the parser makes optional, and the `f` and `g` keys have none.
+/// The label of `key` after `f`, the gold label above it. The top-row keys, whose A to E
+/// labels the parser makes optional, and ON, `f` and `g` read as their primary label.
+/// The four CLEAR keys read the bracket label and their own, as `CLEAR Σ`.
 fn gold(key: Key) -> &'static str {
     match key {
-        Key::Chs => "MATRIX",
-        Key::D7 => "FIX",
-        Key::D8 => "SCI",
-        Key::D9 => "ENG",
-        Key::Divide => "SOLVE",
-        Key::Sst => "LBL",
-        Key::Gto => "HYP",
-        Key::Sin => "DIM",
-        Key::Cos => "(i)",
-        Key::Tan => "I",
-        Key::Eex => "RESULT",
-        Key::D4 => "x⇄",
-        Key::D5 => "DSE",
-        Key::D6 => "ISG",
-        Key::Multiply => "∫ˣᵧ",
-        Key::RunStop => "PSE",
-        Key::Gsb => "CLEAR Σ",
-        Key::RollDown => "CLEAR PRGM",
-        Key::SwapXY => "CLEAR REG",
-        Key::Backspace => "CLEAR PREFIX",
-        Key::Enter => "RAN#",
-        Key::D1 => "→R",
-        Key::D2 => "→H.MS",
-        Key::D3 => "→RAD",
-        Key::Subtract => "Re⇄Im",
-        Key::Sto => "FRAC",
-        Key::Rcl => "USER",
-        Key::D0 => "x!",
-        Key::Dot => "ŷ,r",
-        Key::SigmaPlus => "L.R.",
-        Key::Add => "Py,x",
-        Key::Sqrt | Key::Ex | Key::TenX | Key::Yx | Key::Reciprocal | Key::On | Key::F | Key::G => {
-            primary(key)
-        }
+        Key::Gsb => CLEAR_SIGMA,
+        Key::RollDown => CLEAR_PRGM,
+        Key::SwapXY => CLEAR_REG,
+        Key::Backspace => CLEAR_PREFIX,
+        Key::Sqrt | Key::Ex | Key::TenX | Key::Yx | Key::Reciprocal => primary(key),
+        _ => key.labels().gold.unwrap_or_else(|| primary(key)),
     }
 }
 
-/// The label of `key` after `g`, the blue label below it.
+/// The label of `key` after `g`, the blue label below it. ON, `f` and `g` read as their
+/// primary label.
 fn blue(key: Key) -> &'static str {
-    match key {
-        Key::Sqrt => "x²",
-        Key::Ex => "LN",
-        Key::TenX => "LOG",
-        Key::Yx => "%",
-        Key::Reciprocal => "Δ%",
-        Key::Chs => "ABS",
-        Key::D7 => "DEG",
-        Key::D8 => "RAD",
-        Key::D9 => "GRD",
-        Key::Divide => "x≤y",
-        Key::Sst => "BST",
-        Key::Gto => "HYP⁻¹",
-        Key::Sin => "SIN⁻¹",
-        Key::Cos => "COS⁻¹",
-        Key::Tan => "TAN⁻¹",
-        Key::Eex => "π",
-        Key::D4 => "SF",
-        Key::D5 => "CF",
-        Key::D6 => "F?",
-        Key::Multiply => "x=0",
-        Key::RunStop => "P/R",
-        Key::Gsb => "RTN",
-        Key::RollDown => "R↑",
-        Key::SwapXY => "RND",
-        Key::Backspace => "CLx",
-        Key::Enter => "LSTx",
-        Key::D1 => "→P",
-        Key::D2 => "→H",
-        Key::D3 => "→DEG",
-        Key::Subtract => "TEST",
-        Key::Sto => "INT",
-        Key::Rcl => "MEM",
-        Key::D0 => "x̄",
-        Key::Dot => "s",
-        Key::SigmaPlus => "Σ−",
-        Key::Add => "Cy,x",
-        Key::On | Key::F | Key::G => primary(key),
-    }
+    key.labels().blue.unwrap_or_else(|| primary(key))
 }
+
+/// The gold names of the four CLEAR keys. Each is the key's bracket label, a space and
+/// its own gold label; a test checks it against [`Key::labels`].
+const CLEAR_SIGMA: &str = "CLEAR Σ";
+const CLEAR_PRGM: &str = "CLEAR PRGM";
+const CLEAR_REG: &str = "CLEAR REG";
+const CLEAR_PREFIX: &str = "CLEAR PREFIX";
 
 /// The keys of one instruction and their labels, built key by key.
 struct Steps(Vec<Step>);
@@ -725,6 +628,20 @@ mod tests {
     use crate::digit::Digit;
     use crate::memory::Reg;
     use crate::parser::Parser;
+
+    #[test]
+    fn clear_names_match_the_key_labels() {
+        for (key, name) in [
+            (Key::Gsb, CLEAR_SIGMA),
+            (Key::RollDown, CLEAR_PRGM),
+            (Key::SwapXY, CLEAR_REG),
+            (Key::Backspace, CLEAR_PREFIX),
+        ] {
+            let l = key.labels();
+            let (bracket, gold) = (l.bracket.unwrap(), l.gold.unwrap());
+            assert_eq!(name, format!("{bracket} {gold}"), "{key:?}");
+        }
+    }
 
     /// Every op that a clean key sequence of up to 5 keys completes, with the USER mode
     /// it was keyed in and the fewest keys that reach it in that mode. A sequence that

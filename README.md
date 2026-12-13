@@ -50,7 +50,7 @@ Programs can be saved as text and loaded back with `Calculator::save_program` an
 
 ## For front ends
 
-A front end can show more than the real display has room for. These additions are not on the calculator; `display()` stays as the HP-15C shows it.
+A front end can show more than the real display has room for. Apart from the key labels, these additions are not on the calculator; `display()` stays as the HP-15C shows it.
 
 - `Calculator::format(value)` formats any number or matrix descriptor as the display formats X, so Y, Z, T, LASTx, registers (`register_value`) and matrix elements (`matrix`) can be shown the calculator's way.
 - An instruction (`Op`, from `program_lines()`) has a name, `op.to_string()`, and the keys that key it in, `op.keys()` and `op.key_labels()`:
@@ -67,6 +67,7 @@ assert_eq!(op.to_string(), "LBL .2");
 assert_eq!(op.key_labels(), ["f", "LBL", ".", "2"]);
 ```
 
+- `Key::labels()` gives the labels printed on a key (`primary`, `gold`, `blue`, and the shared gold `bracket` over the four CLEAR keys), so a front end can draw the keyboard.
 - `Calculator::pending()` names the instruction waiting for its argument, which the real calculator shows nowhere.
 - `Calculator::internal_errors()` counts the emulator's own invariant failures in a release build, so a front end can offer a bug report.
 

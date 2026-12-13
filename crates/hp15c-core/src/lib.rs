@@ -125,7 +125,7 @@ pub use digit::Digit;
 pub use display::{Annunciators, Display, Notation, RadixMark};
 pub use error::Error;
 pub use exec::RunState;
-pub use keys::{Key, ParseKeyError};
+pub use keys::{Key, KeyLabels, ParseKeyError};
 pub use listing::Listing;
 pub use matrix::{Matrix, MatrixName, Value};
 pub use memory::{MemoryStatus, Reg};
