@@ -2,7 +2,7 @@
 
 An HP-15C scientific calculator emulator in Rust. It reimplements the calculator's behavior directly, with no ROM or CPU emulation, and is checked against the worked examples in the *HP-15C Owner's Handbook*.
 
-The repository holds the core library, `hp15c-core`: key presses in, display text and machine state out. It has no user interface; a terminal, GUI or WASM front end can be built on top of it.
+The repository holds the core library, `hp15c-core`: key presses in, display text and machine state out. A prototype desktop app, `hp15c-app`, is built on it; other front ends can be built the same way.
 
 ```rust
 use hp15c_core::Calculator;
@@ -27,9 +27,17 @@ Done:
 
 That covers every function on the keyboard. Left to do:
 - **A few checks on a real HP-15C.** Three rounds of keystroke checks on an original HP-15C ([docs/measurements.md](docs/measurements.md) and [docs/checks-round3.md](docs/checks-round3.md), each check with its result) settled most of the behaviors the Handbooks leave open. [docs/open-issues.md](docs/open-issues.md) lists what is still inferred or unchecked.
-- **A front end.** This repository has only the core library.
+- **The front end.** The desktop app is a prototype; a web build of it is next.
 
 The milestone plan is in [docs/plan.md](docs/plan.md).
+
+## Running the app
+
+```sh
+cargo run -p hp15c-app --release
+```
+
+Click the keys, or type the most used ones: the digits, `.`, `+ - * /`, Enter, Backspace (←), `f`, `g`, `s` (STO), `r` (RCL), `e` (EEX), `c` (CHS), `x` (x⇄y), `d` (R↓) and Space (R/S). The panel on the right shows the stack, LASTx, the registers, the instruction waiting for its argument and the program listing. The state is kept between runs, as the calculator's Continuous Memory keeps it; the Reset menu item clears it. The Program text window shows the program as text and loads one pasted in.
 
 ## Programs
 
@@ -78,12 +86,14 @@ cargo test
 cargo test --all-features   # includes the serde feature
 ```
 
+The core library needs Rust 1.88 or later; the app needs the newer Rust that eframe asks for. On Linux the app also needs the X11 and Wayland development libraries that eframe lists (on Ubuntu: `libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev`).
+
 The `serde` feature makes `Calculator` serializable, so a front end can save and restore the whole machine state.
 
 The crate is not on crates.io. To use it, add it as a path or git dependency.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). The app bundles the DejaVu Sans font, under its own licence in `crates/hp15c-app/assets/DejaVu-LICENSE.txt`.
 
 HP-15C is a trademark of HP Inc. This project is not affiliated with or endorsed by HP. The HP manuals are not included; see [docs/reference.md](docs/reference.md).
