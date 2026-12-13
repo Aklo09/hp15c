@@ -490,7 +490,8 @@ pub fn zero_pivot_replacement(column_max: Real) -> Real {
 ///
 /// `elements` holds U on and above the diagonal and the multipliers of L below it, in
 /// the order of the rows after the interchanges (Advanced Functions Handbook p. 83).
-/// `pivots[j]` is the row exchanged with row `j` when column `j` was reduced.
+/// `pivots[j]` is the row chosen as pivot, and exchanged with row `j`, when column `j` was
+/// reduced.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lu {
     /// The `n × n` elements, row by row.
@@ -585,7 +586,8 @@ pub fn lu_decompose(a: &[Real], n: usize) -> Arith<Lu> {
 }
 
 /// The determinant of the matrix whose LU decomposition is `lu` with the pivot record
-/// `pivots`: the product of the diagonal, negated for each row exchange.
+/// `pivots`: the product of the diagonal, negated for each column `j` (the last included)
+/// whose entry `pivots[j]` is not `j`.
 ///
 /// The product of the mantissas is formed exactly (decimal limbs times a `u64`) with a
 /// separate exponent, so factors outside the range of a `Real` do not overflow or
@@ -634,15 +636,18 @@ pub fn determinant(lu: &[Real], pivots: &[usize], n: usize) -> Arith {
 /// Solves `A·X = B` for the `n × cols` matrix `X`, where `A` is given by its LU
 /// decomposition `lu` and pivot record `pivots` and `b` is `n × cols`.
 ///
-/// `b` is permuted by the row exchanges, then forward substitution (L has a unit
-/// diagonal) and back substitution give the columns of `X`. Each solved element is one
-/// exact sum, divided by the diagonal element of U in the back substitution, and rounded
-/// once to 10 digits before later elements use it.
+/// `b` is permuted by the row exchanges of every column but the last (rows `j` and
+/// `pivots[j]` for `j` from 0 to `n - 2`, in order; the last entry is ignored, as in the
+/// original HP-15C firmware, run in a microcode simulator, 2026-12-13). Forward
+/// substitution (L has a unit diagonal) and back substitution then give the columns of
+/// `X`. Each solved element is one exact sum, divided by the diagonal element of U in the
+/// back substitution, and rounded once to 10 digits before later elements use it.
 ///
 /// # Errors
 ///
 /// Returns [`Error::ImproperMath`] (Error 0) if a diagonal element of U is zero. A
-/// decomposition made by [`lu_decompose`] has none; only a loaded saved state can.
+/// decomposition made by [`lu_decompose`] has none; a 0 written to a diagonal element of a
+/// matrix in LU form can.
 pub fn solve(
     lu: &[Real],
     pivots: &[usize],
@@ -656,8 +661,8 @@ pub fn solve(
         .flat_map(|i| (0..cols).map(move |j| (i, j)))
         .map(|(i, j)| source.at(i, j))
         .collect();
-    for (j, &p) in pivots.iter().enumerate() {
-        if j < n && p < n {
+    for (j, &p) in pivots.iter().enumerate().take(n.saturating_sub(1)) {
+        if p < n {
             for c in 0..cols {
                 x.swap(j * cols + c, p * cols + c);
             }
