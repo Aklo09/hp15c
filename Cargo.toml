@@ -1,3 +1,3 @@
 [workspace]
-members = ["crates/hp15c-core"]
+members = ["crates/hp15c-core", "crates/hp15c-app"]
 resolver = "2"

@@ -1,6 +1,6 @@
 # HP-15C emulator: plan and status
 
-## Where things stand (2026-12-12)
+## Where things stand (2026-12-13)
 
 | Milestone | Status |
 |---|---|
@@ -11,6 +11,7 @@
 | 5. Matrices | Merged into `main` (PR #4) |
 | 6. SOLVE and ∫ | Merged into `main` (PR #18) |
 | 7. Finishing the core library | Steps 1–3 and the hardware checklist merged into `main` (PR #19); step 6 (issues #20–#22) done. Both checklist rounds run and their differences fixed (steps 7 and 8); issue #7 done (step 4); issues #25 and #26 done (step 9). Milestone complete. A third checklist round is run and its differences fixed (step 10) |
+| 8. A prototype front end | Step 1 (the desktop app) done; step 2 (web) not started |
 
 Milestone 7 steps, one at a time because each touches many files:
 1. **Digit separators** (Owner's Handbook p. 61): ON/. swaps the radix mark and the digit-group separator, so 12345.67 shows as `12,345.67` or `12.345,67`. The emulator does not model switching off, so a front end maps the key chord to a `Calculator` method. Done: `Calculator::swap_digit_separators` and `RadixMark`.
@@ -61,6 +62,10 @@ Milestone 7 steps, one at a time because each touches many files:
 12. **Fourth checklist round,** drafted in `docs/checks-round4.md` (checks 69–81), from the questions still open in `docs/open-issues.md`, with follow-ups 82 and 83. Checks 69–75 are run; the rest are not run yet.
 13. **Issue #34:** `Key::labels` gives the labels printed on and around each key, for front ends that draw the keyboard. Done.
 
+Milestone 8 steps, a prototype front end on eframe/egui, so the emulator can be tried by hand and gaps in the core's API show up:
+1. **Desktop app:** the crate `crates/hp15c-app`. It shows the display and the 39-key keyboard, clickable and typed, and a side panel with the stack, LASTx, the registers, the pending instruction and the program listing. The state persists like Continuous Memory, and a menu offers Reset, the digit-separator swap and program text in and out. The core is not changed; a gap in its API becomes a GitHub issue. Done.
+2. **Web build:** the same crate built for `wasm32-unknown-unknown` with trunk. The state is kept in the browser's local storage. Not started; ask before starting.
+
 Milestone 6 steps (Owner's Handbook Sections 13 and 14, pp. 180–204, and Appendices C–E; Advanced Functions Handbook Sections 1 and 2, pp. 10–55, and p. 63):
 1. **1, SOLVE:** the instruction (`f ÷ label`, keycode `42,10,n`, two bytes); running the user's function through the executor, with the stack filled with x before each call; the root search; the results in X, Y, Z and T; Error 8 from the keyboard and the skip in a program; the single-estimate rule; Error 7 for SOLVE inside SOLVE; Error 10 when 5 pool registers are not free; the pending returns it uses; R/S halting and resuming it; complex mode using the real stack only. Tested with the examples of Section 13 and Appendix D, in `tests/handbook_m6.rs`. Done: the search is in `math/solve.rs`, its driving in `exec.rs`.
 2. **2, ∫:** the instruction (`f ×`, keycode `42,20,n`); a Romberg method on the substitution x = 3u/2 − u³/2 (AFH pp. 40–41); the uncertainty from the display format (FIX absolute, SCI and ENG relative, n from I down to −6); X, Y, Z and T after it (integral, uncertainty, upper and lower limit); the current approximation in LASTx; Error 7 for ∫ inside ∫; ∫ inside SOLVE's function and SOLVE inside ∫'s both work (pp. 193 and 203); Error 10 when 23 pool registers are not free, for ∫ alone or with SOLVE. Tested with the examples of Section 14 and Appendix E. Done: the method in `math/integrate.rs` is fitted to 16 runs measured on a real HP-15C (`docs/measurements.md`).
@@ -101,7 +106,7 @@ Ask before committing each step or milestone and before starting the next milest
 
 An HP-15C emulator written in Rust. The user chose:
 - **Approach:** reimplement the calculator's behavior directly. No ROM and no CPU emulation.
-- **Interface:** a core library only. A terminal, GUI or WASM front end can be added later as a sibling crate.
+- **Interface:** a core library. A prototype front end on eframe/egui (Milestone 8) is a sibling crate; others can be added the same way.
 - **Scope:** the full HP-15C feature set, built in milestones.
 
 The reference for behavior is the *HP-15C Owner's Handbook*. Its worked examples are the test suite.
@@ -111,7 +116,7 @@ The reference for behavior is the *HP-15C Owner's Handbook*. Its worked examples
 The public API is what `lib.rs` re-exports at the crate root, plus the functions in `math`. Every other module is private to the crate.
 
 ```
-Cargo.toml                    workspace; members = ["crates/hp15c-core"]
+Cargo.toml                    workspace; members = ["crates/hp15c-core", "crates/hp15c-app"]
 crates/hp15c-core/src/
   lib.rs        Calculator: press(), press_keys(), display(), the executor
   number.rs     Real: 10-digit decimal (u64 mantissa, exponent −99..=99)
@@ -135,6 +140,13 @@ crates/hp15c-core/src/
   math/         sci.rs, conv.rs, prob.rs: pure functions of Real (public);
                 complex.rs: the complex functions; linalg.rs: matrix arithmetic (public);
                 stats.rs, solve.rs (the SOLVE search), integrate.rs (the ∫ method): private
+crates/hp15c-app/src/         the prototype front end (eframe/egui; Milestone 8)
+  main.rs       the native entry point
+  app.rs        App: the Calculator, stepping a running program, saved state, the menu
+  display.rs    the LCD: 11 cells (sign and 10 digits), the annunciators, blinking
+  keyboard.rs   the 39 keys from Key::ALL and Key::labels, the PC key map
+  panel.rs      the side panel: stack, registers, pending instruction, program listing
+  fonts.rs      DejaVu Sans (assets/) as a fallback for the label symbols
 crates/hp15c-core/tests/
   common/mod.rs        assert_display / assert_stack helpers
   handbook_m1.rs, handbook_m2.rs, handbook_m3.rs, handbook_m4.rs,
@@ -148,7 +160,7 @@ Tests press keys by mnemonic, for example `calc.press_keys("9 ENTER 4 - 6 *")`. 
 
 ## Remaining milestones
 
-7. **Finishing the core library:** the steps listed under "Milestone 7 steps" above. After it, what is left is front ends.
+8. **A prototype front end:** the steps listed under "Milestone 8 steps" above.
 
 ## How each milestone is run
 
