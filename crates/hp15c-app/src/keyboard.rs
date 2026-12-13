@@ -94,28 +94,54 @@ pub fn named_key(key: egui::Key) -> Option<Key> {
     }
 }
 
-/// The calculator keys pressed by `events`, in order.
+/// What the user did to a key, from the pointer or the PC keyboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyAction {
+    /// A whole keystroke, as for a typed character: it has no time down.
+    Press(Key),
+    /// The pointer went down on a key.
+    PointerDown(Key),
+    /// The primary pointer button came up, wherever the pointer is.
+    PointerUp,
+    /// A named PC key (Enter or Backspace) went down, giving this calculator key.
+    KeyDown(Key),
+    /// A named PC key came up, giving this calculator key.
+    KeyUp(Key),
+}
+
+/// The actions the PC keyboard events in `events` make, in order.
 ///
 /// Characters come from [`egui::Event::Text`] (so that `+` and `*` work on any layout)
-/// and Enter and Backspace from [`egui::Event::Key`]. Each PC key is handled in one of
-/// the two ways only, so nothing is pressed twice. Key events with Ctrl, Alt or Cmd
-/// held are ignored.
-pub fn keys_from_events(events: &[egui::Event]) -> Vec<Key> {
-    let mut keys = Vec::new();
+/// and are whole keystrokes ([`KeyAction::Press`]), since a character has no release.
+/// Enter and Backspace come from [`egui::Event::Key`]: going down and coming up are
+/// [`KeyAction::KeyDown`] and [`KeyAction::KeyUp`]. Each PC key is handled in one of the
+/// two ways only, so nothing is pressed twice. Key repeats and key-down events with
+/// Ctrl, Alt or Cmd held are ignored.
+pub fn keys_from_events(events: &[egui::Event]) -> Vec<KeyAction> {
+    let mut actions = Vec::new();
     for event in events {
         match event {
-            egui::Event::Text(text) => keys.extend(text.chars().filter_map(text_key)),
+            egui::Event::Text(text) => {
+                actions.extend(text.chars().filter_map(text_key).map(KeyAction::Press));
+            }
             egui::Event::Key {
                 key,
                 pressed: true,
                 repeat: false,
                 modifiers,
                 ..
-            } if !modifiers.command && !modifiers.alt => keys.extend(named_key(*key)),
+            } if !modifiers.command && !modifiers.ctrl && !modifiers.alt => {
+                actions.extend(named_key(*key).map(KeyAction::KeyDown));
+            }
+            egui::Event::Key {
+                key,
+                pressed: false,
+                ..
+            } => actions.extend(named_key(*key).map(KeyAction::KeyUp)),
             _ => {}
         }
     }
-    keys
+    actions
 }
 
 /// The combining macron (U+0304), which egui draws as nothing instead of composing.
@@ -230,12 +256,15 @@ fn key_rect(origin: Pos2, pos: KeyPos) -> Rect {
     Rect::from_min_size(Pos2::new(x, y), Vec2::new(KEY_SIZE.x, height))
 }
 
-/// Draws the keyboard and returns the key clicked this frame, if any. Every label comes
-/// from [`Key::labels`].
-pub fn show(ui: &mut Ui) -> Option<Key> {
+/// Draws the keyboard and returns what the pointer did this frame: [`KeyAction::PointerDown`]
+/// when the primary button goes down on a key and [`KeyAction::PointerUp`] when it comes up
+/// anywhere, including after a drag off the key. The actions keep the order of the button
+/// events, so a release and the next press in the same frame stay in order. Every label
+/// comes from [`Key::labels`].
+pub fn show(ui: &mut Ui) -> Vec<KeyAction> {
     let (area, _) = ui.allocate_exact_size(size(), Sense::hover());
     let painter = ui.painter_at(area.expand(2.0));
-    let mut clicked = None;
+    let mut hovered = None;
     let label_font = FontId::proportional(PRIMARY_SIZE);
     let small_font = FontId::proportional(SHIFTED_SIZE);
 
@@ -247,8 +276,8 @@ pub fn show(ui: &mut Ui) -> Option<Key> {
             egui::Id::unique(("key", key.mnemonic())),
             Sense::CLICK,
         );
-        if response.clicked() {
-            clicked = Some(key);
+        if response.hovered() {
+            hovered = Some(key);
         }
 
         let (body, ink) = match key {
@@ -292,7 +321,38 @@ pub fn show(ui: &mut Ui) -> Option<Key> {
             draw_bracket(&painter, area.min, key);
         }
     }
-    clicked
+    let buttons: Vec<bool> = ui.input(|i| primary_button_events(&i.events));
+    pointer_actions(&buttons, hovered)
+}
+
+/// For each primary-button event in `events`, in order, whether it is a press.
+fn primary_button_events(events: &[egui::Event]) -> Vec<bool> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            egui::Event::PointerButton {
+                button: egui::PointerButton::Primary,
+                pressed,
+                ..
+            } => Some(*pressed),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The actions of the primary-button events `buttons` (`true` for a press), in order,
+/// with `hovered` the key under the pointer. A press away from every key does nothing.
+pub fn pointer_actions(buttons: &[bool], hovered: Option<Key>) -> Vec<KeyAction> {
+    buttons
+        .iter()
+        .filter_map(|&pressed| {
+            if pressed {
+                hovered.map(KeyAction::PointerDown)
+            } else {
+                Some(KeyAction::PointerUp)
+            }
+        })
+        .collect()
 }
 
 /// Draws the bracket label (CLEAR) over the group of keys that carry it. The first key
@@ -452,7 +512,46 @@ mod tests {
         ];
         assert_eq!(
             keys_from_events(&events),
-            [Key::Subtract, Key::Enter, Key::Backspace, Key::D1, Key::D2]
+            [
+                KeyAction::Press(Key::Subtract),
+                KeyAction::KeyDown(Key::Enter),
+                KeyAction::KeyUp(Key::Enter),
+                KeyAction::KeyDown(Key::Backspace),
+                KeyAction::Press(Key::D1),
+                KeyAction::Press(Key::D2),
+            ]
+        );
+    }
+
+    #[test]
+    fn pointer_events_keep_their_order() {
+        // The release of one click and the press of the next in the same frame.
+        assert_eq!(
+            pointer_actions(&[false, true], Some(Key::D7)),
+            [KeyAction::PointerUp, KeyAction::PointerDown(Key::D7)]
+        );
+        assert_eq!(
+            pointer_actions(&[true, false], Some(Key::D7)),
+            [KeyAction::PointerDown(Key::D7), KeyAction::PointerUp]
+        );
+        assert_eq!(pointer_actions(&[true], None), []);
+    }
+
+    #[test]
+    fn ctrl_enter_does_not_press_enter() {
+        assert!(keys_from_events(&[key_event(egui::Key::Enter, true, Modifiers::CTRL)]).is_empty());
+    }
+
+    #[test]
+    fn a_key_release_counts_even_with_a_modifier_and_other_keys_are_ignored() {
+        let events = [
+            key_event(egui::Key::Backspace, false, Modifiers::COMMAND),
+            key_event(egui::Key::A, true, Modifiers::NONE),
+            key_event(egui::Key::A, false, Modifiers::NONE),
+        ];
+        assert_eq!(
+            keys_from_events(&events),
+            [KeyAction::KeyUp(Key::Backspace)]
         );
     }
 }
