@@ -59,7 +59,7 @@ Milestone 7 steps, one at a time because each touches many files:
     - #31: `Op::keys` and `Op::key_labels` give the keys that key an instruction in and the label each reads in its position (`f LBL . 2`). Done.
 
     The README's "For front ends" section lists these additions.
-12. **Fourth checklist round,** in `docs/checks-round4.md`: checks 69–81 from the questions still open in `docs/open-issues.md`, and follow-ups 82–99, all run on an original HP-15C (2026-12-13). Digit entry, SST through a SOLVE and writes to an LU form are fixed. Checks 73 and 74 still differ, because the SOLVE search is not HP's, and check 97 is a known limit (`docs/open-issues.md`).
+12. **Fourth checklist round,** in `docs/checks-round4.md`: checks 69–81 from the questions still open in `docs/open-issues.md`, and follow-ups 82–99, all run on an original HP-15C (2026-12-13). Digit entry, SST through a SOLVE and writes to an LU form are fixed, the last from the original firmware run in a microcode simulator (check 97 included). Checks 73 and 74 still differ, because the SOLVE search is not HP's: Milestone 9.
 13. **Issue #34:** `Key::labels` gives the labels printed on and around each key, for front ends that draw the keyboard. Done.
 14. **Issue #36:** `Pending` implements `Display` with the instruction waiting for its argument and the keys typed so far (`STO + .`, `GTO CHS 01`), in the same symbols as `Op`'s names. The app's side panel uses it. Done.
 15. **Issue #41:** `Calculator::hold` and `release` model held keys: the displays shown only while a key is held, the keys that act on release, and `hold_timeout` for the `null` after about 3 seconds. The app holds a clicked key until the mouse button comes up. Done.
@@ -163,6 +163,13 @@ Tests press keys by mnemonic, for example `calc.press_keys("9 ENTER 4 - 6 *")`. 
 ## Remaining milestones
 
 8. **A prototype front end:** the steps listed under "Milestone 8 steps" above.
+9. **SOLVE follows HP's search:** the steps listed under "Milestone 9 steps" below. Not started; ask before starting.
+
+Milestone 9 steps. `math/solve.rs` follows Appendix D and Kahan's article, so roots match the Handbooks but results that depend on the search path do not (checks 73 and 74). HP's original firmware, run in a microcode simulator outside this repository, logs every x that SOLVE tries, and it reproduces checks 72, 73 and 74 exactly. The milestone rebuilds the search from those logs:
+1. **Logs:** log SOLVE on a set of functions: the Owner's Handbook and Advanced Functions Handbook examples, constant and nearly constant functions, poles, double roots, minima of |f|, underflow, a single estimate, and complex mode. Steps 1 and 2 happen in the simulator's folder; nothing in this repository changes.
+2. **Rules:** work out the search from the logs, with Kahan's article (HP Journal, December 1979) as the guide: the secant step, what replaces it near a minimum or on a flat stretch (on the constant 1 from 1 and 2 the calls are 1, 2, −99.00000010, −49.00000005, 5001.000010, 2501.000005, …), and when the search gives up with Error 8. Report to the user before step 3.
+3. **Search:** replace the search in `math/solve.rs`, keeping how `exec.rs` drives it, with tests that replay the logs value by value.
+4. **Hardware:** confirm a few logs on the real HP-15C, for example by halting in the function at each call.
 
 ## How each milestone is run
 
@@ -173,4 +180,4 @@ The workflow is in `CLAUDE.md`. In short:
 4. At most two fix rounds, then bring what's left to the user.
 5. Commit only when the user asks.
 
-Verification is the default from the `rust-conventions` skill, which covers the `serde` feature (`--all-features`). CI (`.github/workflows/ci.yml`) runs the same checks on every pull request and push to `main`, builds the documentation with warnings denied, and runs the tests on Rust 1.88, the minimum version.
+Verification is the default from the `rust-conventions` skill, which covers the `serde` feature (`--all-features`) and builds the documentation with warnings denied. CI (`.github/workflows/ci.yml`) runs the same checks on every pull request and push to `main`, and runs the tests on Rust 1.88, the minimum version.
