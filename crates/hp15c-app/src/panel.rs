@@ -86,7 +86,7 @@ pub fn run_state_text(state: RunState) -> &'static str {
 
 /// The instruction waiting for its argument, or `none`.
 pub fn pending_text(pending: Option<Pending>) -> String {
-    pending.map_or_else(|| "none".to_owned(), |p| format!("{p:?}"))
+    pending.map_or_else(|| "none".to_owned(), |p| p.to_string())
 }
 
 /// The least height, in points, given to the register list when it is open.
@@ -237,6 +237,6 @@ mod tests {
     fn state_texts() {
         assert_eq!(run_state_text(RunState::Paused), "paused (PSE)");
         assert_eq!(pending_text(None), "none");
-        assert!(pending_text(Some(Pending::Hyp)).contains("Hyp"));
+        assert_eq!(pending_text(Some(Pending::Hyp)), "HYP");
     }
 }

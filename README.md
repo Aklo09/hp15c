@@ -76,7 +76,7 @@ assert_eq!(op.key_labels(), ["f", "LBL", ".", "2"]);
 ```
 
 - `Key::labels()` gives the labels printed on a key (`primary`, `gold`, `blue`, and the shared gold `bracket` over the four CLEAR keys), so a front end can draw the keyboard.
-- `Calculator::pending()` names the instruction waiting for its argument, which the real calculator shows nowhere.
+- `Calculator::pending()` gives the instruction waiting for its argument, which the real calculator shows nowhere. Its `to_string()` writes it like an instruction's name, such as `STO + .` or `GTO CHS 01`.
 - `Calculator::internal_errors()` counts the emulator's own invariant failures in a release build, so a front end can offer a bug report.
 
 ## Building
