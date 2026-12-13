@@ -163,9 +163,10 @@ impl From<MatrixName> for Value {
 /// least one row and one column, and never more than 64 elements. The LU
 /// flag is shown as two dashes after the name in the display of its descriptor. MATRIX 9
 /// (determinant), ÷ with a matrix in X and the matrix operations that store their result
-/// in an LU form set it (Owner's Handbook p. 148); DIM, storing a number in every element
-/// and every other operation that writes elements clear it. Only a square matrix can
-/// have it. Storing an element clears it.
+/// in an LU form set it (Owner's Handbook p. 148); DIM and storing a number in every
+/// element clear it. Storing a single element clears it only for element (2, 2), see
+/// [`Matrix::set`]. Only a square matrix of at least 2 × 2 can have it: a 1 × 1 result is
+/// an ordinary matrix (check 96 in `docs/checks-round4.md`).
 ///
 /// A matrix in LU form also carries the pivot record of its decomposition: entry `j` is
 /// the row that was exchanged with row `j` when column `j` was reduced (`j` itself if
@@ -175,7 +176,7 @@ impl From<MatrixName> for Value {
 ///
 /// With the `serde` feature, deserializing fails if the number of elements is not rows
 /// times columns, if only one of rows and columns is 0, if there are more than
-/// 64 elements, if the LU flag is set on a matrix that is not square, or if
+/// 64 elements, if the LU flag is set on a matrix that is not square or is 1 × 1, or if
 /// the pivot record is not empty without the flag and a valid record (one entry per row,
 /// entry `j` from `j` to the last row) with it. A missing pivot record loads as an empty
 /// one.
@@ -227,8 +228,8 @@ impl TryFrom<MatrixRepr> for Matrix {
         if v.elements.len() > MAX_ELEMENTS {
             return Err(format!("{} elements in one matrix", v.elements.len()));
         }
-        if v.lu && (v.rows != v.cols || v.rows == 0) {
-            return Err("only a square matrix can be in LU form".to_string());
+        if v.lu && (v.rows != v.cols || v.rows < 2) {
+            return Err("only a square matrix of 2 × 2 or more can be in LU form".to_string());
         }
         if v.lu {
             let valid = v.pivots.len() == v.rows
@@ -304,10 +305,23 @@ impl Matrix {
     }
 
     /// Stores `value` in the element in `row` and `column`, both counted from 1, and
-    /// returns whether the element exists. Any write clears the LU flag and the pivot
-    /// record (check 60 in `docs/checks-round3.md`, measured on an
-    /// original HP-15C, 2026-12-12, for `STO g` to a different value). That it also
-    /// happens when the value is the one already there is *unverified*.
+    /// returns whether the element exists. Every element write goes through here.
+    ///
+    /// In an LU form only the diagonal elements matter, and only for the mark and the
+    /// row exchanges coded in them:
+    ///
+    /// - A write to element (2, 2) clears the LU flag and the pivot record.
+    /// - A write to another diagonal element (k, k) keeps the flag but drops the row
+    ///   exchange of column k: entry k − 1 of the pivot record becomes k − 1.
+    /// - A write to any other element changes only the value.
+    ///
+    /// This holds for every kind of write, with the value already there or another one
+    /// (measured on an original HP-15C, 2026-12-13, checks 76 and 90 to 98 in
+    /// `docs/checks-round4.md`; check 60 in `docs/checks-round3.md`, where `STO g` cleared
+    /// the flag, wrote to (2, 2)). The real calculator codes the exchanges in the diagonal
+    /// elements, which this does not model: storing −0.5 in (3, 3) of the 3 × 3 form of
+    /// check 92 keeps the flag and flips the real determinant's sign (check 97), but not
+    /// here.
     fn set(&mut self, row: usize, column: usize, value: Real) -> bool {
         if row == 0 || column == 0 || row > self.rows || column > self.cols {
             return false;
@@ -315,8 +329,14 @@ impl Matrix {
         match self.elements.get_mut((row - 1) * self.cols + column - 1) {
             Some(element) => {
                 *element = value;
-                self.lu = false;
-                self.pivots.clear();
+                if self.lu && row == column {
+                    if row == 2 {
+                        self.lu = false;
+                        self.pivots.clear();
+                    } else if let Some(pivot) = self.pivots.get_mut(row - 1) {
+                        *pivot = row - 1;
+                    }
+                }
                 true
             }
             None => false,
@@ -424,7 +444,7 @@ impl Matrices {
 
     /// Stores `value` in the element of `name` in `row` and `column`, both counted from 1,
     /// and returns whether the element exists. The LU flag and pivot record of `name` are
-    /// cleared, as [`Matrix::set`] says.
+    /// changed as [`Matrix::set`] says.
     pub(crate) fn set_element(
         &mut self,
         name: MatrixName,
@@ -453,7 +473,8 @@ impl Matrices {
 
     /// Gives `name` the size `rows` × `cols` and the `elements` (row by row), as the
     /// result of a matrix operation. A non-empty `pivots` makes it an LU form with that
-    /// pivot record; an empty one clears the LU flag.
+    /// pivot record, except for a 1 × 1 matrix, which is never one and drops them (check 96
+    /// in `docs/checks-round4.md`); an empty one clears the LU flag.
     ///
     /// The caller has checked that `elements` has `rows * cols` entries, that the pool
     /// has room, and that `pivots` is empty or a valid record for a square matrix.
@@ -465,12 +486,13 @@ impl Matrices {
         elements: Vec<Real>,
         pivots: Vec<usize>,
     ) {
+        let lu = !pivots.is_empty() && rows > 1;
         self.matrices[name.index()] = Matrix {
             rows,
             cols,
             elements,
-            lu: !pivots.is_empty(),
-            pivots,
+            lu,
+            pivots: if lu { pivots } else { Vec::new() },
         };
     }
 
@@ -600,12 +622,25 @@ mod tests {
         let a = m.get(MatrixName::A);
         assert!(a.is_lu());
         assert_eq!(a.pivots(), [1, 1]);
-        // Storing an element loses both, even if the value is the one already there.
-        for value in [n(9), n(2)] {
+        // Storing in (2, 2) loses both, even if the value is the one already there
+        // (check 60 in docs/checks-round3.md; checks 76 and 90 in docs/checks-round4.md).
+        for value in [n(9), n(4)] {
             let mut stored = m.clone();
-            assert!(stored.set_element(MatrixName::A, 1, 2, value));
+            assert!(stored.set_element(MatrixName::A, 2, 2, value));
             assert!(!stored.get(MatrixName::A).is_lu());
             assert!(stored.get(MatrixName::A).pivots().is_empty());
+        }
+        // The other elements of a 2 x 2 keep the form (checks 76, 90 and 91); (1, 1) drops
+        // the exchange of column 1 (check 93).
+        for (row, column, pivots) in [(1, 2, [1, 1]), (2, 1, [1, 1]), (1, 1, [0, 1])] {
+            for value in [n(9), n(if (row, column) == (1, 1) { 1 } else { 2 })] {
+                let mut stored = m.clone();
+                assert!(stored.set_element(MatrixName::A, row, column, value));
+                let a = stored.get(MatrixName::A);
+                assert!(a.is_lu(), "({row}, {column})");
+                assert_eq!(a.pivots(), pivots, "({row}, {column})");
+                assert_eq!(a.get(row, column), Some(value));
+            }
         }
         // A failed store changes nothing.
         let mut missed = m.clone();
@@ -628,6 +663,47 @@ mod tests {
         replaced.replace(MatrixName::A, 2, 2, vec![n(0); 4], Vec::new());
         assert!(!replaced.get(MatrixName::A).is_lu());
         assert!(replaced.get(MatrixName::A).pivots().is_empty());
+    }
+
+    #[test]
+    fn a_write_to_the_diagonal_of_a_3x3_drops_that_columns_exchange() {
+        // Checks 92 and 94 to 95 in docs/checks-round4.md: (2, 2) clears the form, every
+        // other element keeps it, and (1, 1) loses the exchange of column 1.
+        let mut m = Matrices::default();
+        let nine: Vec<_> = (1..=9).map(n).collect();
+        m.replace(MatrixName::A, 3, 3, nine, vec![2, 2, 2]);
+        for (row, column) in [(1, 2), (1, 3), (2, 1), (2, 3), (3, 1), (3, 2), (3, 3)] {
+            let mut stored = m.clone();
+            stored.set_element(MatrixName::A, row, column, n(0));
+            assert!(stored.get(MatrixName::A).is_lu(), "({row}, {column})");
+            assert_eq!(stored.get(MatrixName::A).pivots(), [2, 2, 2]);
+        }
+        let mut stored = m.clone();
+        stored.set_element(MatrixName::A, 1, 1, n(0));
+        assert_eq!(stored.get(MatrixName::A).pivots(), [0, 2, 2]);
+        let mut stored = m.clone();
+        stored.set_element(MatrixName::A, 2, 2, n(0));
+        assert!(!stored.get(MatrixName::A).is_lu());
+        assert!(stored.get(MatrixName::A).pivots().is_empty());
+    }
+
+    #[test]
+    fn a_1x1_matrix_is_never_in_lu_form() {
+        // Check 96 in docs/checks-round4.md.
+        let mut m = Matrices::default();
+        m.replace(MatrixName::A, 1, 1, vec![n(5)], vec![0]);
+        assert!(!m.get(MatrixName::A).is_lu());
+        assert!(m.get(MatrixName::A).pivots().is_empty());
+        assert_eq!(m.get(MatrixName::A).get(1, 1), Some(n(5)));
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn deserialize_rejects_a_1x1_lu_form() {
+        let json = serde_json::json!({
+            "rows": 1, "cols": 1, "elements": [n(5)], "lu": true, "pivots": [0]
+        });
+        assert!(serde_json::from_value::<Matrix>(json).is_err());
     }
 
     #[cfg(feature = "serde")]

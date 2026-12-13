@@ -259,6 +259,9 @@ impl Calculator {
         if self.program_mode {
             return self.execute(op).map(drop);
         }
+        let program_entry = op == Op::SingleStep && self.program_entry;
+        // Any key but SST makes the number being keyed in the user's own.
+        self.program_entry = false;
         match op {
             Op::Gto(target) | Op::Gsb(target) => {
                 self.end_entry();
@@ -293,22 +296,63 @@ impl Calculator {
                 self.execute(op)?;
                 self.run = RunState::Running;
             }
-            Op::SingleStep => {
-                self.execute(op)?;
-                self.run = RunState::Running;
-                self.run_line();
-                if std::mem::take(&mut self.end_after_pause) {
-                    self.return_or_stop();
-                }
-                if self.run != RunState::Stopped {
-                    self.stop();
-                }
-            }
+            Op::SingleStep => self.single_step(program_entry)?,
             _ => {
                 self.execute(op)?;
             }
         }
         Ok(())
+    }
+
+    /// `SST` from the keyboard: ends the number being keyed in, runs the line at the
+    /// program position and stops. `continue_entry` says that the number being keyed in
+    /// was started by a program line run with `SST`.
+    ///
+    /// - A digit-entry line (digit, `.`, EEX, CHS) leaves the number it keys in open, so
+    ///   the display shows it as typed (measured on an original HP-15C, 2026-12-13, check
+    ///   72 in `docs/checks-round4.md`).
+    /// - If `continue_entry` and the line is another digit-entry line, the number is not
+    ///   ended first and the line continues it, as in a running program (measured on an
+    ///   original HP-15C, 2026-12-13, check 99 in `docs/checks-round4.md`). A number keyed in
+    ///   the keyboard is ended first (Owner's Handbook, appendix B).
+    /// - A SOLVE or ∫ line starts the search and also runs the function's LBL line, so it
+    ///   stops at the line after the label (check 72). The ∫ case is *unverified*.
+    fn single_step(&mut self, continue_entry: bool) -> Result<(), Error> {
+        let line = self.program.current().max(1);
+        let line_op = self.program.line(line);
+        let keys_digits = line_op.is_some_and(|op| !op.terminates_entry() && op != Op::Backspace);
+        if !(continue_entry && keys_digits && self.entry.is_some()) {
+            self.execute(Op::SingleStep)?;
+        }
+        self.run = RunState::Running;
+        self.run_line();
+        if matches!(line_op, Some(Op::Solve(_) | Op::Integrate(_)))
+            && self.run == RunState::Running
+            && self.function_starts_here()
+        {
+            self.run_line();
+        }
+        if std::mem::take(&mut self.end_after_pause) {
+            self.return_or_stop();
+        }
+        let keeps_entry = keys_digits && self.entry.is_some();
+        if self.run != RunState::Stopped {
+            self.run = RunState::Stopped;
+            self.end_after_pause = false;
+            if !keeps_entry {
+                self.end_entry();
+            }
+        }
+        self.program_entry = keeps_entry;
+        Ok(())
+    }
+
+    /// Whether the position is at the label line where the SOLVE or ∫ in progress
+    /// starts its function, as right after the SOLVE or ∫ line started it.
+    fn function_starts_here(&self) -> bool {
+        let at = self.program.current();
+        self.solver.as_ref().is_some_and(|r| r.entry == at)
+            || self.integrator.as_ref().is_some_and(|r| r.entry == at)
     }
 
     /// Runs the line at the program position and moves the position. An error stops the

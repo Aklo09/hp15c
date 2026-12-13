@@ -59,7 +59,7 @@ Milestone 7 steps, one at a time because each touches many files:
     - #31: `Op::keys` and `Op::key_labels` give the keys that key an instruction in and the label each reads in its position (`f LBL . 2`). Done.
 
     The README's "For front ends" section lists these additions.
-12. **Fourth checklist round,** drafted in `docs/checks-round4.md` (checks 69–81), from the questions still open in `docs/open-issues.md`, with follow-ups 82 and 83. Checks 69–75 are run; the rest are not run yet.
+12. **Fourth checklist round,** in `docs/checks-round4.md`: checks 69–81 from the questions still open in `docs/open-issues.md`, and follow-ups 82–99, all run on an original HP-15C (2026-12-13). Digit entry, SST through a SOLVE and writes to an LU form are fixed. Checks 73 and 74 still differ, because the SOLVE search is not HP's, and check 97 is a known limit (`docs/open-issues.md`).
 13. **Issue #34:** `Key::labels` gives the labels printed on and around each key, for front ends that draw the keyboard. Done.
 14. **Issue #36:** `Pending` implements `Display` with the instruction waiting for its argument and the keys typed so far (`STO + .`, `GTO CHS 01`), in the same symbols as `Op`'s names. The app's side panel uses it. Done.
 15. **Issue #41:** `Calculator::hold` and `release` model held keys: the displays shown only while a key is held, the keys that act on release, and `hold_timeout` for the `null` after about 3 seconds. The app holds a clicked key until the mouse button comes up. Done.
