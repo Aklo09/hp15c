@@ -26,7 +26,13 @@ Each check has three parts:
 6. `5`, then `ENTER`. Write down the display after each.
 - **Question:** checks 36 and 67 found that `0 EEX` and `0.0 EEX` turn the mantissa into 1. This checks a lone `.`, two zeros, and a zero with a minus sign.
 - **Emulator before:** `1       00`; `1       05`, `100,000.0000`; `1       00`; `1       05`, `100,000.0000`; `-1       00`; `-1       05`, `-100,000.0000`.
-- **Measured:**
+- **Measured:** 
+  1. `1       00`; 
+  2. `1       05`; `100,000.0000`; 
+  3. `1       00`;  
+  4. `1       05`; `1       00`; 
+  5. `1       00`; 
+  6. `1       00`; 
 - **Outcome:**
 
 ## Program lines
@@ -40,6 +46,9 @@ Each check has three parts:
 - **Question:** check 40 found `001-  44 .3` for `STO . 3`: the point sits on the blank cell between the two fields. This checks the other two-field lines with a `.n`.
 - **Emulator before:** `001-  45 .1`, `002-  22 .2`, `003-  32 .4`.
 - **Measured:**
+  2. `001-  45 .1`
+  3. `002-  22 .2`
+  4. `003-  32 .4`
 - **Outcome:**
 
 ## A key after the `f` inside an instruction
@@ -54,6 +63,10 @@ Each check has three parts:
 - **Question:** check 65 found that after `GTO f`, a key that does not fit acts as if pressed right after the `f`: `GTO f SIN` starts DIM. If STO, RCL and GSB do the same, step 2 records →R (`f 1`), step 3 records L.R. (`f Σ+`), and step 4 records nothing yet, because `f 4` is x⇄, which waits for its register; step 5 then records x⇄ 5.
 - **Emulator before:** `001- 42  1`, `002- 42 49`, `002- 42 49` (nothing new), `003-42, 4, 5`.
 - **Measured:**
+  2. `001- 42  1`
+  3. `002- 42 49`
+  4. `002- 42 49`
+  5. `003-42, 4, 5`
 - **Outcome:**
 
 ## SOLVE
@@ -80,6 +93,17 @@ Each check has three parts:
 
   `R/S` then shows `2.0000`.
 - **Measured:**
+  | SST | Line it runs | Display after release |
+  |---|---|---|
+  | 1 | `001-42,21, 5` | `3.0000`  |
+  | 2 | `002-42,10, 6` | `1.0000`  |
+  | 3 | `005- 43 11`   | `1.0000`  |
+  | 4 | `006-     4`   | `4`       |
+  | 5 | `007-    30`   | `-3.0000` |
+  | 6 | `008- 43 32`   | `3.0000`  |
+  | 7 | `004-42,21, 6` | `3.0000`  |
+  | 8 | `005- 43 11`   | `9.0000`  |
+
 - **Outcome:**
 
 #### 73. Error 8 when every sample has the same value
@@ -90,7 +114,7 @@ Each check has three parts:
 5. `R↓`. Write down the display (Z).
 - **Question:** which x SOLVE leaves after Error 8 when no sample is better than another.
 - **Emulator before:** `Error 8`, `1.0000`, `1,118,482.000`, `1.0000`.
-- **Measured:**
+- **Measured:** `Error 8`, `1.0000`, `-124,999.0004`, `1.0000`
 - **Outcome:**
 
 #### 74. The sunrise polynomial
@@ -106,7 +130,7 @@ The Advanced Functions Handbook, pp. 14–16. The emulator's search differs from
 4. `1000 ENTER 1100 f SOLVE A`. Write down the display. If it shows `Error 8`, press `←`. Write down the display, then `R↓` and `R↓`, writing down the display after each.
 - **Question:** the Handbook shows the root `7.5137` in step 3, and in step 4 `Error 8`, then `278.4497`, `276.7942` and `7.8948`. The emulator finds 7.5137 in step 4 too.
 - **Emulator before:** step 3 `7.5137`, `7.5137`, `0.0000`; step 4 `7.5137`, `7.5137`, `0.0000`.
-- **Measured:**
+- **Measured:** `7.5137`, `7.5137`, `0.0000`; step 4 (`Error 8`) `278.44.97`, `276.7942`, `7.8948`
 - **Outcome:**
 
 ## ∫
@@ -121,7 +145,7 @@ The function steps from 0 to 1 at x = 0.5, which the ∫ method converges on slo
 Part 2 is optional and runs for hours; skip it unless the calculator can be left alone. A Continuous Memory reset, then steps 1 to 4 with `f SCI 9` pressed before step 2. If you stop it with `R/S`, write down the time, the display and `RCL 4`.
 - **Question:** how many samples the calculator takes when the integral converges slowly, and whether it stops on its own after very many. The emulator stops after 16 iterations, 65,535 samples, whatever the result.
 - **Emulator before:** part 1 `0.5001`, `0.0001`, `4,095.0000`; part 2 `5.000070-01`, `1.130780-07`, `6.553500 04` (the 65,535-sample limit).
-- **Measured:**
+- **Measured:** part 1: about 1h 20min, `0.5001`, `0.0001`, `4,095.0000`; part 2 not run
 - **Outcome:**
 
 ## Matrices
@@ -218,6 +242,39 @@ Then each of these, pressing `←` after each:
 6. `R↓`. Write down X and its imaginary part (this was Z).
 - **Question:** ŷ,r puts two results on the stack. The emulator lifts the imaginary stack once and zeroes the imaginary parts of X and Y, so the 9i of Y moves up to Z.
 - **Emulator before:** `4.3333` with imaginary `0.0000`; `1.0000` with imaginary `0.0000`; `0.0000` with imaginary `9.0000`.
+- **Measured:**
+- **Outcome:**
+
+## Follow-ups
+
+#### 82. EEX after `0 0` and after `0 CHS`
+Steps 3 to 6 of check 69 again, from a Continuous Memory reset. Press each key in the table in order, and write down the display after each one.
+
+| Key | Emulator before | Measured |
+|---|---|---|
+| `0` | `0` | |
+| `0` | `0` | |
+| `EEX` | `1       00` | |
+| `5` | `1       05` | |
+| `ENTER` | `100,000.0000` | |
+| `0` | `0` | |
+| `CHS` | `-0` | |
+| `EEX` | `-1       00` | |
+| `5` | `-1       05` | |
+| `ENTER` | `-100,000.0000` | |
+
+- **Question:** check 69 found that `0 CHS EEX` shows `1       00`, without the minus sign. Its readings after the two ENTERs were `1       00`, which ENTER cannot show, because it ends the entry and shows the number as `100,000.0000` does.
+- **Outcome:**
+
+#### 83. R/S after SST through a SOLVE
+Check 72 again, to read the display after `R/S`.
+1. Key in this program: `g P/R`, `f LBL 5`, `f SOLVE 6`, `g RTN`, `f LBL 6`, `g x²`, `4`, `−`, `g RTN`, then `g P/R` again to leave P/R mode.
+2. `1 ENTER 3`.
+3. `GTO 5`. The display shows `3.0000`.
+4. Press `SST` eight times. After the eighth, the display shows `9.0000`, as in check 72.
+5. `R/S`. Write down the display.
+- **Question:** which root SOLVE finds when R/S takes over from SST partway through the search.
+- **Emulator before:** `2.0000`.
 - **Measured:**
 - **Outcome:**
 
