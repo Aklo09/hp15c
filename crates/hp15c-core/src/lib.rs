@@ -222,6 +222,9 @@ pub struct Calculator {
 struct Held {
     /// The operation that waits for the release, with what the display shows meanwhile.
     deferred: Option<Deferred>,
+    /// Whether the display shows the current program line until the release, as for a
+    /// BST held in Run mode.
+    shows_line: bool,
 }
 
 /// An operation that happens when its key comes up instead of when it goes down.
@@ -567,6 +570,9 @@ impl Calculator {
     ///   happens at the release.
     ///
     /// The displays of MEM, `f (i)` and `f CLEAR PREFIX` last only while the key is held.
+    /// So does the program line that `BST` shows in Run mode: it moves back one line at
+    /// once and shows that line until the release, which shows X again (check 87 in
+    /// `docs/checks-round4.md`). A pressed `BST` shows X.
     ///
     /// A key held while another is held releases the other first. In program mode the
     /// key acts as [`Calculator::press`] does, and a key that halts a running program
@@ -661,7 +667,10 @@ impl Calculator {
             return;
         }
         if hold {
-            self.held = Some(Held { deferred: None });
+            self.held = Some(Held {
+                deferred: None,
+                shows_line: false,
+            });
         }
         self.show_memory = false;
         self.show_imaginary = false;
@@ -687,11 +696,17 @@ impl Calculator {
         if hold && let Some(deferred) = self.defer(op) {
             self.held = Some(Held {
                 deferred: Some(deferred),
+                shows_line: false,
             });
             return;
         }
         if let Err(e) = self.press_op(op) {
             self.error = Some(e);
+        } else if op == Op::BackStep
+            && !self.program_mode
+            && let Some(held) = &mut self.held
+        {
+            held.shows_line = true;
         }
     }
 
@@ -833,6 +848,9 @@ impl Calculator {
             } else {
                 d.text.clone()
             }
+        } else if self.held.as_ref().is_some_and(|h| h.shows_line) {
+            let line = self.program.current();
+            mark.apply(display::program_line_text(line, self.program.current_op()))
         } else if self.show_memory {
             self.memory_status_impl().to_string()
         } else if let Some(i) = self.stack.imaginary().filter(|_| self.show_imaginary) {

@@ -307,6 +307,14 @@ Asked on 2026-12-13 for issue #41.
 - **Measured:** `A  1,1` (as typed by the user: A, two blanks, `1,1`). After about 3 seconds, still holding, the display shows `null`.
 - **Outcome:** recorded for issue #41.
 
+#### 87. BST held in Run mode
+Asked on 2026-12-13 for issue #41.
+1. With a program in memory and stopped, in Run mode, press and hold `g BST`.
+- **Question:** whether a held BST shows a program line, as a held SST does (Owner's Handbook p. 83 says only that BST works in Run mode and does not execute).
+- **Emulator before:** BST moves back one line and the display keeps showing X.
+- **Measured:** holding BST shows the previous program line, like SST does.
+- **Outcome:** recorded for issue #41.
+
 ## Not covered
 
 - The annuity program of the Advanced Functions Handbook (pp. 26–28) with i = 0: about 100 lines to key in.

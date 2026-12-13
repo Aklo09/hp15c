@@ -478,3 +478,23 @@ fn a_loaded_calculator_has_nothing_held() {
     assert_eq!(back.display().text, "1230000000");
     assert_eq!(back, c);
 }
+
+/// Check 87: in Run mode a held BST shows the line it moved back to; the release shows X
+/// again and runs nothing. A pressed BST keeps showing X (Handbook pp. 67 and 82).
+#[test]
+fn held_bst_shows_the_previous_line_until_the_release() {
+    let mut c = Calculator::new();
+    c.press_keys("g R/S 1 2 3 g R/S 5 ENTER 6").unwrap();
+    assert_eq!(c.current_line(), 3);
+    c.press_keys("g").unwrap();
+    c.hold(Key::Sst);
+    assert_eq!(c.current_line(), 2);
+    assert_eq!(c.display().text, "002-     2");
+    c.release();
+    assert_eq!(c.display().text, "6.0000");
+    assert_eq!(c.current_line(), 2);
+    // Pressed, it shows X at once.
+    c.press_keys("g SST").unwrap();
+    assert_eq!(c.current_line(), 1);
+    assert_eq!(c.display().text, "6.0000");
+}
