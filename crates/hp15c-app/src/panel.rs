@@ -89,12 +89,18 @@ pub fn pending_text(pending: Option<Pending>) -> String {
     pending.map_or_else(|| "none".to_owned(), |p| format!("{p:?}"))
 }
 
+/// The least height, in points, given to the register list when it is open.
+const REGISTERS_MIN_HEIGHT: f32 = 100.0;
+
 fn mono(text: impl Into<String>) -> RichText {
     RichText::new(text).monospace()
 }
 
 /// Draws the panel contents for `calc`.
 pub fn show(ui: &mut Ui, calc: &Calculator, state: &mut PanelState) {
+    // Solid scroll bars, shown whenever a list is longer than its space; egui's default
+    // floating ones stay hidden until the pointer is over the list.
+    ui.style_mut().spacing.scroll = egui::style::ScrollStyle::solid();
     ui.heading("Stack");
     egui::Grid::new("stack").num_columns(2).show(ui, |ui| {
         for (name, text) in stack_rows(calc) {
@@ -122,13 +128,21 @@ pub fn show(ui: &mut Ui, calc: &Calculator, state: &mut PanelState) {
 
     ui.separator();
     egui::CollapsingHeader::new("Registers").show(ui, |ui| {
-        egui::Grid::new("registers").num_columns(2).show(ui, |ui| {
-            for (name, text) in register_rows(calc) {
-                ui.label(name);
-                ui.label(mono(text));
-                ui.end_row();
-            }
-        });
+        // At most 40% of the space left, so the program listing below keeps the rest.
+        let max_height = (ui.available_height() * 0.4).max(REGISTERS_MIN_HEIGHT);
+        ScrollArea::vertical()
+            .id_salt("registers")
+            .max_height(max_height)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                egui::Grid::new("registers").num_columns(2).show(ui, |ui| {
+                    for (name, text) in register_rows(calc) {
+                        ui.label(name);
+                        ui.label(mono(text));
+                        ui.end_row();
+                    }
+                });
+            });
     });
 
     ui.separator();

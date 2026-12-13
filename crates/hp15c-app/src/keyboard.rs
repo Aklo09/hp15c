@@ -168,21 +168,48 @@ fn paint_label(painter: &egui::Painter, center: Pos2, label: &str, font: &FontId
     }
 }
 
+/// Paints `label` with its characters stacked top to bottom, centred on `center`, as
+/// ENTER is printed on its tall key.
+fn paint_vertical(
+    painter: &egui::Painter,
+    center: Pos2,
+    label: &str,
+    font: &FontId,
+    color: Color32,
+) {
+    let chars: Vec<char> = label.chars().collect();
+    let step = font.size * 0.95;
+    let top = center.y - step * (to_f32(chars.len()) - 1.0) / 2.0;
+    for (i, c) in chars.into_iter().enumerate() {
+        painter.text(
+            Pos2::new(center.x, top + step * to_f32(i)),
+            Align2::CENTER_CENTER,
+            c,
+            font.clone(),
+            color,
+        );
+    }
+}
+
 /// A one-line summary of the PC keyboard map, shown under the keyboard.
 pub const HINT: &str = "PC keys: 0-9 . + - * /   Enter = ENTER   Backspace = \u{2190}   f g   \
     s = STO   r = RCL   e = EEX   c = CHS   x = x\u{21C4}y   d = R\u{2193}   space = R/S";
 
-const KEY_SIZE: Vec2 = Vec2::new(56.0, 46.0);
+const KEY_SIZE: Vec2 = Vec2::new(58.0, 50.0);
 const GAP: f32 = 8.0;
 /// Height of the band above a key that holds its gold label.
-const GOLD_BAND: f32 = 16.0;
+const GOLD_BAND: f32 = 19.0;
 /// Extra band above row 2 that holds the CLEAR bracket.
-const BRACKET_BAND: f32 = 16.0;
+const BRACKET_BAND: f32 = 17.0;
 /// Height of the key's lower face, which holds the blue label.
-const FACE_HEIGHT: f32 = 15.0;
+const FACE_HEIGHT: f32 = 18.0;
+/// Font size of the label on the key top.
+const PRIMARY_SIZE: f32 = 17.0;
+/// Font size of the gold and blue labels and of the CLEAR bracket.
+const SHIFTED_SIZE: f32 = 13.5;
 
-const GOLD: Color32 = Color32::from_rgb(224, 170, 50);
-const BLUE: Color32 = Color32::from_rgb(120, 180, 240);
+const GOLD: Color32 = Color32::from_rgb(240, 188, 70);
+const BLUE: Color32 = Color32::from_rgb(140, 196, 255);
 
 /// Total size of the keyboard in points.
 pub fn size() -> Vec2 {
@@ -209,8 +236,8 @@ pub fn show(ui: &mut Ui) -> Option<Key> {
     let (area, _) = ui.allocate_exact_size(size(), Sense::hover());
     let painter = ui.painter_at(area.expand(2.0));
     let mut clicked = None;
-    let label_font = FontId::proportional(15.0);
-    let small_font = FontId::proportional(11.0);
+    let label_font = FontId::proportional(PRIMARY_SIZE);
+    let small_font = FontId::proportional(SHIFTED_SIZE);
 
     for key in Key::ALL {
         let labels = key.labels();
@@ -247,7 +274,11 @@ pub fn show(ui: &mut Ui) -> Option<Key> {
 
         let face_top = rect.bottom() - FACE_HEIGHT;
         let top_center = Pos2::new(rect.center().x, (rect.top() + face_top) / 2.0);
-        paint_label(&painter, top_center, labels.primary, &label_font, ink);
+        if position(key).height > 1 {
+            paint_vertical(&painter, top_center, labels.primary, &label_font, ink);
+        } else {
+            paint_label(&painter, top_center, labels.primary, &label_font, ink);
+        }
         if let Some(blue) = labels.blue {
             let face = Rect::from_min_max(Pos2::new(rect.left(), face_top), rect.right_bottom());
             painter.rect_filled(face, CornerRadius::same(3), Color32::from_gray(30));
@@ -286,7 +317,7 @@ fn draw_bracket(painter: &egui::Painter, origin: Pos2, key: Key) {
     let (x0, x1) = (left.left() + 4.0, right.right() - 4.0);
     let mid = (x0 + x1) / 2.0;
     let stroke = Stroke::new(1.0, GOLD);
-    let galley = painter.layout_no_wrap(text.to_owned(), FontId::proportional(11.0), GOLD);
+    let galley = painter.layout_no_wrap(text.to_owned(), FontId::proportional(SHIFTED_SIZE), GOLD);
     let half = galley.size().x / 2.0 + 4.0;
     painter.line_segment([Pos2::new(x0, y), Pos2::new(mid - half, y)], stroke);
     painter.line_segment([Pos2::new(mid + half, y), Pos2::new(x1, y)], stroke);

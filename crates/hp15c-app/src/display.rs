@@ -82,7 +82,13 @@ pub fn annunciator_slots(a: &Annunciators) -> [(&'static str, bool); 6] {
 
 const LCD_BACKGROUND: Color32 = Color32::from_rgb(160, 176, 150);
 const LCD_INK: Color32 = Color32::from_rgb(28, 34, 26);
-const CELL_SIZE: Vec2 = Vec2::new(28.0, 46.0);
+const CELL_SIZE: Vec2 = Vec2::new(28.0, 40.0);
+/// Space between the LCD's top edge and the digit cells.
+const TOP_MARGIN: f32 = 6.0;
+/// Height of the annunciator row, which sits right under the digit cells.
+const ANNUNCIATOR_ROW: f32 = 14.0;
+/// Space between the annunciator row and the LCD's bottom edge.
+const BOTTOM_MARGIN: f32 = 4.0;
 
 /// A small count as `f32`; counts above 65535 give 0, which no caller reaches.
 pub fn to_f32(n: usize) -> f32 {
@@ -93,7 +99,8 @@ pub fn to_f32(n: usize) -> f32 {
 /// While the display blinks it asks `ui` for repaints.
 pub fn show(ui: &mut Ui, display: &Display, time: f64) {
     let width = CELL_SIZE.x * to_f32(CELLS) + 24.0;
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, CELL_SIZE.y + 48.0), Sense::hover());
+    let height = TOP_MARGIN + CELL_SIZE.y + ANNUNCIATOR_ROW + BOTTOM_MARGIN;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, CornerRadius::same(6), LCD_BACKGROUND);
     painter.rect_stroke(
@@ -110,7 +117,7 @@ pub fn show(ui: &mut Ui, display: &Display, time: f64) {
     if digits_lit(display.blinking, time) {
         let digit_font = FontId::monospace(36.0);
         let mark_font = FontId::monospace(24.0);
-        let origin = rect.min + Vec2::new(12.0, 10.0);
+        let origin = rect.min + Vec2::new(12.0, TOP_MARGIN);
         for (i, cell) in lcd_cells(&display.text).iter().enumerate() {
             let cell_rect =
                 Rect::from_min_size(origin + Vec2::new(CELL_SIZE.x * to_f32(i), 0.0), CELL_SIZE);
@@ -135,14 +142,14 @@ pub fn show(ui: &mut Ui, display: &Display, time: f64) {
 
     let slots = annunciator_slots(&display.annunciators);
     let slot_width = (rect.width() - 24.0) / to_f32(slots.len());
-    let y = rect.bottom() - 16.0;
+    let y = rect.top() + TOP_MARGIN + CELL_SIZE.y + ANNUNCIATOR_ROW / 2.0;
     for (i, (label, on)) in slots.into_iter().enumerate() {
         if on {
             painter.text(
                 egui::pos2(rect.left() + 12.0 + slot_width * (to_f32(i) + 0.5), y),
                 Align2::CENTER_CENTER,
                 label,
-                FontId::monospace(14.0),
+                FontId::monospace(12.0),
                 LCD_INK,
             );
         }
