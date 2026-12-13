@@ -33,7 +33,7 @@ Each check has three parts:
   4. `1       05`; `1       00`; 
   5. `1       00`; 
   6. `1       00`; 
-- **Outcome:**
+- **Outcome:** fixed. Steps 1 to 3 match. Step 5 differed: `0 CHS EEX` shows `1       00`, without the minus sign. Check 82 repeats steps 3 to 6 with a reading after each key.
 
 ## Program lines
 
@@ -49,7 +49,7 @@ Each check has three parts:
   2. `001-  45 .1`
   3. `002-  22 .2`
   4. `003-  32 .4`
-- **Outcome:**
+- **Outcome:** matches.
 
 ## A key after the `f` inside an instruction
 
@@ -67,7 +67,7 @@ Each check has three parts:
   3. `002- 42 49`
   4. `002- 42 49`
   5. `003-42, 4, 5`
-- **Outcome:**
+- **Outcome:** matches.
 
 ## SOLVE
 
@@ -104,7 +104,9 @@ Each check has three parts:
   | 7 | `004-42,21, 6` | `3.0000`  |
   | 8 | `005- 43 11`   | `9.0000`  |
 
-- **Outcome:**
+- **Outcome:** fixed; it differed in two ways.
+  - SST on the SOLVE line stops after the function's LBL line, so the next SST shows line 005. SST on the function's RTN stops before the LBL line, so the next SST shows line 004.
+  - SST on a digit line leaves digit entry open: the display shows `4`, not `4.0000`.
 
 #### 73. Error 8 when every sample has the same value
 1. Key in this program: `g P/R`, `f LBL 7`, `1`, `g RTN`, then `g P/R` again. The function is the constant 1, so SOLVE finds no root.
@@ -115,7 +117,7 @@ Each check has three parts:
 - **Question:** which x SOLVE leaves after Error 8 when no sample is better than another.
 - **Emulator before:** `Error 8`, `1.0000`, `1,118,482.000`, `1.0000`.
 - **Measured:** `Error 8`, `1.0000`, `-124,999.0004`, `1.0000`
-- **Outcome:**
+- **Outcome:** differs; not fixed. The emulator's SOLVE search is its own design, not HP's ([open-issues.md](open-issues.md)). X and Z match, but Y is `-124,999.0004`, where the emulator has `1,118,482.000`: after samples that all have the same value, the calculator's search steps differently.
 
 #### 74. The sunrise polynomial
 The Advanced Functions Handbook, pp. 14–16. The emulator's search differs from the calculator's here.
@@ -130,8 +132,8 @@ The Advanced Functions Handbook, pp. 14–16. The emulator's search differs from
 4. `1000 ENTER 1100 f SOLVE A`. Write down the display. If it shows `Error 8`, press `←`. Write down the display, then `R↓` and `R↓`, writing down the display after each.
 - **Question:** the Handbook shows the root `7.5137` in step 3, and in step 4 `Error 8`, then `278.4497`, `276.7942` and `7.8948`. The emulator finds 7.5137 in step 4 too.
 - **Emulator before:** step 3 `7.5137`, `7.5137`, `0.0000`; step 4 `7.5137`, `7.5137`, `0.0000`.
-- **Measured:** `7.5137`, `7.5137`, `0.0000`; step 4 (`Error 8`) `278.44.97`, `276.7942`, `7.8948`
-- **Outcome:**
+- **Measured:** `7.5137`, `7.5137`, `0.0000`; step 4 (`Error 8`) `278.4497`, `276.7942`, `7.8948`
+- **Outcome:** differs; not fixed. The emulator's SOLVE search is its own design, not HP's ([open-issues.md](open-issues.md)). Step 3 matches. Step 4 gives `Error 8`, `278.4497`, `276.7942` and `7.8948`, as the Handbook shows; the emulator finds the root 7.5137.
 
 ## ∫
 
@@ -146,7 +148,7 @@ Part 2 is optional and runs for hours; skip it unless the calculator can be left
 - **Question:** how many samples the calculator takes when the integral converges slowly, and whether it stops on its own after very many. The emulator stops after 16 iterations, 65,535 samples, whatever the result.
 - **Emulator before:** part 1 `0.5001`, `0.0001`, `4,095.0000`; part 2 `5.000070-01`, `1.130780-07`, `6.553500 04` (the 65,535-sample limit).
 - **Measured:** part 1: about 1h 20min, `0.5001`, `0.0001`, `4,095.0000`; part 2 not run
-- **Outcome:**
+- **Outcome:** part 1 matches; it took about 1 h 20 min. Part 2 was not run, so the 65,535-sample limit stays unverified.
 
 ## Matrices
 
@@ -161,7 +163,7 @@ Key in matrix A with rows (1, 2) and (3, 4), and its LU form in B:
 5. `f USER` (the USER annunciator turns off).
 6. `f RESULT B`, `RCL MATRIX A`, `f MATRIX 9`. The display shows `-2.0000`, and B holds the LU form.
 7. `RCL MATRIX B`. The display shows `b--   2   2`.
-8. `1 ENTER 1 RCL g B`. The display shows `3.0000`: B(1, 1) is 3. R0 and R1 are both 1, so `STO B` writes B(1, 1).
+8. `1 ENTER 1 RCL g B`. The display shows `3.0000`: B(1, 1) is 3. Step 8 ends here, with nothing stored. (R0 and R1 are now both 1, so the `STO B` in the parts below writes B(1, 1).)
 
 Each part below writes B(1, 1) and then looks at the descriptor. Before each part after the first, press `RCL MATRIX A`, `f MATRIX 9`, so that B holds the LU form again.
 
@@ -178,7 +180,7 @@ Each part below writes B(1, 1) and then looks at the descriptor. Before each par
   11: `b--   2  2`
   12: `b--   2  2`
   13: `b--   2  2`, `1.0000`, `2.0000`
-- **Outcome:**
+- **Outcome:** fixed. None of these writes clears the LU form, although `STO g` in check 60 did. Check 90 asks what sets them apart. R0 and R1 in step 13 match.
 
 #### 77. More 0×0 operations
 Checks 56 and 68 found that a 0×0 matrix works as an empty matrix. After the reset every matrix is 0×0. First press `f RESULT C`. Then key each row, write down the display, and press `←` before the next row if the display shows an error.
@@ -199,7 +201,7 @@ Checks 56 and 68 found that a 0×0 matrix works as an empty matrix. After the re
 | `3`, `RCL MATRIX B`, `−`                       | `C     0   0` | `C     0   0` |
 
 - **Question:** whether the operations checks 56 and 68 did not try also treat a 0×0 matrix as empty.
-- **Outcome:**
+- **Outcome:** matches.
 
 #### 78. A USER-mode RCL (i) with a number in I
 1. `5 STO I` (STO, then the TAN key).
@@ -212,7 +214,7 @@ Checks 56 and 68 found that a 0×0 matrix works as an empty matrix. After the re
 - **Question:** check 53 found that a USER-mode `STO (i)` with a number in I stores into R5 and leaves R0 and R1 alone. This checks RCL.
 - **Emulator before:** `7.0000`, `1.0000`, `1.0000`.
 - **Measured:** `7.0000`, `1.0000`, `1.0000`
-- **Outcome:**
+- **Outcome:** matches.
 
 #### 79. `STO g (i)` and `RCL g (i)` with a descriptor in I
 1. `2 ENTER 2 f DIM A`.
@@ -226,7 +228,7 @@ Then each of these, pressing `←` after each:
 - **Question:** check 54 found that with a number in I these accept descriptors. With a descriptor in I they act on matrix A, where a descriptor cannot be an element, a row or a column.
 - **Emulator before:** `Error 1` each time.
 - **Measured:** `Error 1` each time
-- **Outcome:**
+- **Outcome:** matches.
 
 ## Complex mode
 
@@ -236,7 +238,7 @@ Then each of these, pressing `←` after each:
 3. `1 ENTER 0 ÷`. Write down the display.
 - **Emulator before:** `Error 0`, `Error 0`.
 - **Measured:**`Error 0`, `Error 0`
-- **Outcome:**
+- **Outcome:** matches.
 
 #### 81. ŷ,r in Complex mode
 1. `1 ENTER 2 Σ+`, then `3 ENTER 5 Σ+`. Two points: y = 1 at x = 2, and y = 3 at x = 5.
@@ -248,7 +250,7 @@ Then each of these, pressing `←` after each:
 - **Question:** ŷ,r puts two results on the stack. The emulator lifts the imaginary stack once and zeroes the imaginary parts of X and Y, so the 9i of Y moves up to Z.
 - **Emulator before:** `4.3333` with imaginary `0.0000`; `1.0000` with imaginary `0.0000`; `0.0000` with imaginary `9.0000`.
 - **Measured:** `4.3333`, `0.0000`; `1.0000`, `0.0000`; `0.0000`, `9.0000`
-- **Outcome:**
+- **Outcome:** matches.
 
 ## Follow-ups
 
@@ -269,7 +271,9 @@ Steps 3 to 6 of check 69 again, from a Continuous Memory reset. Press each key i
 | `ENTER` | `-100,000.0000` | `100,000.0000` |
 
 - **Question:** check 69 found that `0 CHS EEX` shows `1       00`, without the minus sign. Its readings after the two ENTERs were `1       00`, which ENTER cannot show, because it ends the entry and shows the number as `100,000.0000` does.
-- **Outcome:**
+- **Outcome:** fixed.
+  - `0 0` shows `00`: the calculator keeps leading zeros during entry. Check 88 asks how many it shows and whether they count towards the 10 digits.
+  - `0 CHS` shows `0`, and the number stays positive through EEX, 5 and ENTER. Check 89 asks whether the sign comes back when a nonzero digit follows.
 
 #### 83. R/S after SST through a SOLVE
 Check 72 again, to read the display after `R/S`.
@@ -281,7 +285,7 @@ Check 72 again, to read the display after `R/S`.
 - **Question:** which root SOLVE finds when R/S takes over from SST partway through the search.
 - **Emulator before:** `2.0000`.
 - **Measured:** `2.0000`
-- **Outcome:**
+- **Outcome:** matches.
 
 #### 84. The 10 digits of a negative number
 Reported by the user on 2026-12-13, outside the planned checks.
@@ -319,6 +323,208 @@ Asked on 2026-12-13 for issue #41.
 - **Emulator before:** BST moves back one line and the display keeps showing X.
 - **Measured:** holding BST shows the previous program line, like SST does.
 - **Outcome:** recorded for issue #41.
+
+#### 88. Leading zeros during entry
+Check 82 found that `0 0` shows `00`. From a Continuous Memory reset, press each key in the table in order, and write down the display after each one.
+
+| Key | Emulator before | Measured |
+|---|---|---|
+| `0`     | `0`             | `0` |
+| `0`     | `0`             | `00` |
+| `0`     | `0`             | `000` |
+| `0`     | `0`             | `0,000` |
+| `1`     | `1`             | `00,001` |
+| `2`     | `12`            | `000,012` |
+| `3`     | `123`           | `0,000,123` |
+| `4`     | `1,234`         | `00,001,234` |
+| `5`     | `12,345`        | `000,012,345` |
+| `6`     | `123,456`       | `0,000,123,456` |
+| `7`     | `1,234,567`     | `0,000,123,456` |
+| `8`     | `12,345,678`    | `0,000,123,456` |
+| `ENTER` | `12,345,678.00` | `123,456.0000` |
+
+- **Question:** how many leading zeros the display shows, whether they get thousands separators, and whether they count towards the 10 digits that can be keyed in. Four zeros and eight digits make 12, so if the zeros count, the last two digits are ignored.
+- **Outcome:** fixed. Leading zeros are kept and shown, with thousands separators, and they count towards the 10 digits: after four zeros, only six more digits are taken, and the next ones are ignored.
+
+#### 89. CHS on a zero, then a digit
+Check 82 found that `0 CHS` shows `0` and that the number stays positive. From a Continuous Memory reset, press each key in the table in order, and write down the display after each one.
+
+| Key | Emulator before | Measured |
+|---|---|---|
+| `0`     | `0`       | `0` |
+| `CHS`   | `-0`      | `0` |
+| `5`     | `-5`      | `05` |
+| `ENTER` | `-5.0000` | `5.0000` |
+| `0`     | `0`       | `0` |
+| `ENTER` | `0.0000`  | `0.0000` |
+| `CHS`   | `0.0000`  | `0.0000` |
+
+- **Question:** whether CHS on a zero is ignored, or remembered and shown once a nonzero digit follows (`-05` or `-5`). The last row is CHS on a zero that is not being keyed in.
+- **Outcome:** fixed. CHS while the typed number is zero is ignored, and no sign comes back when a digit follows: `05`, then `5.0000`. CHS on a zero that is not being keyed in (the last row) matches.
+
+#### 90. Which writes clear the LU form
+Check 60 found that `STO g` clears the LU form; check 76 found that STO, STO +, x⇄, ISG and a USER-mode STO do not. Check 60 stored 0 in B(2, 2) with `STO g`; check 76 wrote other values into B(1, 1) in other ways. This check separates the three differences.
+
+Steps 1 to 8 of check 76 again, from a Continuous Memory reset: B holds the LU form, and B(1, 1) is 3. Then each part below. Before each part after the first, press `RCL MATRIX A`, `f MATRIX 9`, so that B holds the LU form again.
+
+9. `3 ENTER 1 ENTER 1 STO g B` (`STO g` of the value already in B(1, 1)). Then `RCL MATRIX B`, and write down the display.
+10. `5 ENTER 1 ENTER 1 STO g B` (`STO g` of a new value). Then `RCL MATRIX B`, and write down the display.
+11. `1 STO 0`, `1 STO 1`, `0 STO B` (plain STO of 0 into B(1, 1)). Then `RCL MATRIX B`, and write down the display.
+
+- **Question:** whether `STO g` always clears the LU form, or only a stored 0 does.
+- **Emulator before:** `b     2   2` in each of steps 9 to 11.
+- **Measured:** `b--   2  2`, `b--   2  2`, `b--   2  2`
+- **Outcome:** fixed. None of the three clears the LU form, so neither `STO g` nor a stored 0 is what cleared it in check 60. The other difference left is the element: check 60 wrote B(2, 2), and checks 76 and 90 wrote B(1, 1). Check 91 asks about the other elements.
+
+#### 91. Writes to the other elements of an LU form
+Steps 1 to 8 of check 76 again, from a Continuous Memory reset: B holds the LU form. Then each part below. Before each part after the first, press `RCL MATRIX A`, `f MATRIX 9`, so that B holds the LU form again.
+
+9. `0 ENTER 2 ENTER 2 STO g B` (check 60's write: 0 into B(2, 2)). Then `RCL MATRIX B`, and write down the display.
+10. `5 ENTER 2 ENTER 2 STO g B` (5 into B(2, 2)). Then `RCL MATRIX B`, and write down the display.
+11. `2 STO 0`, `2 STO 1`, `RCL B`, then `STO B` (B(2, 2) is stored back unchanged). Write down the display after `RCL B`. Then `RCL MATRIX B`, and write down the display.
+12. `5 ENTER 1 ENTER 2 STO g B` (5 into B(1, 2)). Then `RCL MATRIX B`, and write down the display.
+13. `5 ENTER 2 ENTER 1 STO g B` (5 into B(2, 1)). Then `RCL MATRIX B`, and write down the display.
+
+- **Question:** step 9 repeats check 60. If it clears the LU form, the other steps show which elements do the same.
+- **Emulator before:** `b     2   2` in steps 9 and 10; `0.6667`, then `b     2   2` in step 11; `b     2   2` in steps 12 and 13.
+- **Measured:** 
+  9:  `b     2   2`
+  10: `b     2   2`
+  11: `0.6667`, `b     2   2`
+  12: `b--   2   2`
+  13: `b--   2   2`
+  
+- **Outcome:** fixed. Step 9 repeats check 60's result. Writes to B(2, 2), the last element, clear the LU form, even when the value is unchanged; writes to B(1, 1), B(1, 2) and B(2, 1) keep it. Check 92 asks the same of a 3×3 matrix, and check 93 whether the kept LU form still knows its row exchanges.
+
+#### 92. Which elements of a 3×3 LU form clear it
+Check 91 found that in a 2×2 LU form, only writes to B(2, 2) clear it. In a 3×3 matrix the last element, the diagonal, the last row and the last column are different sets of elements, so this check tells them apart.
+
+Key in matrix A with rows (1, 2, 3), (4, 5, 6) and (7, 8, 10), and its LU form in B:
+1. `3 ENTER 3 f DIM A`.
+2. `f MATRIX 1`.
+3. `f USER` (the USER annunciator turns on).
+4. `1 STO A`, `2 STO A`, `3 STO A`, `4 STO A`, `5 STO A`, `6 STO A`, `7 STO A`, `8 STO A`, `10 STO A`.
+5. `f USER` (the USER annunciator turns off).
+6. `f RESULT B`, `RCL MATRIX A`, `f MATRIX 9`. The display shows `-3.0000`.
+7. `RCL MATRIX B`. The display shows `b--   3   3`.
+
+Each part below writes 5 into one element of B and then looks at the descriptor. Before each part after the first, press `RCL MATRIX A`, `f MATRIX 9`, so that B holds the LU form again.
+
+8. `5 ENTER 2 ENTER 2 STO g B` (B(2, 2), on the diagonal). Then `RCL MATRIX B`, and write down the display.
+9. `5 ENTER 3 ENTER 3 STO g B` (B(3, 3), the last element). Then `RCL MATRIX B`, and write down the display.
+10. `5 ENTER 1 ENTER 3 STO g B` (B(1, 3), in the last column). Then `RCL MATRIX B`, and write down the display.
+11. `5 ENTER 3 ENTER 1 STO g B` (B(3, 1), in the last row). Then `RCL MATRIX B`, and write down the display.
+
+- **Question:** whether only the last element clears the LU form, or every element of the diagonal after the first, of the last row or of the last column.
+- **Emulator before:** `b     3   3` in each of steps 8 to 11.
+- **Measured:**
+  8:  `b     3   3`
+  9:  `b--   3   3`
+  10: `b--   3   3`
+  11: `b--   3   3`
+- **Outcome:** fixed. Only the write to B(2, 2) clears the LU form. The last element B(3, 3) does not, so the rule is not "the last element", nor the whole last row or column. Check 94 tries the other elements of the 3×3 matrix.
+
+#### 93. The determinant of an LU form after a write
+Check 91 found that writes to B(1, 1), B(1, 2) and B(2, 1) of a 2×2 LU form keep it. The LU form of A in check 76 exchanged rows 1 and 2, so its determinant is −2, not the 2 its diagonal gives. This check stores each of those elements back unchanged and then takes the determinant, to see whether the row exchange is still known.
+
+Steps 1 to 8 of check 76 again, from a Continuous Memory reset: B holds the LU form. Then each part below. Before each part after the first, press `RCL MATRIX A`, `f MATRIX 9`, so that B holds the LU form again.
+
+9. `1 STO 0`, `1 STO 1`, `RCL B`, `STO B` (B(1, 1) stored back). Then `RCL MATRIX B`, `f MATRIX 9`, and write down the display.
+10. `2 STO 0`, `1 STO 1`, `RCL B`, `STO B` (B(2, 1) stored back). Then `RCL MATRIX B`, `f MATRIX 9`, and write down the display.
+11. `1 STO 0`, `2 STO 1`, `RCL B`, `STO B` (B(1, 2) stored back). Then `RCL MATRIX B`, `f MATRIX 9`, and write down the display.
+
+- **Question:** `-2.0000` means the row exchange is still known. Any other value means the write lost it, or the determinant was taken from B as an ordinary matrix.
+- **Emulator before:** `0.6667` in each of steps 9 to 11: the emulator clears the LU form on every write and takes the determinant of B's elements as they are.
+- **Measured:** `2.0000`; `-2.0000`; `-2.0000`
+- **Outcome:** fixed. Storing B(1, 1) back loses the row exchange: the determinant is `2.0000`, the bare product of the diagonal. Storing B(2, 1) or B(1, 2) back keeps it. This fits the Advanced Functions Handbook (p. 83), which says the row exchanges are "recorded in the same matrix in a coded form not visible to you": the record of the exchange made while column 1 was reduced is kept with B(1, 1), and a write replaces it. A post by Eric Smith (brouhaha) on the HP Museum forum, [thread 19406](https://www.hpmuseum.org/forum/thread-19406.html) (2023-01-11), citing the SwissMicros Voyager User Manual, Appendix B, says the same: the firmware "records the row interchanges in three extra bits in the diagonal elements of the matrix", as the offset of the exchanged row, which limits the LU form to order 8. It says nothing about where the LU mark itself is kept. Check 95 asks the same of a 3×3 matrix.
+
+#### 94. The other elements of a 3×3 LU form
+Check 92 found that of B(2, 2), B(3, 3), B(1, 3) and B(3, 1), only B(2, 2) clears the LU form. This check tries the other five elements.
+
+Steps 1 to 7 of check 92 again, from a Continuous Memory reset: B holds the LU form. Then each part below. Before each part after the first, press `RCL MATRIX A`, `f MATRIX 9`, so that B holds the LU form again.
+
+8. `5 ENTER 1 ENTER 1 STO g B` (B(1, 1)). Then `RCL MATRIX B`, and write down the display.
+9. `5 ENTER 1 ENTER 2 STO g B` (B(1, 2)). Then `RCL MATRIX B`, and write down the display.
+10. `5 ENTER 2 ENTER 1 STO g B` (B(2, 1)). Then `RCL MATRIX B`, and write down the display.
+11. `5 ENTER 2 ENTER 3 STO g B` (B(2, 3)). Then `RCL MATRIX B`, and write down the display.
+12. `5 ENTER 3 ENTER 2 STO g B` (B(3, 2)). Then `RCL MATRIX B`, and write down the display.
+
+- **Question:** which elements of a 3×3 LU form clear it when written.
+- **Emulator before:** `b     3   3` in each of steps 8 to 12.
+- **Measured:** `b--   3   3`; `b--   3   3`; `b--   3   3`; `b--   3   3`; `b--   3   3`
+- **Outcome:** fixed. None of the five clears the LU form. In a 3×3 matrix, as in a 2×2 one, only a write to B(2, 2) clears it. Check 96 asks whether a 1×1 matrix, which has no B(2, 2), is ever shown as an LU form.
+
+#### 95. The determinant of a 3×3 LU form after a write
+Check 93 found that storing B(1, 1) of a 2×2 LU form back loses its row exchange. The LU form of the 3×3 matrix of check 92 exchanged rows twice: rows 1 and 3 while column 1 was reduced, then rows 2 and 3 while column 2 was. Its determinant is −3; with one of the two exchanges lost it would be 3.
+
+Steps 1 to 7 of check 92 again, from a Continuous Memory reset: B holds the LU form. Then each part below. Before the second part, press `RCL MATRIX A`, `f MATRIX 9`, so that B holds the LU form again.
+
+8. `1 STO 0`, `1 STO 1`, `RCL B`, `STO B` (B(1, 1) stored back). Then `RCL MATRIX B`, `f MATRIX 9`, and write down the display.
+9. `3 STO 0`, `3 STO 1`, `RCL B`, `STO B` (B(3, 3) stored back). Then `RCL MATRIX B`, `f MATRIX 9`, and write down the display.
+
+- **Question:** whether each diagonal element keeps the exchange of its own column. If so, step 8 shows `3.0000` (the exchange of column 1 is lost) and step 9 shows `-3.0000` (the last column has no exchange to lose).
+- **Emulator before:** `-4.9286` in both steps: the emulator clears the LU form on every write and takes the determinant of B's elements as they are.
+- **Measured:** `3.0000`; `3.0000`
+- **Outcome:** step 8 fixed; step 9 is the known limit of check 97. Step 8 fits the model of check 93: storing B(1, 1) back loses the exchange of column 1, and the determinant becomes `3.0000`. Step 9 does not: the last column made no exchange, so storing B(3, 3) back should leave `-3.0000`. The same `3.0000` would also come from step 9 run without rebuilding the LU form after step 8, so check 97 repeats step 9 on its own.
+
+#### 96. A 1×1 LU form
+Checks 91 to 94 found that only a write to B(2, 2) clears the LU form. A 1×1 matrix has no B(2, 2).
+1. `1 ENTER 1 f DIM A`.
+2. `5 ENTER 1 ENTER 1 STO g A`.
+3. `f RESULT B`, `RCL MATRIX A`, `f MATRIX 9`. Write down the display.
+4. `RCL MATRIX B`. Write down the display.
+- **Question:** whether the determinant of a 1×1 matrix leaves its result marked as an LU form, with two dashes.
+- **Emulator before:** `5.0000`, `b--   1   1`.
+- **Measured:** `5.0000`; `b     1  1`
+- **Outcome:** fixed. A 1×1 result is not marked as an LU form, as fits a mark kept with B(2, 2), which a 1×1 matrix does not have.
+
+#### 97. Storing B(3, 3) of a 3×3 LU form back
+Step 9 of check 95, on its own.
+1. Steps 1 to 7 of check 92, from a Continuous Memory reset: B holds the LU form.
+2. `3 STO 0`, `3 STO 1`, `RCL B`. Write down the display.
+3. `STO B` (B(3, 3) stored back).
+4. `RCL MATRIX B`. Write down the display.
+5. `f MATRIX 9`. Write down the display.
+- **Question:** whether storing back the last diagonal element, whose column made no row exchange, changes the determinant.
+- **Emulator before:** `-0.5000`, `b     3   3`, `-4.9286`.
+- **Measured:** `-0.5000`; `b--   3  3`; `3.0000` 
+- **Outcome:** differs; a known limit ([open-issues.md](open-issues.md)): the emulator keeps `-3.0000`. Storing B(3, 3) back keeps the LU form but changes the determinant to `3.0000`, so step 9 of check 95 was right. A record kept as the offset of the exchanged row in each diagonal element (check 93) does not explain this, since column 3 made no exchange. One reading explains checks 93, 95 and 97 together:
+  - The record is kept in the 4 bits that hold an element's sign: 1 bit for the sign and 3 bits for the offset.
+  - An ordinary number has 0 there when positive and 9 (binary 1001) when negative. Read as a record, 9 is a negative number with offset 1.
+  - So storing a positive number into a diagonal element sets its offset to 0, and storing a negative one sets it to 1. B(1, 1) in checks 93 and 95 is positive and lost its exchange. B(3, 3) in check 97 is −0.5 and gained one, so the number of exchanges went from 2 to 3 and the sign of the determinant flipped.
+
+  Check 98 tests this reading.
+
+#### 98. A negative number stored on the diagonal of an LU form
+Check 97 suggests that a negative number stored into a diagonal element of an LU form counts as a row exchange, and a positive one does not. This uses a matrix whose LU form has no exchange: A with rows (3, 4) and (1, 2), whose LU form has 3 in B(1, 1) and determinant 2.
+1. `2 ENTER 2 f DIM A`.
+2. `f MATRIX 1`.
+3. `f USER` (the USER annunciator turns on).
+4. `3 STO A`, `4 STO A`, `1 STO A`, `2 STO A`.
+5. `f USER` (the USER annunciator turns off).
+6. `f RESULT B`, `RCL MATRIX A`, `f MATRIX 9`. The display shows `2.0000`.
+7. `3 ENTER 1 ENTER 1 STO g B` (3 stored into B(1, 1), the value already there). Then `RCL MATRIX B`, and write down the display. Then `f MATRIX 9`, and write down the display.
+8. `RCL MATRIX A`, `f MATRIX 9`, so that B holds the LU form again.
+9. `3 CHS ENTER 1 ENTER 1 STO g B` (−3 stored into B(1, 1)). Then `RCL MATRIX B`, and write down the display. Then `f MATRIX 9`, and write down the display.
+- **Question:** step 7 is a control and should give `b--   2   2` and `2.0000`. In step 9 the diagonal product is −3 × 2/3 = −2. If −3 counts as an exchange, the determinant is `2.0000`; if it does not, `-2.0000`.
+- **Emulator before:** `b     2   2`, `0.6667`; `b     2   2`, `-3.3333`. The emulator clears the LU form on every write.
+- **Measured:** `b--   2  2`, `2.0000`, `b--   2  2`, `-2.0000`
+- **Outcome:** fixed. It does not fit the reading in check 97's outcome. Step 8 matches the control. In step 10, −3 does not count as an exchange: the determinant is `-2.0000`, the bare product of the diagonal.
+
+  The SwissMicros Voyager Series User Manual, Appendix B ("Matrices in Extended DM15", by J. Fossy Weinzinger, p. 32), confirms where the record is kept: "How the rows are reordered is stored in the signs of the diagonal elements of the matrix. In a register (7 bytes - 14 nibbles) the sign is stored in a nibble as 0 for + or 9 for -. A nibble hold 4 bits - so in the sign is place for additional 3 bits. These remaining 3 bits are used to store the original row offset." It does not give the coding of sign and offset in the nibble.
+
+  No coding found so far fits checks 93, 95, 97 and 98 together. A negative number stored into B(1, 1) of a form with no exchange (check 98) behaves as an ordinary negative number, but −0.5 stored back into B(3, 3) (check 97) changes the determinant's sign, although column 3 made no exchange.
+
+#### 99. SST through two digit lines
+Check 72 found that SST on a digit line leaves digit entry open (the display shows `4`). This checks whether the next SST, on another digit line, goes on with the same number, as a running program does.
+1. Key in this program: `g P/R`, `f LBL 4`, `1`, `2`, `+`, `g RTN`, then `g P/R` again to leave P/R mode. Run, it adds 12 to Y.
+2. `5 ENTER`.
+3. `GTO 4`.
+4. Press `SST` four times. Write down the display after each.
+- **Question:** if the second SST goes on with the number, the displays are `5.0000`, `1`, `12`, `17.0000`, as when the program runs. If each SST ends the number, they are `5.0000`, `1`, `2`, `3.0000`.
+- **Emulator before:** `5.0000`, `1.0000`, `2.0000`, `3.0000`.
+- **Measured:** `5.0000`, `1`, `12`, `17.0000`
+- **Outcome:** fixed. The second SST goes on with the number, as a running program does.
 
 ## Not covered
 
