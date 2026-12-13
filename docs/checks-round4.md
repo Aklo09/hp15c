@@ -465,7 +465,7 @@ Steps 1 to 7 of check 92 again, from a Continuous Memory reset: B holds the LU f
 - **Question:** whether each diagonal element keeps the exchange of its own column. If so, step 8 shows `3.0000` (the exchange of column 1 is lost) and step 9 shows `-3.0000` (the last column has no exchange to lose).
 - **Emulator before:** `-4.9286` in both steps: the emulator clears the LU form on every write and takes the determinant of B's elements as they are.
 - **Measured:** `3.0000`; `3.0000`
-- **Outcome:** step 8 fixed; step 9 is the known limit of check 97. Step 8 fits the model of check 93: storing B(1, 1) back loses the exchange of column 1, and the determinant becomes `3.0000`. Step 9 does not: the last column made no exchange, so storing B(3, 3) back should leave `-3.0000`. The same `3.0000` would also come from step 9 run without rebuilding the LU form after step 8, so check 97 repeats step 9 on its own.
+- **Outcome:** fixed (see check 97). Step 8 fits the model of check 93: storing B(1, 1) back loses the exchange of column 1, and the determinant becomes `3.0000`. Step 9 does not: under that model the last column made no exchange, so storing B(3, 3) back should leave `-3.0000`. The same `3.0000` would also come from step 9 run without rebuilding the LU form after step 8, so check 97 repeats step 9 on its own.
 
 #### 96. A 1×1 LU form
 Checks 91 to 94 found that only a write to B(2, 2) clears the LU form. A 1×1 matrix has no B(2, 2).
@@ -488,12 +488,19 @@ Step 9 of check 95, on its own.
 - **Question:** whether storing back the last diagonal element, whose column made no row exchange, changes the determinant.
 - **Emulator before:** `-0.5000`, `b     3   3`, `-4.9286`.
 - **Measured:** `-0.5000`; `b--   3  3`; `3.0000` 
-- **Outcome:** differs; a known limit ([open-issues.md](open-issues.md)): the emulator keeps `-3.0000`. Storing B(3, 3) back keeps the LU form but changes the determinant to `3.0000`, so step 9 of check 95 was right. A record kept as the offset of the exchanged row in each diagonal element (check 93) does not explain this, since column 3 made no exchange. One reading explains checks 93, 95 and 97 together:
+- **Outcome:** fixed, from the original firmware (below). Storing B(3, 3) back keeps the LU form but changes the determinant to `3.0000`, so step 9 of check 95 was right. A record kept as the offset of the exchanged row in each diagonal element (check 93) does not explain this, since column 3 made no exchange. One reading explains checks 93, 95 and 97 together:
   - The record is kept in the 4 bits that hold an element's sign: 1 bit for the sign and 3 bits for the offset.
   - An ordinary number has 0 there when positive and 9 (binary 1001) when negative. Read as a record, 9 is a negative number with offset 1.
   - So storing a positive number into a diagonal element sets its offset to 0, and storing a negative one sets it to 1. B(1, 1) in checks 93 and 95 is positive and lost its exchange. B(3, 3) in check 97 is −0.5 and gained one, so the number of exchanges went from 2 to 3 and the sign of the determinant flipped.
 
   Check 98 tests this reading.
+
+  Check 98 ruled that reading out. The original HP-15C firmware, run in a microcode simulator (2026-12-13), reproduces checks 91 and 93–98 and shows the actual coding:
+  - Diagonal element (k, k) records p_k, the row (counted from 0) chosen as pivot in column k, in the sign nibble of its exponent, not of its mantissa.
+  - A number written into (k, k) sets p_k to 0. The LU mark is p_1 ≥ 1, so a write to B(2, 2) clears it.
+  - MATRIX 9 counts every column with p_k ≠ k as an exchange. 1/x and ÷ use every column's record but the last.
+
+  Here p_2 goes from 2 to 0, a third exchange, so the determinant changes sign.
 
 #### 98. A negative number stored on the diagonal of an LU form
 Check 97 suggests that a negative number stored into a diagonal element of an LU form counts as a row exchange, and a positive one does not. This uses a matrix whose LU form has no exchange: A with rows (3, 4) and (1, 2), whose LU form has 3 in B(1, 1) and determinant 2.
