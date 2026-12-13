@@ -77,6 +77,7 @@ assert_eq!(op.key_labels(), ["f", "LBL", ".", "2"]);
 
 - `Key::labels()` gives the labels printed on a key (`primary`, `gold`, `blue`, and the shared gold `bracket` over the four CLEAR keys), so a front end can draw the keyboard.
 - `Calculator::pending()` gives the instruction waiting for its argument, which the real calculator shows nowhere. Its `to_string()` writes it like an instruction's name, such as `STO + .` or `GTO CHS 01`.
+- `Calculator::hold(key)` and `release()` let a key go down and up at different times. While it is held the display shows what an HP-15C shows then: the 10 mantissa digits for `f CLEAR PREFIX`, the memory status for MEM, the program line for SST. A front end that keeps a key held for about 3 seconds calls `hold_timeout()`. `press` is a whole keystroke.
 - `Calculator::internal_errors()` counts the emulator's own invariant failures in a release build, so a front end can offer a bug report.
 
 ## Building

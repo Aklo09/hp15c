@@ -203,14 +203,37 @@ pub struct Calculator {
     program_mode: bool,
     show_memory: bool,
     show_imaginary: bool,
+    show_mantissa: bool,
     run: RunState,
     returns: ReturnStack,
     solver: Option<SolverRun>,
     integrator: Option<IntegratorRun>,
     digits: DigitCount,
     end_after_pause: bool,
+    /// The key held down by [`Calculator::hold`]. It is transient and not saved.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    held: Option<Held>,
     #[cfg_attr(feature = "serde", serde(skip))]
     internal_errors: InternalErrors,
+}
+
+/// A key held down by [`Calculator::hold`] and not yet released.
+#[derive(Clone, Debug, PartialEq)]
+struct Held {
+    /// The operation that waits for the release, with what the display shows meanwhile.
+    deferred: Option<Deferred>,
+}
+
+/// An operation that happens when its key comes up instead of when it goes down.
+#[derive(Clone, Debug, PartialEq)]
+struct Deferred {
+    op: Op,
+    /// What the display shows while the key is held, with the radix mark applied.
+    text: String,
+    /// Whether [`Calculator::hold_timeout`] cancels the operation.
+    cancellable: bool,
+    /// Whether the hold timed out: the display shows `null` and the release does nothing.
+    cancelled: bool,
 }
 
 /// The number of invariant fallbacks a [`Calculator`] has hit.
@@ -285,6 +308,7 @@ struct CalculatorRepr {
     program_mode: bool,
     show_memory: bool,
     show_imaginary: bool,
+    show_mantissa: bool,
     run: RunState,
     returns: ReturnStack,
     solver: Option<SolverRun>,
@@ -310,6 +334,11 @@ impl TryFrom<CalculatorRepr> for Calculator {
             return Err(
                 "the imaginary X display needs complex mode, Run mode and no MEM display"
                     .to_string(),
+            );
+        }
+        if v.show_mantissa && (v.program_mode || v.show_memory || v.show_imaginary) {
+            return Err(
+                "the mantissa display needs Run mode and no MEM or imaginary X display".to_string(),
             );
         }
         let (dd, pp) = (v.memory.highest(), v.program.registers());
@@ -379,12 +408,14 @@ impl TryFrom<CalculatorRepr> for Calculator {
             program_mode: v.program_mode,
             show_memory: v.show_memory,
             show_imaginary: v.show_imaginary,
+            show_mantissa: v.show_mantissa,
             run: v.run,
             returns: v.returns,
             solver: v.solver,
             integrator: v.integrator,
             digits: v.digits,
             end_after_pause: v.end_after_pause,
+            held: None,
             internal_errors: InternalErrors::default(),
         })
     }
@@ -496,7 +527,9 @@ impl Calculator {
     /// recorded as program lines instead of executed, and `←` deletes the current line
     /// instead of clearing the overflow flag. MEM shows the memory status until the next
     /// key, which then runs normally. In complex mode `f (i)` does the same with imaginary
-    /// X; outside complex mode it is Error 3, and in program mode it does nothing.
+    /// X; outside complex mode it is Error 3, and in program mode it does nothing. In Run
+    /// mode `f CLEAR PREFIX` does the same with the 10 digits of the mantissa of X
+    /// ([`Calculator::mantissa_digits`]).
     ///
     /// While a program is running or paused ([`Calculator::run_state`]), any key halts it
     /// and does nothing else.
@@ -504,19 +537,135 @@ impl Calculator {
     /// While an error is displayed, the next key only clears the error and is not
     /// executed. Errors in the executed operation show as `Error N` and leave the stack
     /// and registers unchanged.
+    ///
+    /// A key that is held down ([`Calculator::hold`]) comes up first, as by
+    /// [`Calculator::release`]. Use `press` for a whole keystroke, such as a typed
+    /// character, and [`Calculator::hold`] with [`Calculator::release`] for a key that
+    /// goes down and up at different times.
     pub fn press(&mut self, key: Key) {
-        self.counting_mut(|c| c.press_impl(key))
+        self.counting_mut(|c| {
+            c.release_impl();
+            c.key_down(key, false);
+        })
     }
 
-    fn press_impl(&mut self, key: Key) {
+    /// Puts a key down and leaves it there until [`Calculator::release`].
+    ///
+    /// Like an HP-15C key, it acts at once, exactly as [`Calculator::press`] does, except
+    /// in three cases in Run mode with no program running. There it only changes what
+    /// [`Calculator::display`] shows, and the action happens at the release:
+    ///
+    /// - `SST` shows the program line it will run, such as `001-42,21,11`, and runs it at
+    ///   the release (Owner's Handbook p. 83).
+    /// - The matrix letter A to E that completes a `STO` or `RCL` of an element (with or
+    ///   without `+ − × ÷`, and in USER mode) shows the matrix name and the element's row
+    ///   and column, such as `A  1,1`. The store or recall, and the USER mode advance of
+    ///   R0 and R1, happen at the release. If the element does not exist, or R0 or R1
+    ///   holds a descriptor, the key acts at once and the error shows.
+    /// - A matrix operation that stores into the result matrix (`+ − × ÷` and `1/x` with
+    ///   a descriptor, MATRIX 5, 6 and 9) shows the descriptor of the result matrix and
+    ///   happens at the release.
+    ///
+    /// The displays of MEM, `f (i)` and `f CLEAR PREFIX` last only while the key is held.
+    ///
+    /// A key held while another is held releases the other first. In program mode the
+    /// key acts as [`Calculator::press`] does, and a key that halts a running program
+    /// does nothing more.
+    ///
+    /// The calculator has no clock. A front end that sees a key held for about 3 seconds
+    /// calls [`Calculator::hold_timeout`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Calculator, Key};
+    ///
+    /// let mut calc = Calculator::new();
+    /// // 5 ENTER 4, then hold +: the sum shows before the key comes up.
+    /// calc.press_keys("5 ENTER 4").unwrap();
+    /// calc.hold(Key::Add);
+    /// assert_eq!(calc.display().text, "9.0000");
+    /// calc.release();
+    ///
+    /// // Holding f CLEAR PREFIX shows the 10 digits of X; the release restores the display.
+    /// calc.press_keys("f").unwrap();
+    /// calc.hold(Key::Backspace);
+    /// assert_eq!(calc.display().text, "9000000000");
+    /// calc.release();
+    /// assert_eq!(calc.display().text, "9.0000");
+    /// ```
+    pub fn hold(&mut self, key: Key) {
+        self.counting_mut(|c| {
+            c.release_impl();
+            c.key_down(key, true);
+        })
+    }
+
+    /// Lets go of the key put down by [`Calculator::hold`].
+    ///
+    /// Performs the action that was waiting for the release, unless
+    /// [`Calculator::hold_timeout`] cancelled it, and ends the displays that last only
+    /// while a key is held (MEM, `f (i)` and the mantissa). Does nothing when no key is
+    /// held.
+    pub fn release(&mut self) {
+        self.counting_mut(|c| c.release_impl())
+    }
+
+    /// Tells the calculator that the held key has been held for about 3 seconds.
+    ///
+    /// If the key is waiting to act on release and is a matrix element STO or RCL or a
+    /// matrix operation (see [`Calculator::hold`]), the display shows `null` and the
+    /// release does nothing. An HP-15C does this for the element of a USER-mode STO
+    /// (check 86 in `docs/checks-round4.md`); the other cases are inferred.
+    /// Nothing else changes: a held `SST` still runs on release, and MEM keeps showing
+    /// the memory status. Does nothing when no key is held.
+    ///
+    /// The calculator has no clock, so the front end measures the time.
+    pub fn hold_timeout(&mut self) {
+        if let Some(Held {
+            deferred: Some(d), ..
+        }) = &mut self.held
+            && d.cancellable
+        {
+            d.cancelled = true;
+        }
+    }
+
+    /// Whether a key is held down by [`Calculator::hold`] and not yet released.
+    pub fn is_held(&self) -> bool {
+        self.held.is_some()
+    }
+
+    fn release_impl(&mut self) {
+        let Some(held) = self.held.take() else {
+            return;
+        };
+        self.show_memory = false;
+        self.show_imaginary = false;
+        self.show_mantissa = false;
+        if let Some(d) = held.deferred
+            && !d.cancelled
+            && let Err(e) = self.press_op(d.op)
+        {
+            self.error = Some(e);
+        }
+    }
+
+    /// The key goes down. `hold` says whether it stays down, which defers an operation
+    /// that acts on release.
+    fn key_down(&mut self, key: Key, hold: bool) {
         if self.run != RunState::Stopped {
             // A key halts a running or paused program and is otherwise ignored.
             self.stop();
             self.parser.reset();
             return;
         }
+        if hold {
+            self.held = Some(Held { deferred: None });
+        }
         self.show_memory = false;
         self.show_imaginary = false;
+        self.show_mantissa = false;
         if key == Key::On {
             self.flags.set_overflow(false);
         }
@@ -532,10 +681,80 @@ impl Calculator {
             self.flags.set_overflow(false);
             return;
         }
-        if let Some(op) = self.parser.feed(key)
-            && let Err(e) = self.press_op(op)
-        {
+        let Some(op) = self.parser.feed(key) else {
+            return;
+        };
+        if hold && let Some(deferred) = self.defer(op) {
+            self.held = Some(Held {
+                deferred: Some(deferred),
+            });
+            return;
+        }
+        if let Err(e) = self.press_op(op) {
             self.error = Some(e);
+        }
+    }
+
+    /// What a held key shows and does on release, if `op` from the keyboard acts on
+    /// release: `SST`, the element of a matrix STO or RCL, a matrix operation that
+    /// stores into the result matrix. `None` when it acts at once.
+    fn defer(&self, op: Op) -> Option<Deferred> {
+        if self.program_mode {
+            return None;
+        }
+        let (text, cancellable) = match op {
+            Op::SingleStep => {
+                let line = self.program.current().max(1);
+                let shown = self.program.line(line)?;
+                let text = display::program_line_text(line, Some(shown));
+                (self.radix_mark.apply(text), false)
+            }
+            Op::Sto(reg @ RegArg::Matrix(_))
+            | Op::Rcl(reg @ RegArg::Matrix(_))
+            | Op::StoArith(_, reg @ RegArg::Matrix(_))
+            | Op::RclArith(_, reg @ RegArg::Matrix(_)) => (self.element_text(reg)?, true),
+            Op::StoUser(arg) | Op::RclUser(arg) if matches!(arg, ElementArg::Matrix(_)) => {
+                (self.element_text(arg.into())?, true)
+            }
+            op if self.writes_result_matrix(op) => (
+                self.format_impl(Value::Matrix(self.matrices.result())),
+                true,
+            ),
+            _ => return None,
+        };
+        Some(Deferred {
+            op,
+            text,
+            cancellable,
+            cancelled: false,
+        })
+    }
+
+    /// The display text of the element `reg` names at R0 and R1: the matrix name, the
+    /// row right-aligned in 3 cells, a comma and the column, such as `A  1,1`. `None`
+    /// if the element cannot be resolved.
+    fn element_text(&self, reg: RegArg) -> Option<String> {
+        let Ok(Place::Element {
+            matrix,
+            row,
+            column,
+        }) = self.resolve(reg)
+        else {
+            return None;
+        };
+        let text = format!("{}{row:>3},{column}", matrix.display_letter());
+        Some(self.radix_mark.apply(text))
+    }
+
+    /// Whether `op`, with the stack as it is, stores into the result matrix.
+    fn writes_result_matrix(&self, op: Op) -> bool {
+        let (x, y) = (self.stack.x_value(), self.stack.y_value());
+        let (x_matrix, y_matrix) = (x.as_matrix().is_some(), y.as_matrix().is_some());
+        match op {
+            Op::Arith(_) => x_matrix || y_matrix,
+            Op::Monadic(MonadicFn::Reciprocal) | Op::Matrix(MatrixFn::Determinant) => x_matrix,
+            Op::Matrix(MatrixFn::TransposeMultiply | MatrixFn::Residual) => x_matrix && y_matrix,
+            _ => false,
         }
     }
 
@@ -608,10 +827,18 @@ impl Calculator {
             format!("Error {}", e.number())
         } else if self.run == RunState::Running {
             "running".to_string()
+        } else if let Some(d) = self.held.as_ref().and_then(|h| h.deferred.as_ref()) {
+            if d.cancelled {
+                "null".to_string()
+            } else {
+                d.text.clone()
+            }
         } else if self.show_memory {
             self.memory_status_impl().to_string()
         } else if let Some(i) = self.stack.imaginary().filter(|_| self.show_imaginary) {
             self.format_impl(Value::Number(i.x()))
+        } else if self.show_mantissa {
+            self.mantissa_digits_impl()
         } else if self.program_mode {
             let line = self.program.current();
             mark.apply(display::program_line_text(line, self.program.current_op()))
@@ -1210,7 +1437,7 @@ impl Calculator {
                 }
                 None => self.stack.clear_x(),
             },
-            Op::ClearPrefix => {}
+            Op::ClearPrefix => self.show_mantissa = !self.program_mode,
             Op::Enter => self.stack.enter(),
             Op::Arith(a)
                 if self.stack.y_value().as_matrix().is_some()
@@ -2459,7 +2686,19 @@ mod tests {
         let mut value = plain.clone();
         value["show_imaginary"] = serde_json::Value::Bool(true);
         assert!(serde_json::from_value::<Calculator>(value).is_err());
-        assert!(serde_json::from_value::<Calculator>(plain).is_ok());
+        assert!(serde_json::from_value::<Calculator>(plain.clone()).is_ok());
+
+        // Showing the mantissa together with program mode, the MEM display or imaginary X.
+        for field in ["program_mode", "show_memory", "show_imaginary"] {
+            let mut value = plain.clone();
+            value["show_mantissa"] = serde_json::Value::Bool(true);
+            assert!(serde_json::from_value::<Calculator>(value.clone()).is_ok());
+            value[field] = serde_json::Value::Bool(true);
+            assert!(
+                serde_json::from_value::<Calculator>(value).is_err(),
+                "{field}"
+            );
+        }
 
         // Showing imaginary X together with program mode or the MEM display.
         for field in ["program_mode", "show_memory"] {
@@ -2747,7 +2986,7 @@ mod tests {
         let mut c = Calculator::new();
         c.counting_mut(|c| {
             let _ = None::<u8>.or_invariant(0);
-            c.press_impl(Key::ALL[0]);
+            c.key_down(Key::ALL[0], false);
             let _ = c.display_impl();
             let _ = c.memory_status_impl();
         });

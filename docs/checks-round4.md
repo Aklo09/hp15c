@@ -278,6 +278,35 @@ Check 72 again, to read the display after `R/S`.
 - **Measured:**
 - **Outcome:**
 
+#### 84. The 10 digits of a negative number
+Reported by the user on 2026-12-13, outside the planned checks.
+1. Key in a negative number, so X is negative.
+2. Hold `f CLEAR PREFIX` and read the display.
+- **Question:** whether the 10 digits shown while CLEAR PREFIX is held include the minus sign.
+- **Emulator before:** the 10 digits are not shown while the key is held (`Calculator::mantissa_digits` gives them without a sign, but neither the core's display nor the app shows them).
+- **Measured:** the digits only, without a sign.
+- **Outcome:** recorded for the held-key change. `mantissa_digits` already gives the digits without a sign.
+
+#### 85. Does an ordinary key act when pressed or when released?
+Reported by the user on 2026-12-13, outside the planned checks.
+1. `5 ENTER 4`.
+2. Press and hold `+`, and read the display before releasing it.
+- **Question:** whether an ordinary key acts on key-down or on release (issue #41).
+- **Emulator before:** no notion of a held key; `press` is a whole keystroke.
+- **Measured:** `9.0000` while `+` is still held, so `+` acts on key-down.
+- **Outcome:** recorded for issue #41.
+
+#### 86. The display while a matrix letter is held after a USER-mode STO
+Asked on 2026-12-13 for issue #41.
+1. `2 ENTER 3`, then `f DIM` and the `√x` key (A), to dimension A to 2×3.
+2. `f MATRIX 1` (f, CHS, 1).
+3. `f USER`.
+4. `7`, then `STO`, then press and hold the `√x` key (A).
+- **Question:** the exact text shown while the letter is held (Owner's Handbook p. 144).
+- **Emulator before:** no notion of a held key; `STO A` stores at once.
+- **Measured:** `A  1,1` (as typed by the user: A, two blanks, `1,1`). After about 3 seconds, still holding, the display shows `null`.
+- **Outcome:** recorded for issue #41.
+
 ## Not covered
 
 - The annuity program of the Advanced Functions Handbook (pp. 26–28) with i = 0: about 100 lines to key in.
