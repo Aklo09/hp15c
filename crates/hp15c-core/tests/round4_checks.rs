@@ -246,20 +246,107 @@ fn storing_b11_back_loses_the_row_exchange_in_a_2x2() {
     }
 }
 
-/// Check 95: in the 3 x 3 form, B(1, 1) back gives 3, check 97's B(3, 3) is a known limit.
+/// Check 95: in the 3 x 3 form, B(1, 1) stored back gives 3; check 97: B(3, 3) stored back
+/// keeps the form and also gives 3 (the rule is the original HP-15C firmware's, run in a
+/// microcode simulator, 2026-12-13).
 #[test]
-fn storing_b11_back_loses_the_row_exchange_in_a_3x3() {
+fn storing_a_diagonal_element_back_changes_the_determinant_in_a_3x3() {
     let mut c = lu_3x3();
     assert_display(&mut c, "RCL CHS ex", "b--   3   3");
     assert_display(&mut c, "1 STO 0 1 STO 1 RCL ex STO ex", "7.0000");
     c.press_keys(&format!("{RCL_B} {DET}")).unwrap();
     assert_eq!(c.display().text, "3.0000");
-    // Storing B(3, 3) back keeps both exchanges: the real calculator shows 3.0000
-    // (check 97), which is a known limit that this does not model.
     let mut c = lu_3x3();
     c.press_keys("3 STO 0 3 STO 1 RCL ex STO ex").unwrap();
-    c.press_keys(&format!("{RCL_B} {DET}")).unwrap();
-    assert_eq!(c.display().text, "-3.0000");
+    assert_display(&mut c, RCL_B, "b--   3   3");
+    assert_display(&mut c, DET, "3.0000");
+}
+
+/// The 3 x 3 inverse of the matrix whose LU factors are `lu` (L below the diagonal with a
+/// unit diagonal, U on and above it) after exchanging rows 1 and 2 of the identity, as
+/// 1/x does for a pivot record (0, 2, _).
+fn inverse_for_exchange_of_rows_1_and_2(lu: &[f64]) -> Vec<f64> {
+    let at = |i: usize, j: usize| lu[i * 3 + j];
+    let mut m = [[0.0; 3]; 3];
+    for (i, row) in m.iter_mut().enumerate() {
+        for (j, e) in row.iter_mut().enumerate() {
+            *e = (0..=i.min(j))
+                .map(|k| {
+                    if k == i {
+                        at(k, j)
+                    } else {
+                        at(i, k) * at(k, j)
+                    }
+                })
+                .sum();
+        }
+    }
+    // Gauss-Jordan on [m | P], P the identity with rows 1 and 2 exchanged.
+    let mut aug = [[0.0; 6]; 3];
+    for i in 0..3 {
+        aug[i][..3].copy_from_slice(&m[i]);
+    }
+    aug[0][3] = 1.0;
+    aug[1][5] = 1.0;
+    aug[2][4] = 1.0;
+    for col in 0..3 {
+        let pivot = (col..3)
+            .max_by(|&a, &b| aug[a][col].abs().total_cmp(&aug[b][col].abs()))
+            .unwrap();
+        aug.swap(col, pivot);
+        let d = aug[col][col];
+        aug[col].iter_mut().for_each(|e| *e /= d);
+        for r in 0..3 {
+            if r != col {
+                let f = aug[r][col];
+                let pivot_row = aug[col];
+                aug[r]
+                    .iter_mut()
+                    .zip(pivot_row)
+                    .for_each(|(e, p)| *e -= f * p);
+            }
+        }
+    }
+    aug.iter().flat_map(|row| row[3..].to_vec()).collect()
+}
+
+fn elements_of(c: &Calculator, name: MatrixName) -> Vec<f64> {
+    c.matrix(name)
+        .elements()
+        .iter()
+        .map(|e| e.to_f64())
+        .collect()
+}
+
+/// 1/x ignores the exchange of the last column: storing B(3, 3) back leaves the inverse as
+/// it was, while the determinant changes sign (rule of the firmware simulator).
+#[test]
+fn the_inverse_ignores_the_last_columns_exchange() {
+    let invert = "f EEX 10x RCL CHS ex 1/x";
+    let mut plain = lu_3x3();
+    plain.press_keys(invert).unwrap();
+    let mut stored = lu_3x3();
+    stored.press_keys("3 STO 0 3 STO 1 RCL ex STO ex").unwrap();
+    stored.press_keys(invert).unwrap();
+    assert_eq!(
+        stored.matrix(MatrixName::C).elements(),
+        plain.matrix(MatrixName::C).elements()
+    );
+}
+
+/// Storing B(1, 1) back sets the record of column 1 to 0, so 1/x exchanges only rows 1 and
+/// 2 (0-based), using the exchanges of every column but the last.
+#[test]
+fn the_inverse_uses_the_exchanges_that_are_left() {
+    let mut c = lu_3x3();
+    let before = elements_of(&c, MatrixName::B);
+    c.press_keys("1 STO 0 1 STO 1 RCL ex STO ex f EEX 10x RCL CHS ex 1/x")
+        .unwrap();
+    let expected = inverse_for_exchange_of_rows_1_and_2(&before);
+    let actual = elements_of(&c, MatrixName::C);
+    for (a, e) in actual.iter().zip(&expected) {
+        assert!((a - e).abs() < 1e-6, "{actual:?} against {expected:?}");
+    }
 }
 
 /// Check 98: −3 stored in B(1, 1) of a form without exchanges is an ordinary number.
@@ -296,14 +383,72 @@ fn a_1x1_matrix_is_never_an_lu_form() {
     assert!(!c.matrix(MatrixName::B).is_lu());
 }
 
-/// *Unverified*: a 0 stored on a diagonal element other than (2, 2) keeps the LU form and
-/// leaves a zero pivot, so 1/x and MATRIX 9 on it give Error 0 and 0.0000.
+/// A 0 stored on a diagonal element other than (2, 2) keeps the LU form and leaves a zero
+/// pivot, so 1/x on it gives Error 0 and MATRIX 9 gives 0.0000 (rule of the original HP-15C
+/// firmware, run in a microcode simulator, 2026-12-13). The result matrix is C, as the
+/// firmware leaves B partly changed after the error when it is B itself.
 #[test]
 fn a_zero_pivot_written_into_an_lu_form_is_error_0() {
     let mut c = lu_2x2();
+    c.press_keys("f EEX 10x").unwrap();
     assert_display(&mut c, "0 ENTER 1 ENTER 1 STO g ex", "0.0000");
-    assert!(c.matrix(MatrixName::B).is_lu());
-    assert_display(&mut c, "RCL CHS ex 1/x", "Error 0");
+    assert_display(&mut c, RCL_B, "b--   2   2");
+    assert_display(&mut c, "1/x", "Error 0");
     c.press_keys("ON").unwrap();
     assert_display(&mut c, "RCL CHS ex f CHS 9", "0.0000");
+}
+
+/// `B⁻¹·b` for the 3 x 3 LU factors `lu` (L below the diagonal with a unit diagonal, U on
+/// and above it), after exchanging rows `k` and `record[k]` of `b` for k = 0 and 1, by
+/// forward and back substitution.
+fn solve_with_record(lu: &[f64], record: [usize; 3], b: &[f64]) -> Vec<f64> {
+    let mut x = b.to_vec();
+    for (k, &p) in record.iter().enumerate().take(2) {
+        for c in 0..3 {
+            x.swap(k * 3 + c, p * 3 + c);
+        }
+    }
+    for c in 0..3 {
+        for i in 0..3 {
+            for k in 0..i {
+                x[i * 3 + c] -= lu[i * 3 + k] * x[k * 3 + c];
+            }
+        }
+        for i in (0..3).rev() {
+            for k in i + 1..3 {
+                x[i * 3 + c] -= lu[i * 3 + k] * x[k * 3 + c];
+            }
+            x[i * 3 + c] /= lu[i * 3 + i];
+        }
+    }
+    x
+}
+
+/// A ÷ B with B an LU form whose record changed by a write: the exchanges of every column
+/// but the last, from the record [0, 2, 2] (B(1, 1) stored back).
+#[test]
+fn division_uses_the_record_a_write_left() {
+    let mut c = lu_3x3();
+    let lu = elements_of(&c, MatrixName::B);
+    c.press_keys("1 STO 0 1 STO 1 RCL ex STO ex").unwrap();
+    c.press_keys("f EEX 10x RCL CHS sqrt RCL CHS ex /").unwrap();
+    let a = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 10.0];
+    let expected = solve_with_record(&lu, [0, 2, 2], &a);
+    let actual = elements_of(&c, MatrixName::C);
+    for (x, e) in actual.iter().zip(&expected) {
+        assert!((x - e).abs() < 1e-6, "{actual:?} against {expected:?}");
+    }
+}
+
+/// A zero pivot written into the LU form of check 92 (rule of the firmware simulator,
+/// 2026-12-13): A ÷ B gives Error 0 with B(1, 1) = 0, and MATRIX 9 gives -18.0000 with
+/// 3 stored into B(3, 3).
+#[test]
+fn division_by_an_lu_form_with_a_zero_pivot_is_error_0() {
+    let mut c = lu_3x3();
+    c.press_keys("0 ENTER 1 ENTER 1 STO g ex").unwrap();
+    assert_display(&mut c, "f EEX 10x RCL CHS sqrt RCL CHS ex /", "Error 0");
+    let mut c = lu_3x3();
+    c.press_keys("3 ENTER 3 ENTER 3 STO g ex").unwrap();
+    assert_display(&mut c, &format!("{RCL_B} {DET}"), "-18.0000");
 }

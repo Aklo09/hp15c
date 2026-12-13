@@ -164,22 +164,32 @@ impl From<MatrixName> for Value {
 /// flag is shown as two dashes after the name in the display of its descriptor. MATRIX 9
 /// (determinant), ÷ with a matrix in X and the matrix operations that store their result
 /// in an LU form set it (Owner's Handbook p. 148); DIM and storing a number in every
-/// element clear it. Storing a single element clears it only for element (2, 2), see
-/// [`Matrix::set`]. Only a square matrix of at least 2 × 2 can have it: a 1 × 1 result is
+/// element clear it. Storing a single element clears it only for element (2, 2); see the
+/// pivot record below. Only a square matrix of at least 2 × 2 can have it: a 1 × 1 result is
 /// an ordinary matrix (check 96 in `docs/checks-round4.md`).
 ///
-/// A matrix in LU form also carries the pivot record of its decomposition: entry `j` is
-/// the row that was exchanged with row `j` when column `j` was reduced (`j` itself if
-/// none). The real calculator hides this in a coded form; here it is a separate list,
-/// empty while the flag is clear. It is set and cleared together with the flag and
-/// copied with the matrix.
+/// A matrix in LU form also carries the pivot record of its decomposition. Entries are
+/// counted from 0, rows and columns of elements from 1: entry `j` is the row (from 0)
+/// chosen as pivot in column `j` (`j` itself if none), so that rows `j` and entry `j`
+/// were exchanged. The real calculator hides entry `j` in the sign nibble of diagonal
+/// element (`j` + 1, `j` + 1); here it is a separate list, empty while the flag is
+/// clear. It is set and cleared together with the flag and copied with the matrix.
+///
+/// Writing any number to diagonal element (`j` + 1, `j` + 1) sets entry `j` to 0,
+/// whatever the value; writes to other elements change only the value. The matrix is an
+/// LU form while entry 1 is at least 1, so a write to element (2, 2) clears the flag and
+/// the record. This follows the original HP-15C firmware, run in a microcode simulator
+/// (2026-12-13), which reproduces the readings of the real calculator in checks 91 and
+/// 93 to 98 of `docs/checks-round4.md`. Checks 76, 90 and 92 measured on the real
+/// calculator which writes keep the flag, and check 60 in `docs/checks-round3.md` wrote
+/// to (2, 2).
 ///
 /// With the `serde` feature, deserializing fails if the number of elements is not rows
 /// times columns, if only one of rows and columns is 0, if there are more than
 /// 64 elements, if the LU flag is set on a matrix that is not square or is 1 × 1, or if
 /// the pivot record is not empty without the flag and a valid record (one entry per row,
-/// entry `j` from `j` to the last row) with it. A missing pivot record loads as an empty
-/// one.
+/// entries from 0 to the last row, entry 1 at least 1) with it. A missing pivot record
+/// loads as an empty one.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "MatrixRepr"))]
@@ -233,10 +243,8 @@ impl TryFrom<MatrixRepr> for Matrix {
         }
         if v.lu {
             let valid = v.pivots.len() == v.rows
-                && v.pivots
-                    .iter()
-                    .enumerate()
-                    .all(|(j, &p)| (j..v.rows).contains(&p));
+                && v.pivots.iter().all(|&p| p < v.rows)
+                && v.pivots.get(1).is_some_and(|&p| p >= 1);
             if !valid {
                 return Err(format!(
                     "{:?} is not a pivot record for a {} × {} matrix in LU form",
@@ -287,8 +295,9 @@ impl Matrix {
         &self.elements
     }
 
-    /// The pivot record of the LU decomposition: entry `j` is the row exchanged with row
-    /// `j` while column `j` was reduced. Empty unless [`Matrix::is_lu`].
+    /// The pivot record of the LU decomposition: entry `j` is the row chosen as pivot in
+    /// column `j` and exchanged with row `j`, counted from 0; a write to diagonal element
+    /// (`j` + 1, `j` + 1) sets it to 0. Empty unless [`Matrix::is_lu`].
     pub fn pivots(&self) -> &[usize] {
         &self.pivots
     }
@@ -311,17 +320,16 @@ impl Matrix {
     /// row exchanges coded in them:
     ///
     /// - A write to element (2, 2) clears the LU flag and the pivot record.
-    /// - A write to another diagonal element (k, k) keeps the flag but drops the row
-    ///   exchange of column k: entry k − 1 of the pivot record becomes k − 1.
+    /// - A write to another diagonal element (k, k) keeps the flag and sets entry k − 1
+    ///   of the pivot record to 0, whatever the value (so `0` there makes a zero pivot).
     /// - A write to any other element changes only the value.
     ///
-    /// This holds for every kind of write, with the value already there or another one
-    /// (measured on an original HP-15C, 2026-12-13, checks 76 and 90 to 98 in
-    /// `docs/checks-round4.md`; check 60 in `docs/checks-round3.md`, where `STO g` cleared
-    /// the flag, wrote to (2, 2)). The real calculator codes the exchanges in the diagonal
-    /// elements, which this does not model: storing −0.5 in (3, 3) of the 3 × 3 form of
-    /// check 92 keeps the flag and flips the real determinant's sign (check 97), but not
-    /// here.
+    /// This holds for every kind of write, with the value already there or another one.
+    /// The rule is that of the original HP-15C firmware, run in a microcode simulator
+    /// (2026-12-13), which reproduces the real calculator's readings in checks 91 and 93
+    /// to 98 of `docs/checks-round4.md`. Checks 76, 90 and 92 measured on the real
+    /// calculator which writes keep the flag; check 60 in `docs/checks-round3.md` wrote to
+    /// (2, 2).
     fn set(&mut self, row: usize, column: usize, value: Real) -> bool {
         if row == 0 || column == 0 || row > self.rows || column > self.cols {
             return false;
@@ -334,7 +342,7 @@ impl Matrix {
                         self.lu = false;
                         self.pivots.clear();
                     } else if let Some(pivot) = self.pivots.get_mut(row - 1) {
-                        *pivot = row - 1;
+                        *pivot = 0;
                     }
                 }
                 true
@@ -666,13 +674,13 @@ mod tests {
     }
 
     #[test]
-    fn a_write_to_the_diagonal_of_a_3x3_drops_that_columns_exchange() {
-        // Checks 92 and 94 to 95 in docs/checks-round4.md: (2, 2) clears the form, every
-        // other element keeps it, and (1, 1) loses the exchange of column 1.
+    fn a_write_to_the_diagonal_of_a_3x3_sets_that_entry_to_0() {
+        // Checks 92 and 94 to 98 in docs/checks-round4.md: (2, 2) clears the form, every
+        // other element keeps it, and a diagonal write sets its pivot entry to 0.
         let mut m = Matrices::default();
         let nine: Vec<_> = (1..=9).map(n).collect();
         m.replace(MatrixName::A, 3, 3, nine, vec![2, 2, 2]);
-        for (row, column) in [(1, 2), (1, 3), (2, 1), (2, 3), (3, 1), (3, 2), (3, 3)] {
+        for (row, column) in [(1, 2), (1, 3), (2, 1), (2, 3), (3, 1), (3, 2)] {
             let mut stored = m.clone();
             stored.set_element(MatrixName::A, row, column, n(0));
             assert!(stored.get(MatrixName::A).is_lu(), "({row}, {column})");
@@ -681,6 +689,9 @@ mod tests {
         let mut stored = m.clone();
         stored.set_element(MatrixName::A, 1, 1, n(0));
         assert_eq!(stored.get(MatrixName::A).pivots(), [0, 2, 2]);
+        let mut stored = m.clone();
+        stored.set_element(MatrixName::A, 3, 3, n(5));
+        assert_eq!(stored.get(MatrixName::A).pivots(), [2, 2, 0]);
         let mut stored = m.clone();
         stored.set_element(MatrixName::A, 2, 2, n(0));
         assert!(!stored.get(MatrixName::A).is_lu());
@@ -718,15 +729,16 @@ mod tests {
             value["matrices"][0]["lu"] = lu.into();
             serde_json::from_value::<Matrices>(value)
         };
-        // Valid records for 2 × 2: entry j from j to 1.
+        // Valid records for 2 × 2: any row for each entry, entry 1 at least 1.
         assert!(with_pivots(serde_json::json!([0, 1]), true).is_ok());
         assert!(with_pivots(serde_json::json!([1, 1]), true).is_ok());
-        // Wrong length, entry out of range, entry below its own row.
+        // Wrong length, entry out of range, entry 1 below 1.
         assert!(with_pivots(serde_json::json!([]), true).is_err());
         assert!(with_pivots(serde_json::json!([0]), true).is_err());
         assert!(with_pivots(serde_json::json!([0, 1, 1]), true).is_err());
         assert!(with_pivots(serde_json::json!([2, 1]), true).is_err());
         assert!(with_pivots(serde_json::json!([0, 0]), true).is_err());
+        assert!(with_pivots(serde_json::json!([1, 0]), true).is_err());
         // A saved matrix without the field loads when it is not in LU form.
         let without_field = |lu: bool| {
             let mut value = json.clone();
