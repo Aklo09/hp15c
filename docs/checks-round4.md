@@ -172,7 +172,12 @@ Each part below writes B(1, 1) and then looks at the descriptor. Before each par
 13. `f USER`, `3 STO B`, `f USER` (a USER-mode STO, which also moves R1 on). Then `RCL MATRIX B`, `RCL 0`, `RCL 1`, writing down the display after each.
 - **Question:** whether each write clears the LU form, shown as `b` without the two dashes.
 - **Emulator before:** `b     2   2` in each of steps 9 to 13; then `1.0000`, `2.0000`.
-- **Measured:**
+- **Measured:** 
+  9:  `b--   2  2`
+  10: `b--   2  2`
+  11: `b--   2  2`
+  12: `b--   2  2`
+  13: `b--   2  2`, `1.0000`, `2.0000`
 - **Outcome:**
 
 #### 77. More 0×0 operations
@@ -180,18 +185,18 @@ Checks 56 and 68 found that a 0×0 matrix works as an empty matrix. After the re
 
 | Keys | Emulator before | Measured |
 |---|---|---|
-| `RCL MATRIX B`, `ENTER`, `f MATRIX 5` | `C     0   0` | |
-| `RCL MATRIX B`, `ENTER`, `ENTER`, `f MATRIX 6` | `C     0   0` | |
-| `RCL MATRIX B`, `f Py,x` | `b     0   0` | |
-| `RCL MATRIX B`, `g Cy,x` | `b     0   0` | |
-| `RCL MATRIX B`, `f MATRIX 2` | `b     0   0` | |
-| `RCL MATRIX B`, `f MATRIX 3` | `b     0   0` | |
-| `RCL MATRIX B`, `CHS` | `b     0   0` | |
-| `RCL MATRIX B`, `5`, `÷` | `C     0   0` | |
-| `5`, `RCL MATRIX B`, `÷` | `C     0   0` | |
-| `5`, `RCL MATRIX B`, `×` | `C     0   0` | |
-| `RCL MATRIX B`, `3`, `−` | `C     0   0` | |
-| `3`, `RCL MATRIX B`, `−` | `C     0   0` | |
+| `RCL MATRIX B`, `ENTER`, `f MATRIX 5`          | `C     0   0` | `C     0   0` |
+| `RCL MATRIX B`, `ENTER`, `ENTER`, `f MATRIX 6` | `C     0   0` | `C     0   0` |
+| `RCL MATRIX B`, `f Py,x`                       | `b     0   0` | `b     0   0` |
+| `RCL MATRIX B`, `g Cy,x`                       | `b     0   0` | `b     0   0` |
+| `RCL MATRIX B`, `f MATRIX 2`                   | `b     0   0` | `b     0   0` |
+| `RCL MATRIX B`, `f MATRIX 3`                   | `b     0   0` | `b     0   0` |
+| `RCL MATRIX B`, `CHS`                          | `b     0   0` | `b     0   0` |
+| `RCL MATRIX B`, `5`, `÷`                       | `C     0   0` | `C     0   0` |
+| `5`, `RCL MATRIX B`, `÷`                       | `C     0   0` | `C     0   0` |
+| `5`, `RCL MATRIX B`, `×`                       | `C     0   0` | `C     0   0` |
+| `RCL MATRIX B`, `3`, `−`                       | `C     0   0` | `C     0   0` |
+| `3`, `RCL MATRIX B`, `−`                       | `C     0   0` | `C     0   0` |
 
 - **Question:** whether the operations checks 56 and 68 did not try also treat a 0×0 matrix as empty.
 - **Outcome:**
@@ -206,7 +211,7 @@ Checks 56 and 68 found that a 0×0 matrix works as an empty matrix. After the re
 7. `RCL 0`, then `RCL 1`. Write down the display after each.
 - **Question:** check 53 found that a USER-mode `STO (i)` with a number in I stores into R5 and leaves R0 and R1 alone. This checks RCL.
 - **Emulator before:** `7.0000`, `1.0000`, `1.0000`.
-- **Measured:**
+- **Measured:** `7.0000`, `1.0000`, `1.0000`
 - **Outcome:**
 
 #### 79. `STO g (i)` and `RCL g (i)` with a descriptor in I
@@ -220,7 +225,7 @@ Then each of these, pressing `←` after each:
 5. `1 ENTER`, `RCL MATRIX A`, `RCL g (i)` (the descriptor is the column). Write down the display.
 - **Question:** check 54 found that with a number in I these accept descriptors. With a descriptor in I they act on matrix A, where a descriptor cannot be an element, a row or a column.
 - **Emulator before:** `Error 1` each time.
-- **Measured:**
+- **Measured:** `Error 1` each time
 - **Outcome:**
 
 ## Complex mode
@@ -230,7 +235,7 @@ Then each of these, pressing `←` after each:
 2. `0`, then `1/x`. Write down the display. Press `←`.
 3. `1 ENTER 0 ÷`. Write down the display.
 - **Emulator before:** `Error 0`, `Error 0`.
-- **Measured:**
+- **Measured:**`Error 0`, `Error 0`
 - **Outcome:**
 
 #### 81. ŷ,r in Complex mode
@@ -242,7 +247,7 @@ Then each of these, pressing `←` after each:
 6. `R↓`. Write down X and its imaginary part (this was Z).
 - **Question:** ŷ,r puts two results on the stack. The emulator lifts the imaginary stack once and zeroes the imaginary parts of X and Y, so the 9i of Y moves up to Z.
 - **Emulator before:** `4.3333` with imaginary `0.0000`; `1.0000` with imaginary `0.0000`; `0.0000` with imaginary `9.0000`.
-- **Measured:**
+- **Measured:** `4.3333`, `0.0000`; `1.0000`, `0.0000`; `0.0000`, `9.0000`
 - **Outcome:**
 
 ## Follow-ups
@@ -252,16 +257,16 @@ Steps 3 to 6 of check 69 again, from a Continuous Memory reset. Press each key i
 
 | Key | Emulator before | Measured |
 |---|---|---|
-| `0` | `0` | |
-| `0` | `0` | |
-| `EEX` | `1       00` | |
-| `5` | `1       05` | |
-| `ENTER` | `100,000.0000` | |
-| `0` | `0` | |
-| `CHS` | `-0` | |
-| `EEX` | `-1       00` | |
-| `5` | `-1       05` | |
-| `ENTER` | `-100,000.0000` | |
+| `0`     | `0`             | `0` |
+| `0`     | `0`             | `00` |
+| `EEX`   | `1       00`    | `1       00` |
+| `5`     | `1       05`    | `1       05` |
+| `ENTER` | `100,000.0000`  | `100,000.0000` |
+| `0`     | `0`             | `0` |
+| `CHS`   | `-0`            | `0` |
+| `EEX`   | `-1       00`   | `1       00` |
+| `5`     | `-1       05`   | `1       05` |
+| `ENTER` | `-100,000.0000` | `100,000.0000` |
 
 - **Question:** check 69 found that `0 CHS EEX` shows `1       00`, without the minus sign. Its readings after the two ENTERs were `1       00`, which ENTER cannot show, because it ends the entry and shows the number as `100,000.0000` does.
 - **Outcome:**
@@ -275,7 +280,7 @@ Check 72 again, to read the display after `R/S`.
 5. `R/S`. Write down the display.
 - **Question:** which root SOLVE finds when R/S takes over from SST partway through the search.
 - **Emulator before:** `2.0000`.
-- **Measured:**
+- **Measured:** `2.0000`
 - **Outcome:**
 
 #### 84. The 10 digits of a negative number
