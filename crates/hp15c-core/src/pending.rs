@@ -18,6 +18,8 @@ use crate::op::{ArithOp, FormatKind};
 /// The `dot` fields tell whether `.` was typed, so the next digit is a register or
 /// label `.0` to `.9`.
 ///
+/// Its `Display` writes it as the calculator's symbols, such as `STO + .` or `HYP⁻¹`.
+///
 /// The enum may grow, so match it with a wildcard arm.
 ///
 /// # Examples

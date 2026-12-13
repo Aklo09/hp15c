@@ -1,4 +1,5 @@
 //! The readable forms of an [`Op`]: its name, the keys that type it and their labels.
+//! Also the name of a [`Pending`] instruction, from the same tables.
 
 use crate::invariant::Invariant;
 use crate::keys::Key;
@@ -8,6 +9,7 @@ use crate::op::{
     AngleMode, ArithOp, DyadicFn, ElementArg, FlagArg, FormatKind, Label, MatrixFn, MonadicFn, Op,
     RegArg, StatFn, Target, Test,
 };
+use crate::pending::Pending;
 use std::fmt;
 
 impl fmt::Display for Op {
@@ -123,6 +125,77 @@ fn name(op: Op) -> String {
         Op::MakeComplex => "I".into(),
         Op::SwapReIm => "Re⇄Im".into(),
         Op::ShowImaginary => "(i)".into(),
+    }
+}
+
+impl fmt::Display for Pending {
+    /// Writes the instruction and the argument keys typed so far, in the same symbols
+    /// as [`Op`]'s `Display`, such as `STO`, `STO + .`, `RCL g`, `HYP⁻¹`, `GTO CHS 01`
+    /// or `∫`.
+    ///
+    /// The name is the start of the name of the instruction its argument completes:
+    /// `STO + .` becomes `STO + .3`, and `GTO CHS 01` becomes `GTO CHS 012`. Like
+    /// [`Op`]'s, it never says how the instruction was keyed in, so `f GTO` and the
+    /// `GTO f` of a `GTO f SIN` are both shown by what they wait for (`HYP`, `DIM`).
+    ///
+    /// ```
+    /// use hp15c_core::Calculator;
+    ///
+    /// let mut calc = Calculator::new();
+    /// calc.press_keys("STO + .").unwrap();
+    /// assert_eq!(calc.pending().unwrap().to_string(), "STO + .");
+    /// ```
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&pending_name(*self))
+    }
+}
+
+fn pending_name(p: Pending) -> String {
+    /// `name`, then ` .` when a `.` was typed.
+    fn dotted(name: &str, dot: bool) -> String {
+        if dot {
+            format!("{name} .")
+        } else {
+            name.to_owned()
+        }
+    }
+    /// `name`, then the operator typed, then ` .` when a `.` was typed.
+    fn memory(name: &str, op: Option<ArithOp>, dot: bool) -> String {
+        match op {
+            Some(a) => dotted(&format!("{name} {}", arith(a)), dot),
+            None => dotted(name, dot),
+        }
+    }
+    match p {
+        Pending::Store { arith, dot } => memory("STO", arith, dot),
+        Pending::Recall { arith, dot } => memory("RCL", arith, dot),
+        Pending::StoreRowCol => "STO g".into(),
+        Pending::RecallRowCol => "RCL g".into(),
+        Pending::StoreMatrix => "STO MATRIX".into(),
+        Pending::RecallMatrix => "RCL MATRIX".into(),
+        Pending::Dim => "DIM".into(),
+        Pending::RecallDim => "RCL DIM".into(),
+        Pending::Matrix => "MATRIX".into(),
+        Pending::Result => "RESULT".into(),
+        Pending::Hyp => "HYP".into(),
+        Pending::HypInverse => "HYP⁻¹".into(),
+        Pending::Notation(kind) => format_kind(kind).into(),
+        Pending::Goto { dot } => dotted("GTO", dot),
+        Pending::Gosub { dot } => dotted("GSB", dot),
+        Pending::GotoLine { digits: 0, .. } => "GTO CHS".into(),
+        Pending::GotoLine { digits, value } => {
+            format!("GTO CHS {value:0width$}", width = usize::from(digits))
+        }
+        Pending::Label { dot } => dotted("LBL", dot),
+        Pending::Solve { dot } => dotted("SOLVE", dot),
+        Pending::Integrate { dot } => dotted("∫", dot),
+        Pending::Test => "TEST".into(),
+        Pending::SetFlag => "SF".into(),
+        Pending::ClearFlag => "CF".into(),
+        Pending::IsFlagSet => "F?".into(),
+        Pending::Exchange { dot } => dotted("x⇄", dot),
+        Pending::Dse { dot } => dotted("DSE", dot),
+        Pending::Isg { dot } => dotted("ISG", dot),
     }
 }
 
@@ -705,6 +778,99 @@ mod tests {
             ops.extend(op);
         }
         (ops, clean && parser.is_idle())
+    }
+
+    /// For every instruction left waiting by up to 4 keys, and every key that then
+    /// completes it, the instruction's name starts with the waiting one's name. A "User"
+    /// form is compared without its `USER`.
+    #[test]
+    fn pending_names_start_the_names_they_complete() {
+        fn walk(parser: &Parser, depth: usize, checked: &mut usize) {
+            for key in Key::ALL {
+                if key == Key::On {
+                    continue;
+                }
+                let mut next = parser.clone();
+                let (op, cancelled) = next.feed_checked(key);
+                if cancelled {
+                    continue;
+                }
+                match (parser.pending(), op) {
+                    (Some(pending), Some(op)) => {
+                        let name = op.to_string();
+                        let name = name.strip_prefix("USER ").unwrap_or(&name);
+                        assert!(
+                            name.starts_with(&pending.to_string()),
+                            "{pending:?} named {pending}, completed by {key:?} as {name}"
+                        );
+                        *checked += 1;
+                    }
+                    (_, None) if depth < 4 && !next.is_idle() => walk(&next, depth + 1, checked),
+                    _ => {}
+                }
+            }
+        }
+        let mut checked = 0;
+        for user in [false, true] {
+            let mut parser = Parser::default();
+            if user {
+                parser.toggle_user();
+            }
+            walk(&parser, 1, &mut checked);
+        }
+        assert!(checked > 1000, "only {checked} completions");
+    }
+
+    #[test]
+    fn pending_names() {
+        let table = [
+            ("STO", "STO"),
+            ("STO + .", "STO + ."),
+            ("STO -", "STO −"),
+            ("RCL / .", "RCL ÷ ."),
+            ("RCL .", "RCL ."),
+            ("STO f", "STO"),
+            ("STO g", "STO g"),
+            ("RCL g", "RCL g"),
+            ("STO CHS", "STO MATRIX"),
+            ("RCL CHS", "RCL MATRIX"),
+            ("f SIN", "DIM"),
+            ("GTO f SIN", "DIM"),
+            ("RCL SIN", "RCL DIM"),
+            ("f CHS", "MATRIX"),
+            ("f EEX", "RESULT"),
+            ("f GTO", "HYP"),
+            ("g GTO", "HYP⁻¹"),
+            ("f 7", "FIX"),
+            ("f 8", "SCI"),
+            ("f 9", "ENG"),
+            ("GTO", "GTO"),
+            ("GTO .", "GTO ."),
+            ("GSB .", "GSB ."),
+            ("GTO CHS", "GTO CHS"),
+            ("GTO CHS 0", "GTO CHS 0"),
+            ("GTO CHS 0 1", "GTO CHS 01"),
+            ("GTO CHS 1 2", "GTO CHS 12"),
+            ("f SST", "LBL"),
+            ("f SST .", "LBL ."),
+            ("f /", "SOLVE"),
+            ("f * .", "∫ ."),
+            ("g -", "TEST"),
+            ("g 4", "SF"),
+            ("g 5", "CF"),
+            ("g 6", "F?"),
+            ("f 4", "x⇄"),
+            ("f 5 .", "DSE ."),
+            ("f 6", "ISG"),
+        ];
+        for (keys, name) in table {
+            let mut parser = Parser::default();
+            for key in keys.split_whitespace() {
+                parser.feed_checked(Key::from_mnemonic(key).unwrap());
+            }
+            let pending = parser.pending().unwrap();
+            assert_eq!(pending.to_string(), name, "{keys}");
+        }
     }
 
     #[test]
