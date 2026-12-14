@@ -862,11 +862,11 @@ mod tests {
         c.press_keys("GSB 1").unwrap();
         // The GSB on the last line pushes a return line past the end; it never returns.
         while c.step(100) != RunState::Stopped {
-            if c.display().text == "Error 5" {
+            if c.display().text == " Error  5" {
                 break;
             }
         }
-        assert_eq!(c.display().text, "Error 5");
+        assert_eq!(c.display().text, " Error  5");
     }
 
     #[test]
@@ -971,7 +971,7 @@ mod tests {
         while c.step(100) != RunState::Stopped {}
         let pending = c.returns.clone();
         c.press_keys("GTO 5").unwrap();
-        assert_eq!(c.display().text, "Error 4");
+        assert_eq!(c.display().text, " Error  4");
         assert_eq!(c.returns, pending);
     }
 
@@ -1005,7 +1005,7 @@ mod tests {
         c.press_keys("f sqrt").unwrap();
         while c.step(100) != RunState::Stopped {}
         // 1/0 at the first evaluation.
-        assert_eq!(c.display().text, "Error 0");
+        assert_eq!(c.display().text, " Error  0");
         assert!(c.solver.is_some());
         assert_eq!(c.returns.entries(), &[Return::Line(6), Return::Solver]);
         c.press_keys("ENTER").unwrap();
@@ -1018,7 +1018,7 @@ mod tests {
         // From the keyboard.
         c.press_keys("0 ENTER 1 f / 1").unwrap();
         while c.step(100) != RunState::Stopped {}
-        assert_eq!(c.display().text, "Error 0");
+        assert_eq!(c.display().text, " Error  0");
         assert!(c.solver.is_some());
         assert_eq!(c.returns.entries(), &[Return::Solver]);
     }
@@ -1031,7 +1031,7 @@ mod tests {
         let mut c = with_program("f SST 0 sqrt 2 - g GSB");
         c.press_keys("1 CHS ENTER 9 f / 0").unwrap();
         while c.step(100) != RunState::Stopped {}
-        assert_eq!(c.display().text, "Error 0");
+        assert_eq!(c.display().text, " Error  0");
         assert_eq!(c.current_line(), 2);
         c.press_keys("BSP 1 R/S").unwrap();
         while c.step(100) != RunState::Stopped {}
@@ -1047,7 +1047,7 @@ mod tests {
         let mut c = with_program("f SST 0 RCL COS g GSB");
         c.press_keys("7 0 STO TAN 0 ENTER 1 f * 0").unwrap();
         while c.step(100) != RunState::Stopped {}
-        assert_eq!(c.display().text, "Error 3");
+        assert_eq!(c.display().text, " Error  3");
         assert_eq!(c.current_line(), 2);
         assert!(c.integrator.is_some());
         assert_eq!(c.returns.entries(), &[Return::Integrator]);
@@ -1083,7 +1083,7 @@ mod tests {
         let free = c.memory_status().uncommitted_registers;
         c.press_keys("f sqrt").unwrap();
         while c.step(100) != RunState::Stopped {}
-        assert_eq!(c.display().text, "Error 1");
+        assert_eq!(c.display().text, " Error  1");
         // The program stops at the RTN (the automatic one after the last line).
         assert!(c.solver.is_none());
         assert_eq!(c.returns, ReturnStack::default());
@@ -1092,7 +1092,7 @@ mod tests {
         // From the keyboard too.
         c.press_keys("0 ENTER 1 f / 1").unwrap();
         while c.step(100) != RunState::Stopped {}
-        assert_eq!(c.display().text, "Error 1");
+        assert_eq!(c.display().text, " Error  1");
         assert!(c.solver.is_none());
         assert_eq!(c.returns, ReturnStack::default());
     }
@@ -1223,7 +1223,7 @@ mod tests {
                 while c.step(100) != RunState::Stopped {}
                 // ∫ in ∫ and SOLVE in SOLVE are Error 7, the others Error 0; either way
                 // the SOLVE or ∫ stay and their markers with them.
-                assert!(c.display().text.starts_with("Error"), "{keys}, {start}");
+                assert!(c.display().text.starts_with(" Error"), "{keys}, {start}");
                 assert!(c.solver.is_some() || c.integrator.is_some());
                 assert!(!c.returns.entries().is_empty(), "{keys}, {start}");
                 assert!(c.iteration_registers() >= 5);
@@ -1242,7 +1242,7 @@ mod tests {
         c.press_keys("2 ENTER 2 f SIN sqrt 0 ENTER 1 f * 1")
             .unwrap();
         while c.step(100) != RunState::Stopped {}
-        assert_eq!(c.display().text, "Error 1");
+        assert_eq!(c.display().text, " Error  1");
         assert!(c.integrator.is_none());
         assert_eq!(c.returns, ReturnStack::default());
     }

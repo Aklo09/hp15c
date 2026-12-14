@@ -98,11 +98,18 @@ pub fn run_to_stop(calc: &mut Calculator) {
 /// (`"44,40, 1"`, `"43 32"`, `"42,21,.2"`), cell by cell: the line number and `mark`, then
 /// the keycodes right-aligned in 6 of the 10 digit cells. A `.n` field is a blank cell
 /// with the point, then `n` (in a two-field line the joining blank is that cell); points
-/// and commas take no cell.
+/// and commas take no cell. A two-field line that ends in one digit (`"44  1"`) shows
+/// one blank between its fields (`44 1`), as the firmware does (measured on the HP-15C
+/// ROM in a simulator, 2026-12-14).
 pub fn shown_line(line: usize, mark: char, listing: &str) -> String {
+    let listing = match listing.as_bytes() {
+        [a, b, b' ', b' ', d] if a.is_ascii_digit() && b.is_ascii_digit() && d.is_ascii_digit() => {
+            format!("{}{} {}", *a as char, *b as char, *d as char)
+        }
+        _ => listing.to_string(),
+    };
     let mut codes = String::new();
-    let chars = listing.chars();
-    for c in chars {
+    for c in listing.chars() {
         // After a space (a two-field line) the point sits on the joining blank cell.
         if c == '.' && !codes.ends_with(' ') {
             codes.push(' ');

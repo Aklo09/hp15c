@@ -207,6 +207,26 @@ fn user_sto_timeout_shows_null_and_the_release_does_nothing() {
     assert_eq!((c.y().to_f64(), c.x().to_f64()), (1.0, 1.0));
 }
 
+/// The firmware lights no annunciator while it shows `null`, with USER, RAD, GRAD or
+/// complex mode on (measured on the HP-15C ROM in a simulator, 2026-12-14). The
+/// annunciators come back with the release.
+#[test]
+fn null_shows_no_annunciator() {
+    for angle in ["g 8", "g 9"] {
+        let mut c = matrix_a_2x3();
+        c.press_keys(&format!("{angle} f TAN f RCL 7 STO")).unwrap();
+        c.hold(Key::Sqrt);
+        let held = c.display().annunciators;
+        assert!(held.user && held.complex && (held.rad || held.grad));
+        c.hold_timeout();
+        let shown = c.display();
+        assert_eq!(shown.text, "null");
+        assert_eq!(shown.annunciators, hp15c_core::Annunciators::default());
+        c.release();
+        assert_eq!(c.display().annunciators, held);
+    }
+}
+
 /// The other STO and RCL forms with a matrix letter, inferred from check 86. R0 = 2 and
 /// R1 = 3 name the element A(2,3), which holds 4; X is 9.
 #[test]
@@ -272,17 +292,17 @@ fn an_unresolvable_element_acts_at_once() {
     let mut c = matrix_a_2x3();
     c.press_keys("5 STO").unwrap();
     c.hold(Key::Ex);
-    assert_eq!(c.display().text, "Error 3");
+    assert_eq!(c.display().text, " Error  3");
     c.release();
-    assert_eq!(c.display().text, "Error 3");
+    assert_eq!(c.display().text, " Error  3");
 
     // Row 5 is outside A.
     let mut c = matrix_a_2x3();
     c.press_keys("5 STO 0 RCL").unwrap();
     c.hold(Key::Sqrt);
-    assert_eq!(c.display().text, "Error 3");
+    assert_eq!(c.display().text, " Error  3");
     c.release();
-    assert_eq!(c.display().text, "Error 3");
+    assert_eq!(c.display().text, " Error  3");
 }
 
 /// Two-digit rows and columns and the radix mark are inferred.
@@ -426,7 +446,7 @@ fn an_error_in_the_deferred_operation_shows_at_the_release() {
     c.hold(Key::Add);
     assert_eq!(c.display().text, "A     2  3");
     c.release();
-    assert_eq!(c.display().text, "Error 11");
+    assert_eq!(c.display().text, " Error 11");
 }
 
 /// A key that halts a running program does nothing more, and release has nothing to do.

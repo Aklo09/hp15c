@@ -393,7 +393,7 @@ fn a_zero_pivot_written_into_an_lu_form_is_error_0() {
     c.press_keys("f EEX 10x").unwrap();
     assert_display(&mut c, "0 ENTER 1 ENTER 1 STO g ex", "0.0000");
     assert_display(&mut c, RCL_B, "b--   2  2");
-    assert_display(&mut c, "1/x", "Error 0");
+    assert_display(&mut c, "1/x", " Error  0");
     c.press_keys("ON").unwrap();
     assert_display(&mut c, "RCL CHS ex f CHS 9", "0.0000");
 }
@@ -447,8 +447,22 @@ fn division_uses_the_record_a_write_left() {
 fn division_by_an_lu_form_with_a_zero_pivot_is_error_0() {
     let mut c = lu_3x3();
     c.press_keys("0 ENTER 1 ENTER 1 STO g ex").unwrap();
-    assert_display(&mut c, "f EEX 10x RCL CHS sqrt RCL CHS ex /", "Error 0");
+    assert_display(&mut c, "f EEX 10x RCL CHS sqrt RCL CHS ex /", " Error  0");
     let mut c = lu_3x3();
     c.press_keys("3 ENTER 3 ENTER 3 STO g ex").unwrap();
     assert_display(&mut c, &format!("{RCL_B} {DET}"), "-18.0000");
+}
+
+/// An error shows a blank first digit cell, `Error`, a blank and the number right-aligned
+/// in two cells: ` Error  3`, ` Error 10`. Measured on the HP-15C ROM in a simulator
+/// (2026-12-14); the hand-written readings of `Error 3` in the checks missed the blanks.
+#[test]
+fn an_error_has_a_blank_first_cell_and_a_two_cell_number() {
+    let mut c = Calculator::new();
+    assert_display(&mut c, "1 ENTER 0 /", " Error  0");
+    c.press_keys("ON").unwrap();
+    assert_display(&mut c, "RCL sqrt", " Error  3");
+    // A two-digit number fills both cells: ` Error 10`.
+    c.press_keys("ON").unwrap();
+    assert_display(&mut c, "9 ENTER 9 f SIN sqrt", " Error 10");
 }

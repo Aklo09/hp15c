@@ -54,7 +54,7 @@ fn count_runs(c: &mut Calculator, keys: &str, entry: usize) -> usize {
 /// Clears an error display with a key that is not executed.
 #[track_caller]
 fn clear_error(c: &mut Calculator, error: u8) {
-    assert_eq!(c.display().text, format!("Error {error}"));
+    assert_eq!(c.display().text, format!(" Error {error:>2}"));
     c.press_keys("ENTER").unwrap();
 }
 
@@ -186,7 +186,7 @@ fn ridget_lands_p185() {
 #[test]
 fn no_root_is_error_8_p187() {
     let mut c = with(&[ABSOLUTE_PLUS_ONE]);
-    assert_eq!(run(&mut c, "1 ENTER 1 CHS f / 1"), "Error 8");
+    assert_eq!(run(&mut c, "1 ENTER 1 CHS f / 1"), " Error  8");
     assert_eq!(c.run_state(), RunState::Stopped);
     // The stack is set as for a root: X the estimate with the smallest |f|.
     assert_close(c.x().to_f64(), 0.0, 1e-4, "X");
@@ -364,7 +364,7 @@ fn absolute_value_of_a_square_p223() {
         let mut c = with(&[routine]);
         assert_eq!(
             run(&mut c, &format!("{estimates} f / 1")),
-            "Error 8",
+            " Error  8",
             "{estimates}"
         );
         // The best estimate is near the square root of 5.
@@ -393,7 +393,7 @@ fn a_nonzero_minimum_ends_in_error_8_p187() {
         let mut c = with(&[routine]);
         c.press_keys("g 8").unwrap();
         let runs = count_runs(&mut c, &format!("{estimates} f / 0"), 1);
-        assert_eq!(c.display().text, "Error 8", "{estimates}");
+        assert_eq!(c.display().text, " Error  8", "{estimates}");
         assert!(runs < 60, "{estimates}: {runs} runs");
         assert_close(c.z().to_f64(), 0.001, 1e-8, estimates);
     }
@@ -412,7 +412,7 @@ fn underflow_ends_with_f_zero_p223() {
     let mut c = with(&[fourth]);
     let runs = count_runs(&mut c, "1 ENTER 2 f / 1", 1);
     assert!(runs <= 150, "{runs} runs of the function");
-    assert_ne!(c.display().text, "Error 8");
+    assert_ne!(c.display().text, " Error  8");
     assert_eq!(c.z().to_f64(), 0.0);
     assert!(c.x().to_f64().abs() < 1e-24, "X = {}", c.x());
 
@@ -425,7 +425,7 @@ fn underflow_ends_with_f_zero_p223() {
     let mut c = with(&[inverse_square]);
     let runs = count_runs(&mut c, "1 0 ENTER 2 0 f / 1", 1);
     assert!(runs <= 150, "{runs} runs of the function");
-    assert_ne!(c.display().text, "Error 8");
+    assert_ne!(c.display().text, " Error  8");
     assert_eq!(c.z().to_f64(), 0.0);
     assert!(c.x().to_f64() > 1e40, "X = {}", c.x());
 }
@@ -484,18 +484,21 @@ fn error_8_cases_pp231_233() {
     ];
     // The asymptote: f approaches 1 as x grows.
     let mut c = with(&[g]);
-    assert_eq!(run(&mut c, "1 0 ENTER ENTER f / . 0"), "Error 8");
+    assert_eq!(run(&mut c, "1 0 ENTER ENTER f / . 0"), " Error  8");
     assert_close(c.z().to_f64(), 1.0, 1e-4, "Z at the asymptote");
     assert!(c.x().to_f64() > 100.0, "X = {}", c.x());
     clear_error(&mut c, 8);
     // The minimum of |f|, which is 0.3784 at 2.0915 (the Handbook's search stops earlier,
     // at 2.1213 where f is 0.3788).
-    assert_eq!(run(&mut c, "1 ENTER ENTER f / . 0"), "Error 8");
+    assert_eq!(run(&mut c, "1 ENTER ENTER f / . 0"), " Error  8");
     assert_close(c.x().to_f64(), 2.0915, 0.04, "X at the minimum");
     assert_close(c.z().to_f64(), 0.3784, 5e-4, "Z at the minimum");
     clear_error(&mut c, 8);
     // A flat start: f is 2.0000 for every x near 1E-20.
-    assert_eq!(run(&mut c, "1 EEX CHS 2 0 ENTER ENTER f / . 0"), "Error 8");
+    assert_eq!(
+        run(&mut c, "1 EEX CHS 2 0 ENTER ENTER f / . 0"),
+        " Error  8"
+    );
     assert_close(c.z().to_f64(), 2.0, 1e-9, "Z in the flat region");
 }
 
@@ -569,12 +572,12 @@ fn deflation_pp234_238() {
     c.press_keys("STO 1").unwrap();
     deflate(&mut c, 30, 1);
     let shown = run(&mut c, estimates);
-    assert_ne!(shown, "Error 8", "third root");
+    assert_ne!(shown, " Error  8", "third root");
     assert_close(c.x().to_f64(), 8.5, 2e-4, "third root");
     c.press_keys("STO 2").unwrap();
     deflate(&mut c, 34, 2);
     let shown = run(&mut c, estimates);
-    assert_ne!(shown, "Error 8", "fourth root");
+    assert_ne!(shown, " Error  8", "fourth root");
     assert_close(c.x().to_f64(), 8.5, 2e-4, "fourth root");
 }
 
@@ -612,7 +615,7 @@ fn solve_in_a_program_skips_without_a_root_p192() {
     let mut c = with(&[SOLVE_IN_A_PROGRAM, no_root]);
     c.press_keys("9 9 STO 1").unwrap();
     let shown = run(&mut c, "f sqrt");
-    assert_ne!(shown, "Error 8");
+    assert_ne!(shown, " Error  8");
     assert_eq!(c.register_by_number(1).unwrap().to_f64(), 99.0);
     assert_close(c.x().to_f64(), 0.0, 1e-4, "X");
     assert_close(c.z().to_f64(), 1.0, 1e-8, "Z");
@@ -631,7 +634,7 @@ fn solve_inside_the_function_is_error_7_p193() {
     ];
     let mut c = with(&[nested]);
     let free = c.memory_status().uncommitted_registers;
-    assert_eq!(run(&mut c, "0 ENTER 1 f / 1"), "Error 7");
+    assert_eq!(run(&mut c, "0 ENTER 1 f / 1"), " Error  7");
     assert_eq!(c.run_state(), RunState::Stopped);
     // The program stops at the SOLVE inside the function, and the SOLVE stays.
     assert_eq!(c.current_line(), 2);
@@ -639,7 +642,7 @@ fn solve_inside_the_function_is_error_7_p193() {
     clear_error_and_drop(&mut c, 7);
     assert_eq!(c.memory_status().uncommitted_registers, free);
     // A new SOLVE works (and fails the same way) because nothing is left over.
-    assert_eq!(run(&mut c, "0 ENTER 1 f / 1"), "Error 7");
+    assert_eq!(run(&mut c, "0 ENTER 1 f / 1"), " Error  7");
 }
 
 /// Page 192: a SOLVE in a program uses one pending return and the function another, so
@@ -699,7 +702,7 @@ fn pending_returns_p192() {
     // function's that is all seven.
     assert_eq!(run(&mut c, "GSB 2"), "5.0000");
     // GSB 1 leaves 6 pending: the SOLVE has no room.
-    assert_eq!(run(&mut c, "GSB 1"), "Error 5");
+    assert_eq!(run(&mut c, "GSB 1"), " Error  5");
     assert_eq!(c.current_line(), 24);
     clear_error(&mut c, 5);
 
@@ -744,7 +747,7 @@ fn pending_returns_p192() {
     ];
     let mut c = with(&[deep, main]);
     let free = c.memory_status().uncommitted_registers;
-    assert_eq!(run(&mut c, "f sqrt"), "Error 5");
+    assert_eq!(run(&mut c, "f sqrt"), " Error  5");
     assert_eq!(c.current_line(), 17);
     assert_eq!(c.memory_status().uncommitted_registers, free - 5);
     clear_error_and_drop(&mut c, 5);
@@ -771,7 +774,7 @@ fn a_root_approached_from_one_side_is_found() {
         &mut c,
         "6 . 4 0 7 2 1 4 0 3 6 ENTER 1 1 . 4 0 8 9 6 8 0 7 f / 0",
     );
-    assert_ne!(shown, "Error 8");
+    assert_ne!(shown, " Error  8");
     assert_close(c.x().to_f64(), 3.385_452_658, 2e-9, "X");
 }
 
@@ -813,7 +816,7 @@ fn solve_needs_five_registers_p193() {
     let dd = 61 - program_registers;
     assert_display(&mut c, &dim_keys(dd), &format!("{dd}.0000"));
     assert_eq!(c.memory_status().uncommitted_registers, 4);
-    assert_eq!(run(&mut c, "0 ENTER 1 0 f / 0"), "Error 10");
+    assert_eq!(run(&mut c, "0 ENTER 1 0 f / 0"), " Error 10");
     // Nothing changed: the estimates are still there.
     assert_eq!([c.x().to_f64(), c.y().to_f64()], [10.0, 0.0]);
     c.press_keys("ENTER").unwrap();
@@ -992,7 +995,7 @@ fn single_step_through_a_solve() {
 #[test]
 fn missing_label_and_descriptor_estimates() {
     let mut c = with(&[QUADRATIC]);
-    assert_display(&mut c, "0 ENTER 1 0 f / 9", "Error 4");
+    assert_display(&mut c, "0 ENTER 1 0 f / 9", " Error  4");
     clear_error(&mut c, 4);
     assert_eq!(c.run_state(), RunState::Stopped);
     // The same SOLVE as a program line: the program stops at it.
@@ -1004,13 +1007,13 @@ fn missing_label_and_descriptor_estimates() {
         ],
         QUADRATIC,
     ]);
-    assert_eq!(run(&mut c, "f sqrt"), "Error 4");
+    assert_eq!(run(&mut c, "f sqrt"), " Error  4");
     assert_eq!(c.current_line(), 2);
     clear_error(&mut c, 4);
     // A descriptor in X: DIM A, then RCL MATRIX A.
     let mut c = with(&[QUADRATIC]);
     assert_display(&mut c, "2 ENTER 2 f SIN sqrt RCL CHS sqrt", "A     2  2");
-    assert_display(&mut c, "f / 0", "Error 1");
+    assert_display(&mut c, "f / 0", " Error  1");
 }
 
 /// In Complex mode SOLVE samples the real axis: before each call it puts x in the real X,
@@ -1143,7 +1146,7 @@ const ZERO_TO_PI_RADIANS: &str = "0 ENTER g EEX g 8";
 #[track_caller]
 fn integral(c: &mut Calculator, keys: &str) -> (f64, f64) {
     let shown = run(c, keys);
-    assert!(!shown.starts_with("Error"), "{keys}: {shown}");
+    assert!(!shown.starts_with(" Error"), "{keys}: {shown}");
     (c.x().to_f64(), c.y().to_f64())
 }
 
@@ -1477,14 +1480,14 @@ fn integral_inside_an_integral_is_error_7_p203() {
     ];
     let mut c = with(&[nested]);
     let free = c.memory_status().uncommitted_registers;
-    assert_eq!(run(&mut c, "0 ENTER 1 f * 1"), "Error 7");
+    assert_eq!(run(&mut c, "0 ENTER 1 f * 1"), " Error  7");
     assert_eq!(c.run_state(), RunState::Stopped);
     // The program stops at the ∫ inside the function, and the ∫ stays.
     assert_eq!(c.current_line(), 2);
     assert_eq!(c.memory_status().uncommitted_registers, free - 23);
     clear_error_and_drop(&mut c, 7);
     assert_eq!(c.memory_status().uncommitted_registers, free);
-    assert_eq!(run(&mut c, "0 ENTER 1 f * 1"), "Error 7");
+    assert_eq!(run(&mut c, "0 ENTER 1 f * 1"), " Error  7");
     clear_error_and_drop(&mut c, 7);
 
     // ∫ → function SOLVEs label 4 → whose function integrates again.
@@ -1498,7 +1501,7 @@ fn integral_inside_an_integral_is_error_7_p203() {
     ];
     let mut c = with(&[through_a_solve]);
     let free = c.memory_status().uncommitted_registers;
-    assert_eq!(run(&mut c, "0 ENTER 1 f * 1"), "Error 7");
+    assert_eq!(run(&mut c, "0 ENTER 1 f * 1"), " Error  7");
     assert_eq!(c.current_line(), 5);
     assert_eq!(c.memory_status().uncommitted_registers, free - 23);
     clear_error_and_drop(&mut c, 7);
@@ -1584,13 +1587,13 @@ fn integral_needs_23_registers_p204() {
     assert_display(&mut c, &dim_keys(dd), &format!("{dd}.0000"));
     assert_eq!(c.memory_status().uncommitted_registers, 22);
     // A ∫ alone.
-    assert_eq!(run(&mut c, "0 ENTER 2 f * 1"), "Error 10");
+    assert_eq!(run(&mut c, "0 ENTER 2 f * 1"), " Error 10");
     // Nothing changed: the limits are still there.
     assert_eq!([c.x().to_f64(), c.y().to_f64()], [2.0, 0.0]);
     clear_error(&mut c, 10);
     // A SOLVE already holding 5 does not help: its function's ∫ is Error 10, and the
     // SOLVE stays until a keyboard RTN drops it.
-    assert_eq!(run(&mut c, "1 ENTER 3 f / 2"), "Error 10");
+    assert_eq!(run(&mut c, "1 ENTER 3 f / 2"), " Error 10");
     assert_eq!(c.current_line(), 4);
     assert_eq!(c.memory_status().uncommitted_registers, 17);
     clear_error_and_drop(&mut c, 10);
@@ -1697,8 +1700,8 @@ fn halted_integrals_hold_their_registers_and_are_dropped_with_the_returns() {
         c.press_keys(second).unwrap();
         assert_eq!(c.run_state(), RunState::Running, "{first}, then {second}");
         run_to_stop(&mut c);
-        assert_ne!(c.display().text, "Error 7", "{first}, then {second}");
-        assert_ne!(c.display().text, "Error 5", "{first}, then {second}");
+        assert_ne!(c.display().text, " Error  7", "{first}, then {second}");
+        assert_ne!(c.display().text, " Error  5", "{first}, then {second}");
         assert!(c.memory_status().uncommitted_registers < free);
     }
 }
@@ -1758,7 +1761,7 @@ fn pending_returns_p203() {
     // seven.
     assert_eq!(run(&mut c, "GSB 2"), "0.5000");
     // GSB 1 leaves 6 pending: the ∫ has no room.
-    assert_eq!(run(&mut c, "GSB 1"), "Error 5");
+    assert_eq!(run(&mut c, "GSB 1"), " Error  5");
     assert_eq!(c.current_line(), 23);
     clear_error(&mut c, 5);
 
@@ -1803,7 +1806,7 @@ fn pending_returns_p203() {
     ];
     let mut c = with(&[deep, main]);
     let free = c.memory_status().uncommitted_registers;
-    assert_eq!(run(&mut c, "f sqrt"), "Error 5");
+    assert_eq!(run(&mut c, "f sqrt"), " Error  5");
     assert_eq!(c.current_line(), 17);
     assert_eq!(c.memory_status().uncommitted_registers, free - 23);
     clear_error_and_drop(&mut c, 5);
@@ -1815,7 +1818,7 @@ fn pending_returns_p203() {
 #[test]
 fn missing_label_and_descriptors() {
     let mut c = with(&[IDENTITY]);
-    assert_display(&mut c, "0 ENTER 1 f * 9", "Error 4");
+    assert_display(&mut c, "0 ENTER 1 f * 9", " Error  4");
     clear_error(&mut c, 4);
     assert_eq!(c.run_state(), RunState::Stopped);
     // The same ∫ as a program line: the program stops at it.
@@ -1827,13 +1830,13 @@ fn missing_label_and_descriptors() {
         ],
         IDENTITY,
     ]);
-    assert_eq!(run(&mut c, "f sqrt"), "Error 4");
+    assert_eq!(run(&mut c, "f sqrt"), " Error  4");
     assert_eq!(c.current_line(), 2);
     clear_error(&mut c, 4);
     // A descriptor in X: DIM A, then RCL MATRIX A.
     let mut c = with(&[IDENTITY]);
     assert_display(&mut c, "2 ENTER 2 f SIN sqrt RCL CHS sqrt", "A     2  2");
-    assert_display(&mut c, "f * 1", "Error 1");
+    assert_display(&mut c, "f * 1", " Error  1");
     // The function leaves the descriptor of A in X: Error 1 at its RTN, and the ∫ is gone.
     let mut c = with(&[&[
         ("f SST 1", "42,21, 1"),
@@ -1842,7 +1845,7 @@ fn missing_label_and_descriptors() {
     ]]);
     let free = c.memory_status().uncommitted_registers;
     c.press_keys("2 ENTER 2 f SIN sqrt").unwrap();
-    assert_eq!(run(&mut c, "0 ENTER 1 f * 1"), "Error 1");
+    assert_eq!(run(&mut c, "0 ENTER 1 f * 1"), " Error  1");
     c.press_keys("ENTER").unwrap();
     assert!(c.memory_status().uncommitted_registers >= free - 4);
 }
@@ -1856,7 +1859,7 @@ fn an_error_in_the_function_keeps_the_integral() {
     let mut c = with(&[reciprocal]);
     let free = c.memory_status().uncommitted_registers;
     // The middle of −1 to 1 is 0.
-    assert_eq!(run(&mut c, "1 CHS ENTER 1 f * 1"), "Error 0");
+    assert_eq!(run(&mut c, "1 CHS ENTER 1 f * 1"), " Error  0");
     assert_eq!(c.current_line(), 2);
     assert_eq!(c.memory_status().uncommitted_registers, free - 23);
     clear_error(&mut c, 0);
@@ -1889,13 +1892,13 @@ fn an_error_in_the_function_keeps_the_integral() {
     ])
     .memory_status()
     .uncommitted_registers;
-    assert_eq!(run(&mut c, "f sqrt"), "Error 0");
+    assert_eq!(run(&mut c, "f sqrt"), " Error  0");
     assert_eq!(c.memory_status().uncommitted_registers, free - 23);
     clear_error(&mut c, 0);
     // R/S runs the failing line again, which fails again at the same x.
     c.press_keys("R/S").unwrap();
     run_to_stop(&mut c);
-    assert_eq!(c.display().text, "Error 0");
+    assert_eq!(c.display().text, " Error  0");
     assert_eq!(c.memory_status().uncommitted_registers, free - 23);
     clear_error(&mut c, 0);
     c.press_keys("g GSB").unwrap();
@@ -2172,7 +2175,7 @@ fn measured_integrals() {
         c.press_keys(format).unwrap();
         c.press_keys(&format!("0 STO 0 0 ENTER {upper}")).unwrap();
         let shown = run(&mut c, &format!("f * {label}"));
-        assert!(!shown.starts_with("Error"), "run {run_number}: {shown}");
+        assert!(!shown.starts_with(" Error"), "run {run_number}: {shown}");
         let runs_counted = c.register_by_number(0).unwrap().to_f64();
         assert_eq!(
             runs_counted, count as f64,

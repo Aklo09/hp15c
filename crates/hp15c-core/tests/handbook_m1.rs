@@ -372,7 +372,7 @@ fn entry_is_terminated_by_operations() {
 #[test]
 fn division_by_zero() {
     let mut calc = Calculator::new();
-    assert_display(&mut calc, "5 ENTER 0 /", "Error 0");
+    assert_display(&mut calc, "5 ENTER 0 /", " Error  0");
     // The failed operation leaves the stack unchanged.
     assert_stack(&calc, [0.0, 5.0, 0.0, 0.0]);
     assert_eq!(calc.last_x().to_f64(), 0.0);
@@ -380,12 +380,12 @@ fn division_by_zero() {
     assert_display(&mut calc, "7", "0.0000");
     assert_stack(&calc, [0.0, 5.0, 0.0, 0.0]);
     assert_display(&mut calc, "7", "7");
-    assert_display(&mut calc, "ENTER 0 /", "Error 0");
+    assert_display(&mut calc, "ENTER 0 /", " Error  0");
     assert_display(&mut calc, "ON", "0.0000");
 
     // The key that clears the error is not executed, so `f` does not become a prefix.
     let mut calc = Calculator::new();
-    assert_display(&mut calc, "1 ENTER 0 /", "Error 0");
+    assert_display(&mut calc, "1 ENTER 0 /", " Error  0");
     assert_display(&mut calc, "f", "0.0000");
     assert!(!calc.display().annunciators.f);
 }
@@ -394,13 +394,13 @@ fn division_by_zero() {
 fn failed_register_division_leaves_everything_unchanged() {
     let mut calc = Calculator::new();
     calc.press_keys("5 ENTER 0 STO / 1").unwrap();
-    assert_eq!(calc.display().text, "Error 0");
+    assert_eq!(calc.display().text, " Error  0");
     calc.press_keys("ON").unwrap();
     assert_eq!(reg(&calc, 1, false), 0.0);
     // Dividing a register by X = 0 fails; RCL / with a zero register fails too.
     let mut calc = Calculator::new();
     calc.press_keys("5 RCL / 1").unwrap();
-    assert_eq!(calc.display().text, "Error 0");
+    assert_eq!(calc.display().text, " Error  0");
     calc.press_keys("ON").unwrap();
     assert_stack(&calc, [5.0, 0.0, 0.0, 0.0]);
     assert_eq!(calc.last_x().to_f64(), 0.0);
@@ -694,7 +694,7 @@ fn digit_separators_leave_other_displays_and_files_alone() {
         plain.press_keys(keys).unwrap();
         assert_eq!(calc.display(), plain.display(), "after `{keys}`");
     }
-    assert_eq!(calc.display().text, "Error 0");
+    assert_eq!(calc.display().text, " Error  0");
     // The matrix descriptor has no separators to flip.
     calc.press_keys("ENTER").unwrap();
     assert_display(&mut calc, "2 ENTER 3 f SIN sqrt RCL CHS sqrt", "A     2  3");

@@ -209,9 +209,9 @@ mod tests {
 
     #[test]
     fn plain_text_is_one_cell_per_character() {
-        assert_eq!(cells("Error 4").len(), 7);
-        assert!(cells("Error 4").iter().all(|c| c.mark.is_none()));
-        assert_eq!(cells("Error 4")[5].ch, ' ');
+        assert_eq!(cells(" Error  4").len(), 9);
+        assert!(cells(" Error  4").iter().all(|c| c.mark.is_none()));
+        assert_eq!(cells(" Error  4")[6].ch, ' ');
     }
 
     #[test]

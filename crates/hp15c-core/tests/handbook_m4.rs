@@ -500,7 +500,7 @@ fn complex_mode_needs_five_free_registers() {
         c.press_keys("6 1 f SIN COS 2 ENTER 3").unwrap();
         assert_eq!(c.highest_register(), 61);
         let before = [c.x(), c.y(), c.z(), c.t()];
-        assert_display(&mut c, keys, "Error 10");
+        assert_display(&mut c, keys, " Error 10");
         assert!(!c.is_complex_mode(), "{keys}");
         assert!(c.imaginary_stack().is_none(), "{keys}");
         assert_eq!([c.x(), c.y(), c.z(), c.t()], before, "{keys}");
@@ -519,7 +519,7 @@ fn complex_mode_needs_five_free_registers() {
     assert_display(&mut c, "g RCL", "60  0  0-0");
 
     // A function that is already in complex mode may not grow data past the pool.
-    assert_display(&mut c, "6 1 f SIN COS", "Error 10");
+    assert_display(&mut c, "6 1 f SIN COS", " Error 10");
     c.press_keys("ENTER").unwrap();
     assert_eq!(c.highest_register(), 60);
 }
@@ -542,7 +542,7 @@ fn program_memory_and_complex_stack_share_the_pool() {
     let mut c = Calculator::new();
     c.press_keys("6 0 f SIN COS f -").unwrap();
     assert_display(&mut c, "g R/S", "000-");
-    assert_display(&mut c, "1", "Error 4");
+    assert_display(&mut c, "1", " Error  4");
     // The next key only clears the error.
     c.press_keys("ON g R/S").unwrap();
     assert!(!c.is_program_mode());
@@ -552,7 +552,7 @@ fn program_memory_and_complex_stack_share_the_pool() {
     let mut c = Calculator::new();
     c.press_keys("6 0 f SIN COS g R/S 1 g R/S").unwrap();
     assert_eq!(c.program_lines().len(), 1);
-    assert_display(&mut c, "f -", "Error 10");
+    assert_display(&mut c, "f -", " Error 10");
     assert!(!c.is_complex_mode());
 
     // Loading program text counts the complex stack.
@@ -599,7 +599,7 @@ fn show_imaginary_gives_way_to_the_next_key() {
 fn show_imaginary_outside_complex_mode() {
     let mut c = Calculator::new();
     c.press_keys("5 ENTER").unwrap();
-    assert_display(&mut c, "f COS", "Error 3");
+    assert_display(&mut c, "f COS", " Error  3");
     assert_stack(&c, [5.0, 5.0, 0.0, 0.0]);
     assert_display(&mut c, "ENTER", "5.0000");
 
@@ -674,7 +674,7 @@ fn set_flag_8_in_a_program() {
     );
     c.press_keys("6 1 f SIN COS f sqrt").unwrap();
     run_to_stop(&mut c);
-    assert_eq!(c.display().text, "Error 10");
+    assert_eq!(c.display().text, " Error 10");
     assert!(!c.is_complex_mode());
     assert_eq!(c.run_state(), RunState::Stopped);
 }
@@ -763,7 +763,7 @@ fn ladder_network_impedance() {
 #[test]
 fn arcsine_of_2_404() {
     let mut c = Calculator::new();
-    assert_display(&mut c, "2 . 4 0 4 g SIN", "Error 0");
+    assert_display(&mut c, "2 . 4 0 4 g SIN", " Error  0");
 
     let mut c = Calculator::new();
     assert_display(&mut c, "2 . 4 0 4", "2.404");
@@ -924,7 +924,7 @@ fn real_numbers_in_complex_mode() {
     // Outside complex mode the same keys are errors again: CF 8.
     c.press_keys("g 5 8").unwrap();
     assert!(!c.is_complex_mode());
-    assert_display(&mut c, "5 CHS sqrt", "Error 0");
+    assert_display(&mut c, "5 CHS sqrt", " Error  0");
 }
 
 /// The snapshot of everything an undefined function must leave alone.
@@ -975,7 +975,7 @@ fn undefined_points_are_errors() {
         let mut c = Calculator::new();
         c.press_keys(zero).unwrap();
         let before = snapshot(&c);
-        assert_display(&mut c, keys, "Error 0");
+        assert_display(&mut c, keys, " Error  0");
         assert_eq!(snapshot(&c), before, "after {keys}");
     }
     // TAN⁻¹(i) and TAN⁻¹(−i): g TAN.
@@ -983,7 +983,7 @@ fn undefined_points_are_errors() {
         let mut c = Calculator::new();
         c.press_keys(setup).unwrap();
         let before = snapshot(&c);
-        assert_display(&mut c, "g TAN", "Error 0");
+        assert_display(&mut c, "g TAN", " Error  0");
         assert_eq!(snapshot(&c), before);
     }
     // TANH⁻¹(1) and TANH⁻¹(−1): g GTO TAN, with flag 8 set.
@@ -991,7 +991,7 @@ fn undefined_points_are_errors() {
         let mut c = Calculator::new();
         c.press_keys(setup).unwrap();
         let before = snapshot(&c);
-        assert_display(&mut c, "g GTO TAN", "Error 0");
+        assert_display(&mut c, "g GTO TAN", " Error  0");
         assert_eq!(snapshot(&c), before);
     }
     // 0⁰ and 0 to a power with a negative real part; y⁰ = 1 for any other y.
@@ -999,7 +999,7 @@ fn undefined_points_are_errors() {
         let mut c = Calculator::new();
         c.press_keys(setup).unwrap();
         let before = snapshot(&c);
-        assert_display(&mut c, "yx", "Error 0");
+        assert_display(&mut c, "yx", " Error  0");
         assert_eq!(snapshot(&c), before);
     }
     // 0 to a power with a positive real part is 0 (unverified).
