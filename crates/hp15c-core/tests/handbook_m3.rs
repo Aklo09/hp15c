@@ -17,7 +17,7 @@ fn num(calc: &Calculator, n: u8) -> f64 {
 /// Presses `keys` and asserts that an error was shown, then clears it.
 #[track_caller]
 fn assert_error(calc: &mut Calculator, keys: &str, error: u8) {
-    assert_display(calc, keys, &format!("Error {error}"));
+    assert_display(calc, keys, &format!(" Error {error:>2}"));
     // The next key only clears the error.
     calc.press_keys("ENTER").unwrap();
 }
@@ -27,7 +27,7 @@ fn assert_error(calc: &mut Calculator, keys: &str, error: u8) {
 #[track_caller]
 fn assert_op_error(calc: &mut Calculator, keys: &str, error: u8) {
     let stack = [calc.x(), calc.y(), calc.z(), calc.t()];
-    assert_display(calc, keys, &format!("Error {error}"));
+    assert_display(calc, keys, &format!(" Error {error:>2}"));
     assert_eq!(
         [calc.x(), calc.y(), calc.z(), calc.t()],
         stack,
@@ -313,7 +313,7 @@ fn statistics_need_r7() {
             .unwrap();
         let stack = [c.x(), c.y(), c.z(), c.t()];
         let last_x = c.last_x();
-        assert_display(&mut c, keys, "Error 3");
+        assert_display(&mut c, keys, " Error  3");
         assert_eq!([c.x(), c.y(), c.z(), c.t()], stack, "after `{keys}`");
         assert_eq!(c.last_x(), last_x, "after `{keys}`");
     }
@@ -343,21 +343,21 @@ fn load_can_program(c: &mut Calculator) {
             ("g R/S", "000-"),
             ("f RDN", "000-"),
             ("f SST sqrt", "001-42,21,11"),
-            ("STO 0", "002- 44  0"),
+            ("STO 0", "002-  44 0"),
             ("g sqrt", "003- 43 11"),
             ("g EEX", "004- 43 26"),
             ("*", "005-    20"),
-            ("STO 4", "006- 44  4"),
+            ("STO 4", "006-  44 4"),
             ("STO + 1", "007-44,40, 1"),
             ("R/S", "008-    31"),
             ("*", "009-    20"),
             ("f R/S", "010- 42 31"),
             ("STO + 2", "011-44,40, 2"),
-            ("RCL 0", "012- 45  0"),
+            ("RCL 0", "012-  45 0"),
             ("/", "013-    10"),
             ("2", "014-     2"),
             ("*", "015-    20"),
-            ("RCL 4", "016- 45  4"),
+            ("RCL 4", "016-  45 4"),
             ("2", "017-     2"),
             ("*", "018-    20"),
             ("+", "019-    40"),
@@ -434,18 +434,18 @@ fn can_program_editing() {
             // Go to line 020; this does not record the GTO.
             ("GTO CHS 0 2 0", "020-44,40, 3"),
             ("BSP", "019-    40"),
-            ("g SST g SST g SST", "016- 45  4"),
+            ("g SST g SST g SST", "016-  45 4"),
             ("BSP", "015-    20"),
-            ("RCL 2", "016- 45  2"),
+            ("RCL 2", "016-  45 2"),
             ("GTO CHS 0 1 1", "011-44,40, 2"),
             ("BSP", "010- 42 31"),
             ("g SST g SST", "008-    31"),
             ("BSP", "007-44,40, 1"),
-            ("RCL 1", "008- 45  1"),
+            ("RCL 1", "008-  45 1"),
             ("g SST", "007-44,40, 1"),
-            ("BSP", "006- 44  4"),
+            ("BSP", "006-  44 4"),
             ("BSP", "005-    20"),
-            ("STO 2", "006- 44  2"),
+            ("STO 2", "006-  44 2"),
         ],
     );
     assert_eq!(c.program_lines().len(), 18);
@@ -559,7 +559,7 @@ fn program_mode_leaves_calculator_alone() {
 fn program_mode_errors_clear_on_next_key() {
     let mut c = Calculator::new();
     c.press_keys("g R/S 5").unwrap();
-    assert_display(&mut c, "GTO CHS 0 0 9", "Error 4");
+    assert_display(&mut c, "GTO CHS 0 0 9", " Error  4");
     assert_display(&mut c, "7", "001-     5");
     assert_eq!(c.program_lines().len(), 1);
     assert_display(&mut c, "7", "002-     7");
@@ -627,7 +627,7 @@ fn program_memory_full() {
     }
     assert_eq!(c.program_lines().len(), 322);
     assert_eq!(c.memory_status().to_string(), "19  0 46-0");
-    assert_display(&mut c, "1", "Error 4");
+    assert_display(&mut c, "1", " Error  4");
     assert_eq!(c.program_lines().len(), 322);
     assert_eq!(c.current_line(), 322);
     // Deleting a line makes room again.
@@ -644,7 +644,7 @@ fn two_byte_line_needs_two_bytes() {
     for _ in 0..321 {
         c.press_keys("1").unwrap();
     }
-    assert_display(&mut c, "f 7 2", "Error 4");
+    assert_display(&mut c, "f 7 2", " Error  4");
     assert_eq!(c.program_lines().len(), 321);
     // The first key only clears the error.
     assert_display(&mut c, "1 1", "322-     1");
@@ -659,7 +659,7 @@ fn program_memory_maximum() {
         c.press_keys("1").unwrap();
     }
     assert_eq!(c.memory_status().to_string(), " 1  0 64-0");
-    assert_display(&mut c, "1", "Error 4");
+    assert_display(&mut c, "1", " Error  4");
     assert_eq!(c.program_lines().len(), 448);
 }
 
@@ -846,7 +846,7 @@ fn eighth_nested_gsb_is_error_5() {
     assert_eq!(c.current_line(), 0);
     c.press_keys("9 STO 0 GSB 1").unwrap();
     run_to_stop(&mut c);
-    assert_eq!(c.display().text, "Error 5");
+    assert_eq!(c.display().text, " Error  5");
     // The position is the line of the failing GSB, and the next key clears the error.
     assert_eq!(c.current_line(), 3);
     assert_eq!(c.run_state(), RunState::Stopped);
@@ -864,7 +864,7 @@ fn missing_label_is_error_4() {
     assert_eq!(c.run_state(), RunState::Stopped);
     c.press_keys("GSB 1").unwrap();
     run_to_stop(&mut c);
-    assert_eq!(c.display().text, "Error 4");
+    assert_eq!(c.display().text, " Error  4");
     assert_eq!(c.current_line(), 2);
     c.press_keys("ENTER").unwrap();
     // An empty program runs and stops at once.
@@ -912,7 +912,7 @@ fn goto_indirect() {
     for i in ["9 CHS", "2 5"] {
         c.press_keys(&format!("{i} STO TAN R/S")).unwrap();
         run_to_stop(&mut c);
-        assert_eq!(c.display().text, "Error 4", "I = {i}");
+        assert_eq!(c.display().text, " Error  4", "I = {i}");
         assert_eq!(c.current_line(), 2);
         c.press_keys("ENTER f RDN").unwrap();
     }
@@ -1006,7 +1006,7 @@ fn single_step_follows_branches() {
     // An error stops on the failing line.
     let mut c = with_program("1 GTO 5");
     c.press_keys("SST SST").unwrap();
-    assert_eq!(c.display().text, "Error 4");
+    assert_eq!(c.display().text, " Error  4");
     assert_eq!(c.current_line(), 2);
 }
 
@@ -1121,10 +1121,10 @@ fn f_a_records_gsb_a() {
 #[test]
 fn keyboard_branch_error_ends_entry() {
     let mut c = Calculator::new();
-    assert_display(&mut c, "1 2 GTO 7", "Error 4");
+    assert_display(&mut c, "1 2 GTO 7", " Error  4");
     c.press_keys("ENTER").unwrap();
     assert_display(&mut c, "3", "3");
-    assert_display(&mut c, "4 GSB 7", "Error 4");
+    assert_display(&mut c, "4 GSB 7", " Error  4");
     c.press_keys("ENTER 5").unwrap();
     assert_eq!(c.display().text, "5");
 }

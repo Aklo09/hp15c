@@ -110,7 +110,7 @@ fn subdividing_the_interval_pp43_46() {
     // 1E-99 beyond 227.96). The Handbook shows 2.280 02 for the sample it stops at.
     keys(&mut c, "RDN");
     let shown = run(&mut c, "f / 1");
-    assert!(!shown.starts_with("Error"), "{shown}");
+    assert!(!shown.starts_with(" Error"), "{shown}");
     let limit = c.x().to_f64();
     assert!((227.9..=229.0).contains(&limit), "limit {limit}");
     assert_eq!(c.z().to_f64(), 0.0);

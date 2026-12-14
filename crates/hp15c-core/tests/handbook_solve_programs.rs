@@ -159,7 +159,7 @@ fn sunrise_polynomial_pp14_16() {
 #[ignore = "SOLVE from 1000 and 1100 finds the root 7.5137 instead of the Handbook's Error 8"]
 fn sunrise_no_further_positive_root_pp15_16() {
     let mut c = sunrise();
-    assert_eq!(run(&mut c, "1 0 0 0 ENTER 1 1 0 0 f / sqrt"), "Error 8");
+    assert_eq!(run(&mut c, "1 0 0 0 ENTER 1 1 0 0 f / sqrt"), " Error  8");
     for round in 0..2 {
         assert_close(c.x().to_f64(), 278.44, 0.05, "X in the valley");
         assert_close(c.y().to_f64(), 278.44, 5.0, "Y near the valley");
@@ -172,7 +172,7 @@ fn sunrise_no_further_positive_root_pp15_16() {
         if round == 0 {
             // Restore the stack and search again.
             keys(&mut c, "BSP g RDN g RDN");
-            assert_eq!(run(&mut c, "f / sqrt"), "Error 8");
+            assert_eq!(run(&mut c, "f / sqrt"), " Error  8");
         }
     }
 }
@@ -396,7 +396,7 @@ fn field_intensity_by_repeated_estimation_pp22_24() {
     for (key, shown) in [
         ("f SST 1", "035-42,21, 1"),
         ("GSB ex", "036- 32 12"),
-        ("RCL 9", "037- 45  9"),
+        ("RCL 9", "037-  45 9"),
         ("-", "038-    30"),
         ("g GSB", "039- 43 32"),
     ] {
@@ -413,7 +413,7 @@ fn field_intensity_by_repeated_estimation_pp22_24() {
     // e = -0.25, estimates 0.2 and 0.6: no root.
     assert_eq!(keys(&mut c, ".25 CHS STO 9"), "-0.2500");
     assert_eq!(keys(&mut c, ".2 ENTER .6"), "0.6");
-    assert_eq!(run(&mut c, "f / 1"), "Error 8");
+    assert_eq!(run(&mut c, "f / 1"), " Error  8");
     keys(&mut c, "BSP");
     let theta1 = c.x().to_f64();
     assert_close(theta1, 0.4899, 0.02, "first θ");
@@ -434,7 +434,7 @@ fn field_intensity_by_repeated_estimation_pp22_24() {
     // BSP clears X without lifting the stack, so RCL 5 puts the other estimate in X and
     // keeps the first in Y.
     keys(&mut c, "BSP RCL 5");
-    assert_eq!(run(&mut c, "f / 1"), "Error 8");
+    assert_eq!(run(&mut c, "f / 1"), " Error  8");
     keys(&mut c, "BSP");
     let theta2 = c.x().to_f64();
     assert_close(theta2, 0.4899, 0.02, "second θ");
@@ -690,7 +690,11 @@ fn annuity_error_exits_pp26_27() {
         run(&mut c, "100 CHS 10x");
         run(&mut c, "50 yx");
         run(&mut c, "70 1/x");
-        assert_eq!(run(&mut c, calculate), "Error 4", "i = {rate}, {calculate}");
+        assert_eq!(
+            run(&mut c, calculate),
+            " Error  4",
+            "i = {rate}, {calculate}"
+        );
         keys(&mut c, "BSP");
     }
     // n = 0 gives Error 4 when solving for PMT.
@@ -698,7 +702,7 @@ fn annuity_error_exits_pp26_27() {
     run(&mut c, "0 sqrt");
     run(&mut c, "1 ex");
     run(&mut c, "100 CHS 10x");
-    assert_eq!(run(&mut c, "yx R/S"), "Error 4");
+    assert_eq!(run(&mut c, "yx R/S"), " Error  4");
     keys(&mut c, "BSP f RCL");
 }
 

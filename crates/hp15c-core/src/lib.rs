@@ -178,9 +178,10 @@ use stack::Stack;
 /// calc.press_keys("f 7 2 1 ENTER 3 /").unwrap();
 /// assert_eq!(calc.display().text, "0.33");
 ///
-/// // Division by zero shows Error 0; the next key only clears it.
+/// // Division by zero shows Error 0 as ` Error  0`: a blank first digit cell and the
+/// // number right-aligned in two cells, as the firmware does. The next key only clears it.
 /// calc.press_keys("0 /").unwrap();
-/// assert_eq!(calc.display().text, "Error 0");
+/// assert_eq!(calc.display().text, " Error  0");
 /// calc.press_keys("ENTER").unwrap();
 /// assert_eq!(calc.display().text, "0.00");
 /// ```
@@ -629,9 +630,10 @@ impl Calculator {
     /// Tells the calculator that the held key has been held for about 3 seconds.
     ///
     /// If the key is waiting to act on release and is a matrix element STO or RCL or a
-    /// matrix operation (see [`Calculator::hold`]), the display shows `null` and the
-    /// release does nothing. An HP-15C does this for the element of a USER-mode STO
-    /// (check 86 in `docs/checks-round4.md`); the other cases are inferred.
+    /// matrix operation (see [`Calculator::hold`]), the display shows `null` with no
+    /// annunciator lit and the release does nothing. An HP-15C does this for the element
+    /// of a USER-mode STO (check 86 in `docs/checks-round4.md`); the other cases are
+    /// inferred.
     /// Nothing else changes: a held `SST` still runs on release, and MEM keeps showing
     /// the memory status. Does nothing when no key is held.
     ///
@@ -848,7 +850,7 @@ impl Calculator {
     fn display_impl(&self) -> Display {
         let mark = self.radix_mark;
         let text = if let Some(e) = self.error {
-            format!("Error {}", e.number())
+            format!(" Error {:>2}", e.number())
         } else if self.run == RunState::Running {
             "running".to_string()
         } else if let Some(d) = self.held.as_ref().and_then(|h| h.deferred.as_ref()) {
@@ -875,10 +877,17 @@ impl Calculator {
             self.format_impl(self.stack.x_value())
         };
         let prefix = self.parser.prefix();
-        Display {
-            text,
-            blinking: self.flags.overflow(),
-            annunciators: Annunciators {
+        let timed_out = self
+            .held
+            .as_ref()
+            .and_then(|h| h.deferred.as_ref())
+            .is_some_and(|d| d.cancelled);
+        // The firmware lights no annunciator while it shows `null` (measured on the HP-15C
+        // ROM in a simulator, 2026-12-14, with USER, RAD, GRAD and complex mode on).
+        let annunciators = if self.error.is_none() && timed_out {
+            Annunciators::default()
+        } else {
+            Annunciators {
                 user: self.parser.user_mode(),
                 f: prefix == Prefix::F || self.parser.awaiting_gold_argument(),
                 g: prefix == Prefix::G,
@@ -887,7 +896,12 @@ impl Calculator {
                 complex: self.flags.complex(),
                 prgm: self.program_mode,
                 ..Annunciators::default()
-            },
+            }
+        };
+        Display {
+            text,
+            blinking: self.flags.overflow(),
+            annunciators,
         }
     }
 
@@ -1094,7 +1108,7 @@ impl Calculator {
     /// let mut calc = Calculator::new();
     /// // 20 STO I, then 7 STO (i): R20 is not allocated yet.
     /// calc.press_keys("2 0 STO TAN 7 STO COS").unwrap();
-    /// assert_eq!(calc.display().text, "Error 3");
+    /// assert_eq!(calc.display().text, " Error  3");
     /// assert_eq!(calc.register_by_number(20), Err(Error::ImproperRegister));
     ///
     /// // 30 DIM (i) allocates R0 to R30, so the same STO (i) now works.
@@ -1868,13 +1882,10 @@ impl Calculator {
         self.stack.push(cols);
     }
 
-    /// The row or column number an element index register holds: the integer part of
-    /// the number, which is 0 when it is negative or too large to be a position.
+    /// The row or column number an element index register holds: the absolute value of
+    /// the integer part of the number, which is 0 when it is too large to be a position.
     fn element_number(value: Value) -> Result<usize, Error> {
-        let x = value.number()?.trunc();
-        if x.is_negative() {
-            return Ok(0);
-        }
+        let x = value.number()?.trunc().abs();
         Ok(x.to_integer()
             .map_or(0, |n| usize::try_from(n).unwrap_or(0)))
     }
@@ -2008,9 +2019,42 @@ impl Calculator {
         }
     }
 
+    /// `x` with its magnitude raised by 1 and its sign and fraction kept: 1.5 gives 2.5
+    /// and -1.5 gives -2.5.
+    fn step_away_from_zero(x: Real) -> Real {
+        let one = count_to_real(1);
+        if x.is_negative() {
+            x.minus(one).value
+        } else {
+            x.plus(one).value
+        }
+    }
+
+    /// `x` with its integer part replaced by 1 and its fraction kept: 3.5 gives 1.5 and
+    /// -3.5 gives -1.5. A whole number gives +1, even a negative one.
+    fn restart_count(x: Real) -> Real {
+        let one = count_to_real(1);
+        let fraction = x.abs().fract();
+        if fraction.is_zero() {
+            return one;
+        }
+        let restarted = one.plus(fraction).value;
+        if x.is_negative() {
+            restarted.negated()
+        } else {
+            restarted
+        }
+    }
+
     /// Moves R0 and R1 to the element after the one at `place`, in row order, as the
     /// "User" forms of STO and RCL do, and returns whether they wrapped back to 1 and 1
     /// after the last element. Does nothing for a place that is not a matrix element.
+    ///
+    /// The register that moves is raised by 1 in magnitude, so it keeps its sign and its
+    /// fraction (R1 = -1.5 becomes -2.5), and a column that wraps to the next row is set
+    /// to 1 with its fraction kept (see `restart_count`), as are both registers after the last
+    /// element; the register that does not move is left as it is (measured on the HP-15C
+    /// ROM in a simulator, 2026-12-14).
     fn advance_indices(&mut self, place: Place) -> Result<bool, Error> {
         let Place::Element {
             matrix,
@@ -2021,17 +2065,30 @@ impl Calculator {
             return Ok(false);
         };
         let m = self.matrices.get(matrix);
-        let (next_row, next_column, wrapped) = if column < m.cols() {
-            (row, column + 1, false)
-        } else if row < m.rows() {
-            (row + 1, 1, false)
+        let (rows, cols) = (m.rows(), m.cols());
+        let row_register = self.memory.read(Slot::Number(0))?.number()?;
+        let column_register = self.memory.read(Slot::Number(1))?.number()?;
+        let (next_row, next_column, wrapped) = if column < cols {
+            (
+                row_register,
+                Self::step_away_from_zero(column_register),
+                false,
+            )
+        } else if row < rows {
+            (
+                Self::step_away_from_zero(row_register),
+                Self::restart_count(column_register),
+                false,
+            )
         } else {
-            (1, 1, true)
+            (
+                Self::restart_count(row_register),
+                Self::restart_count(column_register),
+                true,
+            )
         };
-        self.memory
-            .write(Slot::Number(0), count_to_real(next_row).into())?;
-        self.memory
-            .write(Slot::Number(1), count_to_real(next_column).into())?;
+        self.memory.write(Slot::Number(0), next_row.into())?;
+        self.memory.write(Slot::Number(1), next_column.into())?;
         Ok(wrapped)
     }
 

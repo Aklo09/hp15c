@@ -293,7 +293,7 @@ fn error_zero_conditions() {
     ];
     for keys in cases {
         let mut calc = Calculator::new();
-        assert_display(&mut calc, keys, "Error 0");
+        assert_display(&mut calc, keys, " Error  0");
     }
 }
 
@@ -301,7 +301,7 @@ fn error_zero_conditions() {
 fn error_leaves_stack_and_registers_unchanged() {
     let mut calc = Calculator::new();
     calc.press_keys("3 STO 4 7 ENTER 4 CHS sqrt").unwrap();
-    assert_eq!(calc.display().text, "Error 0");
+    assert_eq!(calc.display().text, " Error  0");
     // The next key only clears the error.
     calc.press_keys("BSP").unwrap();
     assert_stack(&calc, [-4.0, 7.0, 3.0, 0.0]);
@@ -350,7 +350,7 @@ fn underflow_gives_zero_and_then_reciprocal_is_error_zero() {
     let mut calc = Calculator::new();
     assert_display(&mut calc, "1 0 ENTER 1 0 0 CHS yx", "0.0000");
     assert!(!calc.display().blinking);
-    assert_display(&mut calc, "1/x", "Error 0");
+    assert_display(&mut calc, "1/x", " Error  0");
 }
 
 #[test]
@@ -587,10 +587,10 @@ fn rcl_sigma_plus_fails_when_the_statistics_registers_are_not_allocated() {
     // Only R0 to R6 exist: like x̄ and Σ+, RCL Σ+ needs R2 to R7.
     let mut calc = Calculator::new();
     calc.press_keys("6 f SIN COS").unwrap();
-    assert_display(&mut calc, "RCL S+", "Error 3");
+    assert_display(&mut calc, "RCL S+", " Error  3");
     let mut calc = Calculator::new();
     calc.press_keys("6 f SIN COS").unwrap();
-    assert_display(&mut calc, "g 0", "Error 3");
+    assert_display(&mut calc, "g 0", " Error  3");
 }
 
 #[test]
@@ -651,7 +651,7 @@ fn clear_sigma_zeroes_registers_and_stack() {
     assert_eq!(reg(&calc, 1, false), 9.0);
     assert_eq!(reg(&calc, 8, false), 8.0);
     // The statistics start over.
-    assert_display(&mut calc, "g 0", "Error 2");
+    assert_display(&mut calc, "g 0", " Error  2");
 }
 
 #[test]
@@ -676,12 +676,12 @@ fn statistics_error_two_cases() {
     ];
     for keys in cases {
         let mut calc = Calculator::new();
-        assert_display(&mut calc, keys, "Error 2");
+        assert_display(&mut calc, keys, " Error  2");
     }
     // The failed function changes nothing.
     let mut calc = Calculator::new();
     calc.press_keys("2 ENTER 3 S+ 7 g .").unwrap();
-    assert_eq!(calc.display().text, "Error 2");
+    assert_eq!(calc.display().text, " Error  2");
     calc.press_keys("BSP").unwrap();
     assert_stack(&calc, [7.0, 2.0, 0.0, 0.0]);
     assert_eq!(calc.last_x().to_f64(), 3.0);

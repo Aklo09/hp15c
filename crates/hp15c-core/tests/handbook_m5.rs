@@ -69,7 +69,7 @@ fn snapshot(calc: &Calculator) -> String {
 #[track_caller]
 fn assert_fails(calc: &mut Calculator, keys: &str, n: u8) {
     let before = snapshot(calc);
-    assert_display(calc, keys, &format!("Error {n}"));
+    assert_display(calc, keys, &format!(" Error {n:>2}"));
     calc.press_keys("ON").unwrap();
     assert_eq!(snapshot(calc), before, "after the failed keys `{keys}`");
 }
@@ -631,7 +631,7 @@ fn other_tests_with_descriptors_are_error_1() {
         key_in_program(&mut calc, &[(keys, listing)]);
         let before = snapshot(&calc);
         run_program(&mut calc);
-        assert_eq!(calc.display().text, "Error 1", "{name}, descriptor in X");
+        assert_eq!(calc.display().text, " Error  1", "{name}, descriptor in X");
         assert_eq!(snapshot(&calc), before, "{name}");
         // The descriptor in Y and 5 in X: only the tests that compare with Y fail. The
         // others see X = 5 alone and, when they hold, run the line that follows (9).
@@ -641,7 +641,7 @@ fn other_tests_with_descriptors_are_error_1() {
         run_program(&mut calc);
         let holds = matches!(name, "x>0" | "x≥0");
         let want = match (compares_y, holds) {
-            (true, _) => "Error 1",
+            (true, _) => " Error  1",
             (false, true) => "9.0000",
             (false, false) => "5.0000",
         };
@@ -792,7 +792,7 @@ fn errors_in_running_programs() {
     );
     calc.press_keys("f sqrt").unwrap();
     run_to_stop(&mut calc);
-    assert_eq!(calc.display().text, "Error 1");
+    assert_eq!(calc.display().text, " Error  1");
     assert_eq!(calc.current_line(), 3);
     assert_eq!(calc.x_value(), A);
 
@@ -812,7 +812,7 @@ fn errors_in_running_programs() {
     );
     calc.press_keys("f sqrt").unwrap();
     run_to_stop(&mut calc);
-    assert_eq!(calc.display().text, "Error 10");
+    assert_eq!(calc.display().text, " Error 10");
     assert_eq!(calc.current_line(), 6);
     assert_eq!(dims(&calc, MatrixName::A), (0, 0));
 }
@@ -904,7 +904,7 @@ fn dim_error_10_next_to_a_program_and_the_complex_stack() {
         );
     }
     calc.press_keys("1").unwrap();
-    assert_eq!(calc.display().text, "Error 4");
+    assert_eq!(calc.display().text, " Error  4");
     calc.press_keys("ON g R/S").unwrap();
     assert_eq!(calc.program_lines().len(), 7);
 
@@ -1111,7 +1111,7 @@ fn result_and_matrix_instructions_run_in_a_program() {
     );
     calc.press_keys("f sqrt").unwrap();
     run_to_stop(&mut calc);
-    assert_eq!(calc.display().text, "Error 11");
+    assert_eq!(calc.display().text, " Error 11");
     assert_eq!(calc.current_line(), 3);
 }
 
@@ -1305,6 +1305,48 @@ fn g_forms_move_the_stack_as_the_diagrams_say() {
     assert_eq!(indices(&calc), (1.0, 1.0));
 }
 
+/// A negative row or column counts as its absolute value, in every instruction, and in USER
+/// mode R0 and R1 move away from zero. Measured on the HP-15C ROM in a simulator
+/// (2026-12-14). Check r3-52 item 3 in `docs/checks-round3.md` recorded Error 3 for a
+/// negative row on the real calculator, which the ROM does not reproduce.
+#[test]
+fn a_negative_row_or_column_is_its_absolute_value() {
+    // A is 2×3 with 1 to 6 in row order. R0 = -1 and R1 = -2 name A(1, 2).
+    let mut calc = with_a_one_to_six();
+    calc.press_keys("1 CHS STO 0 2 CHS STO 1").unwrap();
+    assert_display(&mut calc, "RCL sqrt", "2.0000");
+    assert_display(&mut calc, "9 STO sqrt", "9.0000");
+    assert_eq!(elements(&calc, MatrixName::A)[1], 9.0);
+    assert_display(&mut calc, "STO + sqrt", "9.0000");
+    assert_eq!(elements(&calc, MatrixName::A)[1], 18.0);
+    assert_display(&mut calc, "f 4 sqrt", "18.0000");
+    assert_eq!(elements(&calc, MatrixName::A)[1], 9.0);
+    // The g forms: row 2 and column 3 from Y and X.
+    assert_display(&mut calc, "2 CHS ENTER 3 CHS RCL g sqrt", "6.0000");
+    // A row of 29 is still outside the matrix, as is -29.
+    calc.press_keys("2 9 CHS STO 0").unwrap();
+    assert_fails(&mut calc, "RCL sqrt", 3);
+
+    // USER mode: the register that moves grows in magnitude and keeps its sign and
+    // fraction, so -1 and -2 go to -1 and -3, then (column 3 being the last) to -2 and 1.
+    let mut calc = with_a_one_to_six();
+    calc.press_keys("1 CHS STO 0 2 CHS STO 1 f RCL RCL sqrt")
+        .unwrap();
+    assert_eq!(indices(&calc), (-1.0, -3.0));
+    calc.press_keys("RCL sqrt").unwrap();
+    assert_eq!(indices(&calc), (-2.0, 1.0));
+    // A fraction stays, also where a column starts over: -1.5 and 3.5 give -2.5 and 1.5.
+    let mut calc = with_a_one_to_six();
+    calc.press_keys("1 . 5 CHS STO 0 3 . 5 STO 1 f RCL RCL sqrt")
+        .unwrap();
+    assert_eq!(indices(&calc), (-2.5, 1.5));
+    // After the last element both registers start over, keeping their fractions.
+    let mut calc = with_a_one_to_six();
+    calc.press_keys("2 . 5 CHS STO 0 3 CHS STO 1 f RCL RCL sqrt")
+        .unwrap();
+    assert_eq!(indices(&calc), (-1.5, 1.0));
+}
+
 /// Out-of-range elements are Error 3 for every instruction, and nothing changes.
 #[test]
 fn elements_out_of_range_are_error_3() {
@@ -1327,8 +1369,6 @@ fn elements_out_of_range_are_error_3() {
         ("0", "1"),
         ("1", "0"),
         ("2", "7"),
-        ("1 CHS", "1"),
-        ("1", "2 CHS"),
         ("1 0 0 0 0 0 0 0 0 0 0", "1"),
     ] {
         let mut calc = with_a_one_to_six();
@@ -1494,7 +1534,7 @@ fn p176_program_squares_all_elements_of_d() {
     calc.press_keys("f RCL").unwrap();
     assert_display(&mut calc, "STO yx", "005u 44 14");
     calc.press_keys("f RCL").unwrap();
-    assert_display(&mut calc, "GTO 4", "006- 22  4");
+    assert_display(&mut calc, "GTO 4", "006-  22 4");
     // USER mode is off while the program runs: the annunciator has no effect.
     assert_display(&mut calc, "g R/S", "6.0000");
     assert!(!calc.display().annunciators.user);
@@ -1533,7 +1573,7 @@ fn user_rcl_in_a_program_sums_the_elements() {
     calc.press_keys("f RCL").unwrap();
     assert_display(&mut calc, "RCL sqrt", "005u 45 11");
     calc.press_keys("f RCL").unwrap();
-    assert_display(&mut calc, "GTO 1", "006- 22  1");
+    assert_display(&mut calc, "GTO 1", "006-  22 1");
     assert_display(&mut calc, "STO + 5", "007-44,40, 5");
     calc.press_keys("g R/S").unwrap();
     run_program(&mut calc);
@@ -1553,7 +1593,7 @@ fn user_line_error_leaves_r0_and_r1() {
     calc.press_keys("f RCL g R/S").unwrap();
     let before = snapshot(&calc);
     run_program(&mut calc);
-    assert_eq!(calc.display().text, "Error 3");
+    assert_eq!(calc.display().text, " Error  3");
     assert_eq!(calc.current_line(), 1);
     calc.press_keys("ON").unwrap();
     assert_eq!(snapshot(&calc), before);
@@ -1777,7 +1817,7 @@ fn gto_i_and_gsb_i_with_a_descriptor() {
     // Index 24 is label E, which the program does not have: Error 4 on line 1.
     calc.press_keys("2 4 STO TAN GTO CHS 0 0 0 R/S").unwrap();
     run_to_stop(&mut calc);
-    assert_eq!(calc.display().text, "Error 4");
+    assert_eq!(calc.display().text, " Error  4");
     assert_eq!(calc.current_line(), 1);
 }
 
@@ -1835,7 +1875,7 @@ fn user_lines_display_u_and_take_two_bytes() {
     assert_display(&mut calc, "RCL COS", "002u 45 24");
     calc.press_keys("f RCL").unwrap();
     assert_display(&mut calc, "STO sqrt", "003- 44 11");
-    assert_display(&mut calc, "STO 1", "004- 44  1");
+    assert_display(&mut calc, "STO 1", "004-  44 1");
     assert_display(&mut calc, "GTO CHS 0 0 2", "002u 45 24");
     assert_display(&mut calc, "g SST", "001u 44 11");
     assert_display(&mut calc, "SST", "002u 45 24");

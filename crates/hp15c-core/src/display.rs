@@ -154,7 +154,7 @@ pub struct Annunciators {
 /// A snapshot of the display.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Display {
-    /// The digits as shown, for example `-1,234.5678`, `1.2346   05` or `Error 0`.
+    /// The digits as shown, for example `-1,234.5678`, `1.2346   05` or ` Error  0`.
     pub text: String,
     /// `true` while the overflow flag (flag 9) is set; the display flashes.
     pub blinking: bool,
@@ -569,7 +569,7 @@ mod tests {
     #[test]
     fn program_line_text_aligns_listing() {
         use crate::Reg;
-        use crate::op::{ArithOp, Label, Op, RegArg};
+        use crate::op::{ArithOp, Label, Op, RegArg, Target};
         assert_eq!(program_line_text(0, None), "000-");
         assert_eq!(
             program_line_text(2, Some(Op::Digit(Digit::D2))),
@@ -595,6 +595,17 @@ mod tests {
         assert_eq!(
             program_line_text(1, Some(Op::Sto(RegArg::Direct(Reg::dotted(3).unwrap())))),
             "001-  44 .3"
+        );
+        // A one-digit last field is not padded: one blank joins the fields and the line is
+        // right-aligned. Measured on the HP-15C ROM in a simulator (2026-12-14); the real
+        // calculator reading `001- 42  1` (check 71, step 2, in `docs/checks-round4.md`)
+        // was a miscount.
+        let sto = |n| Some(Op::Sto(RegArg::Direct(Reg::numbered(n).unwrap())));
+        assert_eq!(program_line_text(1, sto(1)), "001-  44 1");
+        assert_eq!(program_line_text(1, sto(0)), "001-  44 0");
+        assert_eq!(
+            program_line_text(1, Some(Op::Gto(Target::Label(Label::numbered(3).unwrap())))),
+            "001-  22 3"
         );
         // Not measured: the same rule for the other two-field `.n` lines.
         assert_eq!(

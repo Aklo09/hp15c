@@ -417,7 +417,7 @@ fn storing_and_recalling_complex_numbers_using_a_matrix() {
     // the error, the same number is stored with a valid index.
     c.press_keys("5 ENTER 6 f TAN 6 f yx").unwrap();
     run_to_stop(&mut c);
-    assert_eq!(c.display().text, "Error 3");
+    assert_eq!(c.display().text, " Error  3");
     c.press_keys("ON").unwrap();
     c.press_keys("3 f yx").unwrap();
     run_to_stop(&mut c);

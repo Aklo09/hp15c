@@ -20,12 +20,13 @@ impl fmt::Display for Field {
     }
 }
 
-/// The keycodes of one program line, as the HP-15C shows them after the line number.
+/// The keycodes of one program line.
 ///
 /// A line has one to three fields of two characters each. One field is shown alone, two
-/// are separated by a space and three by commas. The `Display` text is exactly what the
-/// calculator shows: ` 2` for the digit 2, `43 32` for RTN, `44,40, 1` for STO + 1 and
-/// `42,21,.1` for LBL .1.
+/// are separated by a space and three by commas. The `Display` text is the Handbook
+/// listing format that the program files use: ` 2` for the digit 2, `43 32` for RTN,
+/// `44  1` for STO 1, `44,40, 1` for STO + 1 and `42,21,.1` for LBL .1. The display
+/// lays the fields out in its cells slightly differently (`Listing::display_cells`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Listing {
     fields: [Field; 3],
@@ -61,12 +62,19 @@ impl Listing {
     /// fields is dotted, the one blank cell that joins them carries its point: `44 .3`
     /// is `44`, a blank cell with the point, and `3` (measured on an original HP-15C,
     /// 2026-12-12, check 40 in `docs/checks-round3.md`, for `STO .3`; the other
-    /// two-field `.n` lines are *unverified*). For example `42,21,11`, `43 32`, ` 2`,
-    /// `44 .3` and `42,21, .2`.
+    /// two-field `.n` lines are *unverified*). When the second of two fields is a single
+    /// digit it is not padded: `44 1` is `44`, a blank and `1`, so the line ends in the
+    /// digit and the whole listing is right-aligned (measured on the HP-15C ROM in a
+    /// simulator, 2026-12-14; the real-calculator reading `001- 42  1` of check 71 was a
+    /// miscount).
+    /// For example `42,21,11`, `43 32`, ` 2`, `44 .3`, `44 1` and `42,21, .2`.
     pub(crate) fn display_cells(&self) -> String {
         let fields = &self.fields[..self.len];
         if let [first, second @ Field::Dotted(_)] = fields {
             return format!("{}{}", first.cells(), second.cells());
+        }
+        if let [first, Field::Code(digit @ 0..=9)] = fields {
+            return format!("{} {digit}", first.cells());
         }
         let separator = if self.len == 2 { " " } else { "," };
         fields

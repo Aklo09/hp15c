@@ -1152,7 +1152,7 @@ fn optimization_of_a_box() {
         run_pauses(&mut c),
         ["4.415    04", "4.243    04", "3.718    04", "2.045    04"]
     );
-    assert_eq!(c.display().text, "Error 1");
+    assert_eq!(c.display().text, " Error  1");
     assert_display(&mut c, "BSP", "A     2  1");
 
     // The slopes look promising: five more samples, N = 8 from now on.
