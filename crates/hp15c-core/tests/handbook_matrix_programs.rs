@@ -146,7 +146,7 @@ fn one_step_residual_correction() {
     store_elements(&mut c, "ex", &["1", "0", "0", "0", "1", "0", "0", "0", "1"]);
     c.press_keys("sqrt").unwrap();
     run_to_stop(&mut c);
-    assert_eq!(c.display().text, "b     3   3");
+    assert_eq!(c.display().text, "b     3  3");
 
     // The uncorrected solution, p. 102.
     assert_elements(
@@ -231,12 +231,12 @@ fn solving_a_large_system_of_complex_equations() {
     assert_display(&mut c, "8 ENTER 3 /", "2.6667");
     assert_display(&mut c, "- STO sqrt", "147.3333");
 
-    assert_display(&mut c, "RCL CHS sqrt", "A     4   8");
-    assert_display(&mut c, "f +", "A     8   4");
-    assert_display(&mut c, "f CHS 2", "A     8   8");
-    assert_display(&mut c, "STO f EEX", "A     8   8");
+    assert_display(&mut c, "RCL CHS sqrt", "A     4  8");
+    assert_display(&mut c, "f +", "A     8  4");
+    assert_display(&mut c, "f CHS 2", "A     8  8");
+    assert_display(&mut c, "STO f EEX", "A     8  8");
     // f 1/x is the reciprocal while USER mode is on.
-    assert_display(&mut c, "f 1/x", "A     8   8");
+    assert_display(&mut c, "f 1/x", "A     8  8");
 
     // Make room for the right-hand matrix B by dropping the second half of the rows of A.
     assert_display(&mut c, "4 ENTER 8", "8");
@@ -245,23 +245,23 @@ fn solving_a_large_system_of_complex_equations() {
     assert_display(&mut c, "f SIN ex", "2.0000");
     assert_display(&mut c, "f CHS 1", "2.0000");
     assert_display(&mut c, "1 0 STO ex", "10.0000");
-    assert_display(&mut c, "RCL CHS sqrt", "A     4   8");
-    assert_display(&mut c, "RCL CHS ex", "b     4   2");
-    assert_display(&mut c, "f +", "b     8   1");
-    assert_display(&mut c, "f CHS 2", "b     8   2");
-    assert_display(&mut c, "f EEX 10x", "b     8   2");
-    assert_display(&mut c, "*", "C     4   2");
-    assert_display(&mut c, "f CHS 4", "C     2   4");
-    assert_display(&mut c, "f CHS 2", "C     2   8");
+    assert_display(&mut c, "RCL CHS sqrt", "A     4  8");
+    assert_display(&mut c, "RCL CHS ex", "b     4  2");
+    assert_display(&mut c, "f +", "b     8  1");
+    assert_display(&mut c, "f CHS 2", "b     8  2");
+    assert_display(&mut c, "f EEX 10x", "b     8  2");
+    assert_display(&mut c, "*", "C     4  2");
+    assert_display(&mut c, "f CHS 4", "C     2  4");
+    assert_display(&mut c, "f CHS 2", "C     2  8");
     assert_display(&mut c, "1 ENTER 8", "8");
     assert_display(&mut c, "f SIN 10x", "8.0000");
-    assert_display(&mut c, "RCL f EEX", "C     1   8");
-    assert_display(&mut c, "f CHS 4", "C     8   1");
-    assert_display(&mut c, "g +", "C     4   2");
+    assert_display(&mut c, "RCL f EEX", "C     1  8");
+    assert_display(&mut c, "f CHS 4", "C     8  1");
+    assert_display(&mut c, "g +", "C     4  2");
 
     // The currents in rectangular form, then as phasors in degrees.
-    assert_display(&mut c, "f CHS 1", "C     4   2");
-    assert_display(&mut c, "f 8 4", "C     4   2");
+    assert_display(&mut c, "f CHS 1", "C     4  2");
+    assert_display(&mut c, "f 8 4", "C     4  2");
     // The Handbook prints Re(I1) as 1.9550 -04, but its own |I1| = 4.1013 -03 and
     // Arg(I1) = 87.212 degrees need 1.9952 -04, the value computed here (the exact
     // solution is 1.9958 -04; the system is ill-conditioned). It reads as a misprint.
@@ -401,15 +401,15 @@ fn least_squares_using_normal_equations() {
     assert_display(&mut c, "RCL yx", "0.413552218");
     c.press_keys("ex").unwrap();
     run_to_stop(&mut c);
-    assert_eq!(c.display().text, "d     3   1");
+    assert_eq!(c.display().text, "d     3  1");
 
     // The reduced model drops UR, the last column of A.
-    assert_display(&mut c, "RCL CHS sqrt", "A    11   3");
-    assert_display(&mut c, "f CHS 4", "A     3  11");
+    assert_display(&mut c, "RCL CHS sqrt", "A    11  3");
+    assert_display(&mut c, "f CHS 4", "A     3 11");
     assert_display(&mut c, "2 ENTER 1 1", "11");
     assert_display(&mut c, "f SIN sqrt", "11.00000000");
-    assert_display(&mut c, "RCL CHS sqrt", "A     2  11");
-    assert_display(&mut c, "f CHS 4", "A    11   2");
+    assert_display(&mut c, "RCL CHS sqrt", "A     2 11");
+    assert_display(&mut c, "f CHS 4", "A    11  2");
     c.press_keys("sqrt").unwrap();
     run_to_stop(&mut c);
     assert_eq!(c.display().text, "16.78680552");
@@ -419,15 +419,15 @@ fn least_squares_using_normal_equations() {
     assert_display(&mut c, "RCL yx", "0.380094935");
     c.press_keys("ex").unwrap();
     run_to_stop(&mut c);
-    assert_eq!(c.display().text, "d     2   1");
+    assert_eq!(c.display().text, "d     2  1");
 
     // The constant alone drops PPI too.
-    assert_display(&mut c, "RCL CHS sqrt", "A    11   2");
-    assert_display(&mut c, "f CHS 4", "A     2  11");
+    assert_display(&mut c, "RCL CHS sqrt", "A    11  2");
+    assert_display(&mut c, "f CHS 4", "A     2 11");
     assert_display(&mut c, "1 ENTER 1 1", "11");
     assert_display(&mut c, "f SIN sqrt", "11.00000000");
-    assert_display(&mut c, "RCL CHS sqrt", "A     1  11");
-    assert_display(&mut c, "f CHS 4", "A    11   1");
+    assert_display(&mut c, "RCL CHS sqrt", "A     1 11");
+    assert_display(&mut c, "f CHS 4", "A    11  1");
     c.press_keys("sqrt").unwrap();
     run_to_stop(&mut c);
     assert_eq!(c.display().text, "68.08545454");
@@ -1153,7 +1153,7 @@ fn optimization_of_a_box() {
         ["4.415    04", "4.243    04", "3.718    04", "2.045    04"]
     );
     assert_eq!(c.display().text, "Error 1");
-    assert_display(&mut c, "BSP", "A     2   1");
+    assert_display(&mut c, "BSP", "A     2  1");
 
     // The slopes look promising: five more samples, N = 8 from now on.
     assert_display(&mut c, "5 STO 7", "5.000    00");

@@ -316,11 +316,11 @@ fn the_element_text_aligns_the_row_and_swaps_the_radix_mark() {
 fn a_result_matrix_operation_waits_for_the_release() {
     let mut c = a_and_b_in_the_stack();
     c.hold(Key::Add);
-    assert_eq!(c.display().text, "C     0   0");
+    assert_eq!(c.display().text, "C     0  0");
     assert_eq!(c.x_value(), Value::Matrix(MatrixName::B));
     assert_eq!(c.matrix(MatrixName::C).rows(), 0);
     c.release();
-    assert_eq!(c.display().text, "C     2   2");
+    assert_eq!(c.display().text, "C     2  2");
     assert_eq!(c.matrix(MatrixName::C).get(2, 2).unwrap().to_f64(), 5.0);
 }
 
@@ -341,15 +341,15 @@ fn only_operations_that_store_into_the_result_matrix_wait() {
     // 1/x with a descriptor in X (the inverse of B into C).
     let mut c = a_and_b_in_the_stack();
     c.hold(Key::Reciprocal);
-    assert_eq!(c.display().text, "C     0   0");
+    assert_eq!(c.display().text, "C     0  0");
     c.release();
-    assert_eq!(c.display().text, "C     2   2");
+    assert_eq!(c.display().text, "C     2  2");
 
     // MATRIX 9 (determinant, which leaves the LU form in the result matrix).
     let mut c = a_and_b_in_the_stack();
     c.press_keys("f CHS").unwrap();
     c.hold(Key::D9);
-    assert_eq!(c.display().text, "C     0   0");
+    assert_eq!(c.display().text, "C     0  0");
     c.release();
     assert_eq!(c.matrix(MatrixName::C).rows(), 2);
 
@@ -357,7 +357,7 @@ fn only_operations_that_store_into_the_result_matrix_wait() {
     let mut c = a_and_b_in_the_stack();
     c.press_keys("f CHS").unwrap();
     c.hold(Key::D4);
-    assert_eq!(c.display().text, "b     2   2");
+    assert_eq!(c.display().text, "b     2  2");
     c.release();
 
     // A number-only operation acts at once.
@@ -424,7 +424,7 @@ fn an_error_in_the_deferred_operation_shows_at_the_release() {
         .unwrap();
     // A is 2 x 3 and B is empty: the dimensions do not match for +.
     c.hold(Key::Add);
-    assert_eq!(c.display().text, "A     2   3");
+    assert_eq!(c.display().text, "A     2  3");
     c.release();
     assert_eq!(c.display().text, "Error 11");
 }

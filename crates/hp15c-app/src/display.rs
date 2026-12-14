@@ -226,6 +226,8 @@ mod tests {
         assert_eq!(positive[9..], negative[9..]);
         assert_eq!(lcd_cells("001-42,21,11").len(), 11);
         assert_eq!(lcd_cells("-1,234,567,890").len(), 11);
+        assert_eq!(lcd_cells("A--   2  2").len(), 11);
+        assert_eq!(lcd_cells("C    23  2").len(), 11);
     }
 
     #[test]
