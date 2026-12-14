@@ -207,7 +207,7 @@ fn only_a_write_to_2_2_clears_the_lu_mark() {
                 "{keys} at ({row}, {column})"
             );
             c.press_keys(RCL_B).unwrap();
-            let shown = if is_lu { "b--   2   2" } else { "b     2   2" };
+            let shown = if is_lu { "b--   2  2" } else { "b     2  2" };
             assert_eq!(c.display().text, shown, "{keys}");
         }
     }
@@ -252,13 +252,13 @@ fn storing_b11_back_loses_the_row_exchange_in_a_2x2() {
 #[test]
 fn storing_a_diagonal_element_back_changes_the_determinant_in_a_3x3() {
     let mut c = lu_3x3();
-    assert_display(&mut c, "RCL CHS ex", "b--   3   3");
+    assert_display(&mut c, "RCL CHS ex", "b--   3  3");
     assert_display(&mut c, "1 STO 0 1 STO 1 RCL ex STO ex", "7.0000");
     c.press_keys(&format!("{RCL_B} {DET}")).unwrap();
     assert_eq!(c.display().text, "3.0000");
     let mut c = lu_3x3();
     c.press_keys("3 STO 0 3 STO 1 RCL ex STO ex").unwrap();
-    assert_display(&mut c, RCL_B, "b--   3   3");
+    assert_display(&mut c, RCL_B, "b--   3  3");
     assert_display(&mut c, DET, "3.0000");
 }
 
@@ -360,11 +360,11 @@ fn a_negative_number_on_the_diagonal_is_ordinary() {
     c.press_keys("f EEX ex RCL CHS sqrt").unwrap();
     assert_display(&mut c, "f CHS 9", "2.0000");
     assert_display(&mut c, "3 ENTER 1 ENTER 1 STO g ex", "3.0000");
-    assert_display(&mut c, RCL_B, "b--   2   2");
+    assert_display(&mut c, RCL_B, "b--   2  2");
     assert_display(&mut c, DET, "2.0000");
     c.press_keys("RCL CHS sqrt f CHS 9").unwrap();
     assert_display(&mut c, "3 CHS ENTER 1 ENTER 1 STO g ex", "-3.0000");
-    assert_display(&mut c, RCL_B, "b--   2   2");
+    assert_display(&mut c, RCL_B, "b--   2  2");
     assert_display(&mut c, DET, "-2.0000");
 }
 
@@ -375,7 +375,7 @@ fn a_1x1_matrix_is_never_an_lu_form() {
     c.press_keys("1 ENTER 1 f SIN sqrt 5 ENTER 1 ENTER 1 STO g sqrt f EEX ex RCL CHS sqrt")
         .unwrap();
     assert_display(&mut c, "f CHS 9", "5.0000");
-    assert_display(&mut c, RCL_B, "b     1   1");
+    assert_display(&mut c, RCL_B, "b     1  1");
     assert!(!c.matrix(MatrixName::B).is_lu());
     // Division by a 1 x 1 matrix leaves it ordinary too.
     c.press_keys("RCL CHS sqrt RCL CHS ex /").unwrap();
@@ -392,7 +392,7 @@ fn a_zero_pivot_written_into_an_lu_form_is_error_0() {
     let mut c = lu_2x2();
     c.press_keys("f EEX 10x").unwrap();
     assert_display(&mut c, "0 ENTER 1 ENTER 1 STO g ex", "0.0000");
-    assert_display(&mut c, RCL_B, "b--   2   2");
+    assert_display(&mut c, RCL_B, "b--   2  2");
     assert_display(&mut c, "1/x", "Error 0");
     c.press_keys("ON").unwrap();
     assert_display(&mut c, "RCL CHS ex f CHS 9", "0.0000");

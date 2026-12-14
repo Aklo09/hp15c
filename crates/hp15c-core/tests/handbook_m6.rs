@@ -1009,7 +1009,7 @@ fn missing_label_and_descriptor_estimates() {
     clear_error(&mut c, 4);
     // A descriptor in X: DIM A, then RCL MATRIX A.
     let mut c = with(&[QUADRATIC]);
-    assert_display(&mut c, "2 ENTER 2 f SIN sqrt RCL CHS sqrt", "A     2   2");
+    assert_display(&mut c, "2 ENTER 2 f SIN sqrt RCL CHS sqrt", "A     2  2");
     assert_display(&mut c, "f / 0", "Error 1");
 }
 
@@ -1832,7 +1832,7 @@ fn missing_label_and_descriptors() {
     clear_error(&mut c, 4);
     // A descriptor in X: DIM A, then RCL MATRIX A.
     let mut c = with(&[IDENTITY]);
-    assert_display(&mut c, "2 ENTER 2 f SIN sqrt RCL CHS sqrt", "A     2   2");
+    assert_display(&mut c, "2 ENTER 2 f SIN sqrt RCL CHS sqrt", "A     2  2");
     assert_display(&mut c, "f * 1", "Error 1");
     // The function leaves the descriptor of A in X: Error 1 at its RTN, and the ∫ is gone.
     let mut c = with(&[&[

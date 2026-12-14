@@ -809,7 +809,7 @@ impl Calculator {
     /// storage register or a matrix element. A number gets the display's rounding, its
     /// switch from FIX to scientific form, the overflow value `9.999999 99` and the digit
     /// separators; a descriptor gets the matrix name, its dimensions and the LU dashes
-    /// (`A     2   3`, `C--   8   8`). An imaginary part is a plain [`Real`], so it is
+    /// (`A     2  3`, `C--   8  8`). An imaginary part is a plain [`Real`], so it is
     /// formatted the same way. The text of a number being keyed in is not a [`Value`]:
     /// [`Calculator::display`] shows it in X.
     ///
@@ -827,7 +827,7 @@ impl Calculator {
     /// assert_eq!(calc.format(calc.y_value()), "1.23     03");
     /// // Any number, such as an element of a matrix, and a descriptor.
     /// assert_eq!(calc.format(Value::Number(Real::from_scaled(false, 25, -2))), "2.50    -01");
-    /// assert_eq!(calc.format(Value::Matrix(MatrixName::B)), "b     0   0");
+    /// assert_eq!(calc.format(Value::Matrix(MatrixName::B)), "b     0  0");
     /// ```
     pub fn format(&self, value: Value) -> String {
         self.counting(|c| c.format_impl(value))
@@ -966,7 +966,7 @@ impl Calculator {
     /// calc.press_keys("2 ENTER 3 f SIN sqrt RCL CHS sqrt").unwrap();
     /// assert_eq!(calc.x_value(), Value::Matrix(MatrixName::A));
     /// assert_eq!(calc.y().to_f64(), 3.0);
-    /// assert_eq!(calc.display().text, "A     2   3");
+    /// assert_eq!(calc.display().text, "A     2  3");
     /// // The plain accessor gives zero for a descriptor.
     /// assert_eq!(calc.x().to_f64(), 0.0);
     /// ```
@@ -2763,7 +2763,7 @@ mod tests {
         );
         assert_eq!(back.result_matrix(), MatrixName::C);
         assert_eq!(back.matrix(MatrixName::A).elements(), [real(5); 6]);
-        assert_eq!(back.display().text, "A     2   3");
+        assert_eq!(back.display().text, "A     2  3");
         // A number is still written as a number, and a descriptor as its letter.
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(value["memory"]["index"], "B");
@@ -2866,7 +2866,7 @@ mod tests {
         state["matrices"]["matrices"][2]["pivots"] = serde_json::json!([1, 1]);
         let c: Calculator = serde_json::from_value(state.clone()).unwrap();
         assert!(c.matrix(MatrixName::C).is_lu());
-        assert_eq!(c.display().text, "C--   2   2");
+        assert_eq!(c.display().text, "C--   2  2");
         // Only a square matrix can be in LU form.
         state["matrices"]["matrices"][2]["rows"] = 1.into();
         state["matrices"]["matrices"][2]["elements"] =

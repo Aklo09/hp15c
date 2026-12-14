@@ -141,28 +141,28 @@ fn dimension_a_to_2_by_3() {
 fn recall_matrix_and_dimensions() {
     let mut calc = with_a(2, 3);
     // B has not been dimensioned: `b 0 0`.
-    assert_display(&mut calc, "RCL f CHS ex", "b     0   0");
+    assert_display(&mut calc, "RCL f CHS ex", "b     0  0");
     assert_eq!(calc.x_value(), B);
     // RCL DIM A: columns in X, rows in Y.
     assert_display(&mut calc, "RCL f SIN sqrt", "3.0000");
     assert_display(&mut calc, "x<>y", "2.0000");
     // The keystrokes in the Handbook leave out the f.
-    assert_display(&mut calc, "RCL CHS sqrt", "A     2   3");
+    assert_display(&mut calc, "RCL CHS sqrt", "A     2  3");
     assert_display(&mut calc, "RCL SIN sqrt", "3.0000");
     assert_display(&mut calc, "x<>y", "2.0000");
     // The five names and the 11-character layout of the display.
     for (letter, text) in [
-        ("sqrt", "A     0   0"),
-        ("ex", "b     0   0"),
-        ("10x", "C     0   0"),
-        ("yx", "d     0   0"),
-        ("1/x", "E     0   0"),
+        ("sqrt", "A     0  0"),
+        ("ex", "b     0  0"),
+        ("10x", "C     0  0"),
+        ("yx", "d     0  0"),
+        ("1/x", "E     0  0"),
     ] {
         let mut calc = Calculator::new();
         assert_display(&mut calc, &format!("RCL CHS {letter}"), text);
     }
-    assert_display(&mut with_a(4, 4), "RCL CHS sqrt", "A     4   4");
-    assert_display(&mut with_a(46, 1), "RCL CHS sqrt", "A    46   1");
+    assert_display(&mut with_a(4, 4), "RCL CHS sqrt", "A     4  4");
+    assert_display(&mut with_a(46, 1), "RCL CHS sqrt", "A    46  1");
 }
 
 /// The number accessors give zero (or Error 1, for registers) when a descriptor is there.
@@ -337,11 +337,11 @@ fn matrix_0_and_matrix_1() {
 #[test]
 fn copy_and_fill() {
     let mut calc = with_a(2, 3);
-    assert_display(&mut calc, "RCL CHS sqrt", "A     2   3");
+    assert_display(&mut calc, "RCL CHS sqrt", "A     2  3");
     // STO MATRIX B redimensions B and copies A; the descriptor stays in X.
-    assert_display(&mut calc, "STO CHS ex", "A     2   3");
+    assert_display(&mut calc, "STO CHS ex", "A     2  3");
     assert_eq!(dims(&calc, MatrixName::B), (2, 3));
-    assert_display(&mut calc, "RCL CHS ex", "b     2   3");
+    assert_display(&mut calc, "RCL CHS ex", "b     2  3");
 
     // A number in X goes into every element (p. 147), and the stack does not change.
     let mut calc = with_a(2, 3);
@@ -386,7 +386,7 @@ fn result_matrix() {
     let mut calc = Calculator::new();
     // Matrix A is the result matrix at reset (p. 148, footnote).
     assert_eq!(calc.result_matrix(), MatrixName::A);
-    assert_display(&mut calc, "RCL f EEX", "A     0   0");
+    assert_display(&mut calc, "RCL f EEX", "A     0  0");
 
     // f RESULT C designates C and leaves the stack alone.
     let mut calc = Calculator::new();
@@ -395,16 +395,16 @@ fn result_matrix() {
     assert_eq!(calc.result_matrix(), MatrixName::C);
     assert_stack(&calc, [3.0, 2.0, 0.0, 0.0]);
     // RCL RESULT puts the descriptor of the result matrix in X and lifts the stack.
-    assert_display(&mut calc, "RCL f EEX", "C     2   3");
+    assert_display(&mut calc, "RCL f EEX", "C     2  3");
     assert_eq!(stack(&calc), [C, num(3.0), num(2.0), num(0.0)]);
     // The abbreviated form without the f, as in the Handbook.
-    assert_display(&mut calc, "RCL EEX", "C     2   3");
+    assert_display(&mut calc, "RCL EEX", "C     2  3");
     // STO RESULT designates the matrix whose descriptor is in X.
     calc.press_keys("RCL CHS ex").unwrap();
-    assert_display(&mut calc, "STO f EEX", "b     0   0");
+    assert_display(&mut calc, "STO f EEX", "b     0  0");
     assert_eq!(calc.result_matrix(), MatrixName::B);
     calc.press_keys("RCL CHS yx").unwrap();
-    assert_display(&mut calc, "STO EEX", "d     0   0");
+    assert_display(&mut calc, "STO EEX", "d     0  0");
     assert_eq!(calc.result_matrix(), MatrixName::D);
     // A number in X is Error 11 (Appendix A, p. 208) and the result matrix stays.
     calc.press_keys("5").unwrap();
@@ -493,7 +493,7 @@ fn lstx_recalls_a_descriptor() {
     let mut calc: Calculator = serde_json::from_value(state).unwrap();
     assert_eq!(calc.last_x_value(), A);
     assert_eq!(calc.last_x().to_f64(), 0.0);
-    assert_display(&mut calc, "g ENTER", "A     2   2");
+    assert_display(&mut calc, "g ENTER", "A     2  2");
     assert_eq!(calc.x_value(), A);
     // LSTx lifts the stack like any recall, and a function on it is Error 1.
     assert_eq!(calc.y_value(), num(2.0));
@@ -1043,7 +1043,7 @@ fn a_program_with_matrix_instructions() {
     assert_eq!(calc.result_matrix(), MatrixName::B);
     // X is the result matrix B, Y and Z are the dimensions of C, T is the descriptor of B
     // that STO MATRIX C left in X when RCL DIM lifted the stack.
-    assert_eq!(calc.display().text, "b     2   3");
+    assert_eq!(calc.display().text, "b     2  3");
     assert_eq!(stack(&calc), [B, num(3.0), num(2.0), B]);
 }
 
@@ -1059,12 +1059,12 @@ fn section_12_introductory_example_dimensions() {
     calc.press_keys("f EEX 10x").unwrap();
     assert_eq!(calc.result_matrix(), MatrixName::C);
     // RCL MATRIX B and RCL MATRIX A enter the descriptors, p. 140.
-    assert_display(&mut calc, "RCL CHS ex", "b     2   1");
-    assert_display(&mut calc, "RCL CHS sqrt", "A     2   2");
+    assert_display(&mut calc, "RCL CHS ex", "b     2  1");
+    assert_display(&mut calc, "RCL CHS sqrt", "A     2  2");
     assert_eq!(calc.y_value(), B);
     // f MATRIX 0 clears all matrices.
     calc.press_keys("f CHS 0").unwrap();
-    assert_display(&mut calc, "RCL CHS sqrt", "A     0   0");
+    assert_display(&mut calc, "RCL CHS sqrt", "A     0  0");
 }
 
 /// STO RESULT, RCL RESULT, MATRIX 0 and MATRIX 1 run inside a program.
@@ -1091,7 +1091,7 @@ fn result_and_matrix_instructions_run_in_a_program() {
     );
     calc.press_keys("f sqrt").unwrap();
     run_to_stop(&mut calc);
-    assert_eq!(calc.display().text, "C     0   0");
+    assert_eq!(calc.display().text, "C     0  0");
     assert_eq!(calc.result_matrix(), MatrixName::C);
     assert_eq!(calc.x_value(), C);
     assert_eq!(common::reg(&calc, 0, false), 1.0);
@@ -1135,7 +1135,7 @@ fn serde_round_trip_and_checks() {
         back.matrix(MatrixName::A).elements(),
         [Real::from_scaled(false, 5, 0); 6]
     );
-    assert_eq!(back.display().text, "A     2   3");
+    assert_eq!(back.display().text, "A     2  3");
     assert_eq!(back.memory_status(), calc.memory_status());
 
     let load = |edit: &dyn Fn(&mut serde_json::Value)| {
@@ -1672,7 +1672,7 @@ fn g_forms_with_a_number_in_i_accept_descriptors() {
     assert_display(
         &mut calc,
         "RCL CHS sqrt ENTER 1 ENTER 1 STO g COS",
-        "A     2   2",
+        "A     2  2",
     );
     // As the row in Y.
     calc.press_keys("BSP").unwrap();
@@ -2062,7 +2062,7 @@ fn solve_linear_system_p139() {
     calc.press_keys(&result_keys(MC)).unwrap();
     calc.press_keys(&format!("{} {}", rcl(MB), rcl(MA)))
         .unwrap();
-    assert_display(&mut calc, "/", "C     2   1");
+    assert_display(&mut calc, "/", "C     2  1");
     assert_eq!(dims(&calc, MC), (2, 1));
     assert_elements(&calc, MC, &[-11.28873239, 8.249608762]);
     // The display of the elements in FIX 4: -11.2887 and 8.2496.
@@ -2083,12 +2083,12 @@ fn transpose_p151() {
     // A descriptor in X, a number in Y and something in LASTx stay as they are.
     calc.press_keys("5 ENTER RCL f CHS ex").unwrap();
     let before = (stack(&calc), calc.last_x_value());
-    assert_display(&mut calc, "f CHS 4", "b     3   2");
+    assert_display(&mut calc, "f CHS 4", "b     3  2");
     assert_eq!(dims(&calc, MB), (3, 2));
     assert_elements(&calc, MB, &[1.0, 4.0, 2.0, 5.0, 3.0, 9.0]);
     assert_eq!((stack(&calc), calc.last_x_value()), before);
     // Transposing again restores B.
-    assert_display(&mut calc, "f CHS 4", "b     2   3");
+    assert_display(&mut calc, "f CHS 4", "b     2  3");
     assert_elements(&calc, MB, &[1.0, 2.0, 3.0, 4.0, 5.0, 9.0]);
 }
 
@@ -2098,11 +2098,11 @@ fn scalar_with_a_matrix_pp152_153() {
     let mut calc = with(&[(MA, 2, 3, &["1", "2", "3", "4", "5", "9"])]);
     calc.press_keys(&result_keys(MB)).unwrap();
     assert_display(&mut calc, &format!("{} 2", rcl(MA)), "2");
-    assert_display(&mut calc, "*", "b     2   3");
+    assert_display(&mut calc, "*", "b     2  3");
     assert_elements(&calc, MB, &[2.0, 4.0, 6.0, 8.0, 10.0, 18.0]);
     // B is the result matrix and the matrix in Y: 1 − gives B − 1 in B.
     assert_display(&mut calc, "1", "1");
-    assert_display(&mut calc, "-", "b     2   3");
+    assert_display(&mut calc, "-", "b     2  3");
     assert_elements(&calc, MB, &[1.0, 3.0, 5.0, 7.0, 9.0, 17.0]);
     assert_eq!(calc.x_value(), B);
 }
@@ -2117,7 +2117,7 @@ fn subtract_matrices_pp153_154() {
     calc.press_keys(&result_keys(MC)).unwrap();
     calc.press_keys(&format!("{} {}", rcl(MB), rcl(MA)))
         .unwrap();
-    assert_display(&mut calc, "-", "C     2   3");
+    assert_display(&mut calc, "-", "C     2  3");
     assert_elements(&calc, MC, &[0.0, 1.0, 2.0, 3.0, 4.0, 8.0]);
     // A and B are unchanged.
     assert_elements(&calc, MA, &[1.0, 2.0, 3.0, 4.0, 5.0, 9.0]);
@@ -2134,7 +2134,7 @@ fn transpose_multiply_p155() {
     calc.press_keys(&result_keys(MC)).unwrap();
     calc.press_keys(&format!("{} {}", rcl(MA), rcl(MB)))
         .unwrap();
-    assert_display(&mut calc, "f CHS 5", "C     3   3");
+    assert_display(&mut calc, "f CHS 5", "C     3  3");
     assert_elements(
         &calc,
         MC,
@@ -2157,12 +2157,12 @@ fn divide_matrices_pp157_158() {
     calc.press_keys(&result_keys(MD)).unwrap();
     calc.press_keys(&format!("{} {}", rcl(MB), rcl(MA)))
         .unwrap();
-    assert_display(&mut calc, "/", "d     2   3");
+    assert_display(&mut calc, "/", "d     2  3");
     assert_eq!(
         elements(&calc, MD),
         [186.0, 141.0, 215.0, 88.0, 92.0, 116.0]
     );
-    assert_display(&mut calc, &rcl(MA), "A--   2   2");
+    assert_display(&mut calc, &rcl(MA), "A--   2  2");
     assert_elements(&calc, MB, &[274.0, 233.0, 331.0, 120.32, 112.96, 151.36]);
 }
 
@@ -2224,7 +2224,7 @@ fn lu_decomposition_and_determinant_afh() {
         // A is unchanged.
         assert!(!calc.matrix(MA).is_lu());
         assert_eq!(calc.matrix(MA).len(), 4);
-        assert_display(&mut calc, &rcl(MC), "C--   2   2");
+        assert_display(&mut calc, &rcl(MC), "C--   2  2");
     }
 }
 
@@ -2273,7 +2273,7 @@ fn reciprocal_of_a_matrix() {
     calc.press_keys("7 ENTER 8 ENTER").unwrap();
     calc.press_keys(&format!("{} {}", result_keys(MB), rcl(MA)))
         .unwrap();
-    assert_display(&mut calc, "1/x", "b     2   2");
+    assert_display(&mut calc, "1/x", "b     2  2");
     assert_elements(&calc, MB, &[-1.0, 3.0, 1.0, -2.0]);
     // LASTx has the descriptor of A, X that of B, Y Z T are as they were.
     assert_eq!(calc.last_x_value(), A);
@@ -2285,13 +2285,13 @@ fn reciprocal_of_a_matrix() {
     assert!(calc.matrix(MC).is_lu());
     calc.press_keys(&format!("{} {}", result_keys(MD), rcl(MC)))
         .unwrap();
-    assert_display(&mut calc, "1/x", "d     2   2");
+    assert_display(&mut calc, "1/x", "d     2  2");
     assert_eq!(calc.matrix(MD).elements(), calc.matrix(MB).elements());
     // The result is a plain matrix, and R may be X: C is overwritten by its inverse.
     assert!(!calc.matrix(MD).is_lu());
     calc.press_keys(&format!("{} {}", result_keys(MC), rcl(MC)))
         .unwrap();
-    assert_display(&mut calc, "1/x", "C     2   2");
+    assert_display(&mut calc, "1/x", "C     2  2");
     assert!(!calc.matrix(MC).is_lu());
     assert_elements(&calc, MC, &[-1.0, 3.0, 1.0, -2.0]);
     // A pivoted matrix.
@@ -2401,12 +2401,12 @@ fn storing_an_element_clears_the_lu_flag() {
     calc.press_keys(&format!("{} {}", result_keys(MB), rcl(MA)))
         .unwrap();
     assert_display(&mut calc, "f CHS 9", "-2.0000");
-    assert_display(&mut calc, &rcl(MB), "b--   2   2");
+    assert_display(&mut calc, &rcl(MB), "b--   2  2");
     // STO g B writes 0 into B(2,2), which held about 0.6667; the form is gone.
     assert_display(&mut calc, "0 ENTER 2 ENTER 2 STO g ex", "0.0000");
-    assert_display(&mut calc, &rcl(MB), "b     2   2");
+    assert_display(&mut calc, &rcl(MB), "b     2  2");
     // B is inverted as an ordinary matrix, into itself as the result matrix.
-    assert_display(&mut calc, "1/x", "b     2   2");
+    assert_display(&mut calc, "1/x", "b     2  2");
     calc.press_keys(&rcl(MB)).unwrap();
     assert_display(&mut calc, "f CHS 9", "-0.7500");
 }
@@ -2465,7 +2465,7 @@ fn scalar_and_matrix_in_stack_order() {
     let mut calc = with(&[(MA, 2, 2, &["2", "3", "1", "1"])]);
     calc.press_keys(&result_keys(MB)).unwrap();
     calc.press_keys(&format!("2 {}", rcl(MA))).unwrap();
-    assert_display(&mut calc, "/", "b     2   2");
+    assert_display(&mut calc, "/", "b     2  2");
     assert_elements(&calc, MB, &[-2.0, 6.0, 2.0, -4.0]);
     assert!(!calc.matrix(MA).is_lu());
 }
@@ -2508,13 +2508,13 @@ fn matrix_product() {
     calc.press_keys(&result_keys(MC)).unwrap();
     calc.press_keys(&format!("{} {}", rcl(MA), rcl(MB)))
         .unwrap();
-    assert_display(&mut calc, "*", "C     2   2");
+    assert_display(&mut calc, "*", "C     2  2");
     assert_eq!(elements(&calc, MC), [14.0, 41.0, 41.0, 122.0]);
     // A matrix times itself is fine when R is another matrix.
     calc.press_keys(&result_keys(MD)).unwrap();
     calc.press_keys(&format!("{} {}", rcl(MC), rcl(MC)))
         .unwrap();
-    assert_display(&mut calc, "*", "d     2   2");
+    assert_display(&mut calc, "*", "d     2  2");
     assert_eq!(elements(&calc, MD), [1877.0, 5576.0, 5576.0, 16565.0]);
     // B·A is 3×3.
     calc.press_keys(&result_keys(MC)).unwrap();
@@ -2538,7 +2538,7 @@ fn chs_on_a_matrix() {
     assert!(calc.matrix(MA).is_lu());
     calc.press_keys(&format!("7 {}", rcl(MA))).unwrap();
     let before = (stack(&calc), calc.last_x_value());
-    assert_display(&mut calc, "CHS", "A     2   2");
+    assert_display(&mut calc, "CHS", "A     2  2");
     assert_eq!((stack(&calc), calc.last_x_value()), before);
     assert_elements(&calc, MA, &[-2.0, -3.0, -0.5, 0.5]);
     assert!(!calc.matrix(MA).is_lu());
@@ -2565,13 +2565,13 @@ fn zero_by_zero_matrices_work_as_empty_matrices() {
         calc
     };
     let cases = [
-        (format!("{b} ENTER +"), "C     0   0"),
-        (format!("{b} 1/x"), "C     0   0"),
+        (format!("{b} ENTER +"), "C     0  0"),
+        (format!("{b} 1/x"), "C     0  0"),
         (format!("{b} f CHS 9"), "1.0000"),
-        (format!("{b} 2 *"), "C     0   0"),
-        (format!("{b} ENTER *"), "C     0   0"),
-        (format!("{b} ENTER /"), "C     0   0"),
-        (format!("{b} f CHS 4"), "b     0   0"),
+        (format!("{b} 2 *"), "C     0  0"),
+        (format!("{b} ENTER *"), "C     0  0"),
+        (format!("{b} ENTER /"), "C     0  0"),
+        (format!("{b} f CHS 4"), "b     0  0"),
     ];
     for (keys, shown) in cases {
         let mut calc = new_calc();
@@ -2596,11 +2596,11 @@ fn zero_by_zero_matrices_work_as_empty_matrices() {
     // The other operations on a 0 x 0 matrix leave a 0 x 0 matrix (*unverified*).
     for keys in [PYX, CYX, MATRIX_2, MATRIX_3] {
         let mut calc = new_calc();
-        assert_display(&mut calc, &format!("{b} {keys}"), "b     0   0");
+        assert_display(&mut calc, &format!("{b} {keys}"), "b     0  0");
     }
     let mut calc = new_calc();
     calc.press_keys(&result_keys(MC)).unwrap();
-    assert_display(&mut calc, &format!("{b} ENTER f CHS 5"), "C     0   0");
+    assert_display(&mut calc, &format!("{b} ENTER f CHS 5"), "C     0  0");
 }
 
 /// A calculator for the error tests: A 2×3, B 3×2, C 2×2, D 2×2 in LU form, and E left
@@ -2716,7 +2716,7 @@ fn result_matrix_that_does_not_fit_is_error_10() {
     // MATRIX 4 never needs room: it only changes the shape.
     let mut calc = filled(&[(MA, 2, 23)]);
     calc.press_keys(&rcl(MA)).unwrap();
-    assert_display(&mut calc, "f CHS 4", "A    23   2");
+    assert_display(&mut calc, "f CHS 4", "A    23  2");
     // Error 11 is reported before Error 10: B is 2×8 and A 4×4, and C would not fit.
     let mut calc = filled(&[(MA, 4, 4), (MB, 2, 8)]);
     calc.press_keys(&format!("{} {a} {b}", result_keys(MC)))
@@ -2753,7 +2753,7 @@ fn division_by_zero_is_error_0() {
     calc.press_keys(&format!("{} f CHS 9", rcl(MA))).unwrap();
     assert!(calc.matrix(MB).is_lu());
     calc.press_keys(&rcl(MB)).unwrap();
-    assert_display(&mut calc, "1/x", "b     2   2");
+    assert_display(&mut calc, "1/x", "b     2  2");
 }
 
 /// MATRIX 6: R − YX with one rounding per element, R keeping its size and losing its LU
@@ -2772,7 +2772,7 @@ fn residual() {
     let before = elements(&calc, MD);
     calc.press_keys(&format!("{} {}", rcl(MA), rcl(MB)))
         .unwrap();
-    assert_display(&mut calc, "f CHS 6", "d     2   2");
+    assert_display(&mut calc, "f CHS 6", "d     2  2");
     // AB is [[19, 22], [43, 50]].
     let product = [19.0, 22.0, 43.0, 50.0];
     let expected: Vec<f64> = before.iter().zip(product).map(|(r, p)| r - p).collect();
@@ -3052,11 +3052,11 @@ const MATRIX_3: &str = "f CHS 3";
 fn py_x_and_cy_x_p163() {
     let zc = [4.0, 3.0, 7.0, -2.0, 1.0, 5.0, 3.0, 8.0];
     let mut calc = with(&[(MA, 2, 4, &["4", "3", "7", "-2", "1", "5", "3", "8"])]);
-    assert_display(&mut calc, &rcl(MA), "A     2   4");
-    assert_display(&mut calc, PYX, "A     4   2");
+    assert_display(&mut calc, &rcl(MA), "A     2  4");
+    assert_display(&mut calc, PYX, "A     4  2");
     assert_eq!(dims(&calc, MA), (4, 2));
     assert_elements(&calc, MA, &[4.0, 7.0, 1.0, 3.0, 3.0, -2.0, 5.0, 8.0]);
-    assert_display(&mut calc, CYX, "A     2   4");
+    assert_display(&mut calc, CYX, "A     2  4");
     assert_eq!(dims(&calc, MA), (2, 4));
     assert_elements(&calc, MA, &zc);
 }
@@ -3066,9 +3066,9 @@ fn py_x_and_cy_x_p163() {
 fn matrix_2_and_3_p164() {
     let mut calc = with(&[(MA, 2, 2, &["1", "6", "4", "5"])]);
     calc.press_keys(&rcl(MA)).unwrap();
-    assert_display(&mut calc, MATRIX_2, "A     2   4");
+    assert_display(&mut calc, MATRIX_2, "A     2  4");
     assert_elements(&calc, MA, &[1.0, 6.0, -4.0, -5.0, 4.0, 5.0, 1.0, 6.0]);
-    assert_display(&mut calc, MATRIX_3, "A     2   2");
+    assert_display(&mut calc, MATRIX_3, "A     2  2");
     assert_elements(&calc, MA, &[1.0, 6.0, 4.0, 5.0]);
 }
 
@@ -3088,10 +3088,10 @@ fn assert_shown(calc: &mut Calculator, name: MatrixName, shown: &[&str]) {
 fn complex_inverse_and_product_pp165_to_167() {
     let mut calc = with(&[(MA, 2, 4, &["4", "3", "7", "-2", "1", "5", "3", "8"])]);
     calc.press_keys(&format!("{} {}", rcl(MA), PYX)).unwrap();
-    assert_display(&mut calc, MATRIX_2, "A     4   4");
+    assert_display(&mut calc, MATRIX_2, "A     4  4");
     calc.press_keys(&result_keys(MB)).unwrap();
-    assert_display(&mut calc, "1/x", "b     4   4");
-    assert_display(&mut calc, MATRIX_3, "b     4   2");
+    assert_display(&mut calc, "1/x", "b     4  4");
+    assert_display(&mut calc, MATRIX_3, "b     4  2");
     // The real part of Z⁻¹ above its imaginary part, in FIX 4.
     calc.press_keys("f 7 4").unwrap();
     assert_shown(
@@ -3104,10 +3104,10 @@ fn complex_inverse_and_product_pp165_to_167() {
 
     // ZZ⁻¹: the Handbook's residuals (−2.85E−10 and so on) come from the calculator's
     // own rounding, so only the closeness to the identity's ZP is checked.
-    assert_display(&mut calc, &rcl(MA), "A     4   4");
-    assert_display(&mut calc, &rcl(MB), "b     4   2");
+    assert_display(&mut calc, &rcl(MA), "A     4  4");
+    assert_display(&mut calc, &rcl(MB), "b     4  2");
     calc.press_keys(&result_keys(MC)).unwrap();
-    assert_display(&mut calc, "*", "C     4   2");
+    assert_display(&mut calc, "*", "C     4  2");
     let c = elements(&calc, MC);
     let identity = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0];
     for (got, want) in c.iter().zip(identity) {
@@ -3129,10 +3129,10 @@ fn complex_system_pp169_to_171() {
     ]);
     calc.press_keys(&format!("{} {}", rcl(MB), rcl(MA)))
         .unwrap();
-    assert_display(&mut calc, MATRIX_2, "A     4   4");
+    assert_display(&mut calc, MATRIX_2, "A     4  4");
     calc.press_keys(&result_keys(MC)).unwrap();
-    assert_display(&mut calc, "/", "C     4   1");
-    assert_display(&mut calc, CYX, "C     2   2");
+    assert_display(&mut calc, "/", "C     4  1");
+    assert_display(&mut calc, CYX, "C     2  2");
     calc.press_keys("f 7 4").unwrap();
     assert_shown(&mut calc, MC, &["0.0372", "0.1311", "0.0437", "0.1543"]);
 }
@@ -3187,14 +3187,14 @@ fn matrix_2_error_10() {
 
     let mut calc = with_a(4, 5);
     calc.press_keys(&rcl(MA)).unwrap();
-    assert_display(&mut calc, MATRIX_2, "A     4  10");
+    assert_display(&mut calc, MATRIX_2, "A     4 10");
 
     // Other matrices count against the pool: with B at 10 elements, A at 4×4 doubles to
     // 32 and fits (42 in all); at 4×5 it does not (20 more).
     let mut calc = with_a(4, 4);
     calc.press_keys(&dim_keys(5, 2, "ex")).unwrap();
     calc.press_keys(&rcl(MA)).unwrap();
-    assert_display(&mut calc, MATRIX_2, "A     4   8");
+    assert_display(&mut calc, MATRIX_2, "A     4  8");
     let mut calc = with_a(4, 5);
     calc.press_keys(&dim_keys(5, 2, "ex")).unwrap();
     calc.press_keys(&rcl(MA)).unwrap();
@@ -3269,9 +3269,9 @@ fn py_x_and_cy_x_with_numbers_and_descriptors() {
     let mut calc = with_a(2, 4);
     calc.press_keys(&format!("{} {}", rcl(MA), rcl(MA)))
         .unwrap();
-    assert_display(&mut calc, PYX, "A     4   2");
+    assert_display(&mut calc, PYX, "A     4  2");
     calc.press_keys(&format!("7 {}", rcl(MA))).unwrap();
-    assert_display(&mut calc, CYX, "A     2   4");
+    assert_display(&mut calc, CYX, "A     2  4");
 }
 
 /// ZC to ZP to ZC and ZP to Z̃ to ZP are the identity, and the elements are not rounded.

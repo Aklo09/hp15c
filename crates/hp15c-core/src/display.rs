@@ -248,14 +248,16 @@ fn fix(x: Real, n: Digit) -> Option<String> {
 }
 
 /// The text of a matrix descriptor in X: the matrix name at the left and the numbers of
-/// rows and columns at the right, 11 characters wide like the display (Owner's Handbook
-/// pp. 140 and 142).
+/// rows and columns at the right, filling the ten digit cells (Owner's Handbook pp. 140
+/// and 142). The name takes the first cell and the row count is right-aligned in the next
+/// six; the column count is right-aligned in the last three. The HP-15C ROM shows
+/// `A     2  3` and `C    23  2`.
 ///
 /// The name is `A`, `b`, `C`, `d` or `E`, as the seven-segment display draws it. A matrix
-/// in LU form has two dashes after the name (p. 148).
+/// in LU form has two dashes after the name (p. 148), as in `A--   2  2`.
 pub(crate) fn descriptor_text(name: MatrixName, rows: usize, cols: usize, lu: bool) -> String {
     let dashes = if lu { "--" } else { "" };
-    format!("{}{dashes:<2}{rows:>4}{cols:>4}", name.display_letter())
+    format!("{}{dashes:<2}{rows:>4}{cols:>3}", name.display_letter())
 }
 
 /// Rounds `x` to the value the display shows for `notation`, as RND does.
@@ -409,9 +411,9 @@ mod tests {
 
     #[test]
     fn descriptor_text_shows_name_size_and_lu_dashes() {
-        assert_eq!(descriptor_text(MatrixName::A, 2, 3, false), "A     2   3");
-        assert_eq!(descriptor_text(MatrixName::B, 0, 0, false), "b     0   0");
-        assert_eq!(descriptor_text(MatrixName::C, 8, 8, true), "C--   8   8");
+        assert_eq!(descriptor_text(MatrixName::A, 2, 3, false), "A     2  3");
+        assert_eq!(descriptor_text(MatrixName::B, 0, 0, false), "b     0  0");
+        assert_eq!(descriptor_text(MatrixName::C, 8, 8, true), "C--   8  8");
     }
 
     #[test]

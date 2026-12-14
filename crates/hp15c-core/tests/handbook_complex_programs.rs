@@ -730,8 +730,8 @@ fn streamline_of_a_complex_potential_pp76_80() {
         .collect();
     assert_eq!(pauses, shown);
     // The descriptor of A, 9 x 2; flag 8 is cleared to leave Complex mode.
-    assert_eq!(c.display().text, "A     9   2");
-    assert_display(&mut c, "g 5 8", "A     9   2");
+    assert_eq!(c.display().text, "A     9  2");
+    assert_display(&mut c, "g 5 8", "A     9  2");
     // Matrix A holds the nine points, the first of them z0.
     let rows = rows_of_a(&c);
     assert_eq!(rows.len(), 9);
@@ -771,7 +771,7 @@ fn equipotential_line_of_a_complex_potential_p81() {
     c.press_keys("6 ENTER . 5 CHS ENTER 2 ENTER 1 f TAN f sqrt")
         .unwrap();
     let pauses = run_pauses(&mut c);
-    assert_eq!(c.display().text, "A     6   2");
+    assert_eq!(c.display().text, "A     6  2");
     // Every x and y shown is a row of A.
     let rows = rows_of_a(&c);
     assert_eq!(rows.len(), 6);

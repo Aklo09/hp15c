@@ -697,11 +697,7 @@ fn digit_separators_leave_other_displays_and_files_alone() {
     assert_eq!(calc.display().text, "Error 0");
     // The matrix descriptor has no separators to flip.
     calc.press_keys("ENTER").unwrap();
-    assert_display(
-        &mut calc,
-        "2 ENTER 3 f SIN sqrt RCL CHS sqrt",
-        "A     2   3",
-    );
+    assert_display(&mut calc, "2 ENTER 3 f SIN sqrt RCL CHS sqrt", "A     2  3");
 }
 
 /// Measured on an original HP-15C (2026-12-09), checks 9 and 9b: f CLEAR PREFIX ends the
