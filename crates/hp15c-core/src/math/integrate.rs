@@ -7,66 +7,70 @@
 //! caller owns the function, so the same machine runs a user's program on the calculator
 //! and a Rust closure in a test.
 //!
-//! The method follows Owner's Handbook Appendix E (pp. 240-248), Advanced Functions
-//! Handbook p. 41 and Kahan's article (HP Journal, August 1980, p. 26). The details that
-//! those leave open were fitted to measurements on an original HP-15C (`docs/measurements.md`),
-//! so the integrals, uncertainties and sample counts agree with the calculator's
-//! to the digits listed under "Fit" below:
+//! The method is the one of Owner's Handbook Appendix E (pp. 240-248), Advanced Functions
+//! Handbook p. 41 and Kahan's article (HP Journal, August 1980, p. 26), carried out with the
+//! firmware's own arithmetic, so that the sample points, the sample count, the integral and
+//! the uncertainty agree with the calculator's digit for digit. The arithmetic was found
+//! with the HP-15C ROM in a simulator (2026-12-14) and checked against the sixteen runs
+//! measured on an original HP-15C (`docs/measurements.md`). See "∫" in `docs/decisions.md`
+//! for what it leaves open.
 //!
-//! 1. **Substitution.** x = m + h(3u − u³)/2 with m = (a + b)/2 and h = (b − a)/2 maps u
-//!    in [−1, 1] to [a, b]. The integrand in u, f(x)·h·(3/2)(1 − u²), is zero at both
-//!    ends, so the ends are never sampled.
-//! 2. **Iterations.** Iteration k samples the 2ᵏ − 1 nodes u = −1 + j·2^(1−k) (j = 1 to
-//!    2ᵏ − 1). Every second one was sampled before, so iteration k evaluates only the
-//!    2^(k−1) new nodes. Iteration 0 has no nodes and its average is 0.
-//! 3. **Averages.** Tₖ is the weighted average of the samples so far: the sum of
-//!    w·f over all nodes divided by the sum of the weights w = (3/2)(1 − u²), times
-//!    b − a. The weights are normalized, so a constant integrand gives its exact integral
-//!    at every iteration (Kahan's "averages").
-//! 4. **Extrapolation.** The Romberg table is R(k, 0) = Tₖ and
-//!    R(k, i) = R(k, i−1) + (R(k, i−1) − R(k−1, i−1)) / (4ⁱ − 1), but only the columns 0
-//!    to 3 are used.
-//! 5. **Termination.** From iteration 3 on, row k is searched for the first column i from
-//!    2 to 3 whose correction c = |R(k, i) − R(k, i−1)| satisfies 4ⁱ·c ≤
-//!    [`TOLERANCE_FACTOR`] times the uncertainty ΔTₖ below, or is at most one unit in the
-//!    10th digit of R(k, i). That is c ≤ 3.5/16·ΔTₖ (about 0.22·ΔTₖ) in column 2 and
-//!    3.5/64·ΔTₖ (about 0.055·ΔTₖ) in column 3. The quantity 4ⁱ·c is the distance
-//!    |R(k, i) − R(k−1, i−1)| between the new value and the one it extrapolates from, so
-//!    the test compares successive approximations. Column 1
-//!    is never accepted: one correction agreeing by accident, as it can when f changes
-//!    sign, proves nothing. The integral is R(k, i). After [`MAX_ITERATIONS`] iterations
-//!    the integration ends with R(k, 3) anyway.
-//! 6. **Uncertainty.** Every sample gives the rounding error δ(x) of a value displayed
-//!    with n digits: 0.5·10⁻ⁿ in FIX n, and 0.5·10^(m − n) in SCI n or ENG n, where m is
-//!    the exponent of f(x) (0 for f(x) = 0) (Owner's Handbook pp. 245-248). The
-//!    uncertainty ΔTₖ is the same average of the δ samples, times |b − a|. The result's
-//!    uncertainty is ΔTₖ plus half a unit in the 10th digit of the integral.
+//! Inside the routine a value has 13 digits and is cut toward zero (written T below). A
+//! value stored in a 10-digit register is rounded half up (R10). A T(x + y) is the firmware's
+//! add: the exact sum cut to 13 digits, except that a term whose leading digit is 14 or more
+//! places below the other one's is dropped. A sum or product with no T is exact. The
+//! arithmetic is in `math/wide.rs`, shared with the matrix functions.
 //!
-//! # Fit
+//! 1. **Nodes.** Iteration k samples 2^(k−1) new nodes. Iteration 1 is the midpoint
+//!    R10(T(a + b)/2). Iteration k ≥ 2 has the pairs i = 0 to 2^(k−2) − 1 at
+//!    u = ∓(2i + 1)/2^(k−1) of the substitution x = m + h(3u − u³)/2, with the low node
+//!    sampled first. With t = 1 − |u| and s = R10(T(R10(t²)·(3 − t)/4)), the low node is
+//!    L = T(a + R10(T(b − a)·s)) rounded to R10(L), and the high node R10(T(T(a + b) − L)),
+//!    mirrored from the unrounded L. The weight is w = T(1.5(1 − u²)). The ends are never
+//!    sampled.
+//! 2. **Sums,** reset in each iteration. S = T(S + T(w·(f_low + f_high))) per pair, with
+//!    1.5·f for the midpoint. The uncertainty sum is a 10-digit register,
+//!    D = R10(D + T(w·(δ_low + δ_high))), with R10(1.5·δ) for the midpoint. δ is half a unit
+//!    in the last digit that the display shows of f: 0.5·10^(m − n) in SCI n and ENG n for
+//!    f with the exponent m (m = −99 for f = 0), 0.5·10^−min(n, 10 − integer digits) in FIX n,
+//!    and 0.5·10^(m − 9) in FIX from 1E10 (Owner's Handbook pp. 245-248).
+//! 3. **Average.** Tₖ is the weighted average of all samples so far, as the recursion
+//!    Tₖ = A/(1 − 4⁻ᵏ) with A = T(P/2 + M), P = T(Tₖ₋₁ − T(Tₖ₋₁/4^(k−1))) and
+//!    M = S/2ᵏ, where P/2 and M have 14 digits. T₀ is 0. The calculator stores
+//!    T10 = R10(Tₖ) and keeps ε = Tₖ − T10.
+//! 4. **Uncertainty.** ΔTₖ = R10(R10(T(Pu + Mu)/2)/(1 − 4⁻ᵏ)) with Mu = R10(D/2^(k−1)) and
+//!    Pu = ΔTₖ₋₁(1 − 4^(1−k)) cut to 10 digits.
+//! 5. **Romberg table,** as the 10-digit offsets d₁ to d₃ of the columns from T10, where
+//!    column i exists for i ≤ min(k − 1, 3). With c = R10(Tₖ − Tₖ₋₁) and
+//!    δT = T10ₖ − T10ₖ₋₁: d₁ = R10(ε + T(c/3)) and, from iteration 3 and 4,
+//!    dᵢ = R10(dᵢ₋₁ + T(T(T(δT + dᵢ₋₁) − dᵢ₋₁′)/(4ⁱ − 1))) with dᵢ₋₁′ of the iteration
+//!    before.
+//! 6. **Stopping,** from iteration 3. For i = 1 to min(k − 2, 3) in order, column i has
+//!    converged when |δT + dᵢ − dᵢ′| ≤ 3·(ΔTₖ + ½ ulp), scaled by |b − a|, where ulp is one unit
+//!    in the 10th digit of R(k, i)·(b − a). The first converged column ends the integration
+//!    with the column min(i + 1, 3). The ½ is fitted: ¼ to ¾ all fit the measurements.
+//!    After [`MAX_ITERATIONS`] iterations it ends with the last column anyway.
+//! 7. **Result.** X = R10(T(T(T10 + d)·(b − a))) and
+//!    Y = R10(T(ΔT·|b − a|) + half a unit in the 10th digit of X). A Y below 1E−99 is 0, and
+//!    X and Y are limited to ±9.999999999E99.
 //!
-//! Against the sixteen measured runs (`docs/measurements.md`), with a 10-digit function,
-//! every sample count agrees, and so does every X
-//! digit except the last one of run 8. Every Y digit agrees except the last one in five runs
-//! (4, 6, 7, 9 and 14), where the calculator's value is 1 or 2 units higher (probably its
-//! 13-digit sums against this model's `f64`). The factor of the convergence test is only
-//! fixed to the range given at [`TOLERANCE_FACTOR`]. Three integrals printed in the
-//! Advanced Functions Handbook also agree: x·e⁻ˣ over (10, 228) in SCI 0 (5.328E-4 ±
-//! 7.568E-5, p. 46) and the contour integral in SCI 2 (ΔI = 7.87E-4 + 1.23E-3 i, p. 76),
-//! to every digit printed, and the integral of p. 107 in SCI 4 is within its
-//! uncertainty of the true value.
+//! # What is not known
 //!
-//! Every x handed out is a 10-digit [`Real`], rounded from a value computed to near
-//! `f64` precision, so a node that rounds to a limit is evaluated there. Sums are kept in
-//! `f64`, which has more than the 13 significant digits of the HP-15C's integrator.
+//! About 1.5% of random integrals still differ from the calculator in the last digits:
+//! nodes within 13 digits of a rounding tie (no rule found), a stop one iteration early or
+//! late when the test of step 6 is within a few percent of its limit, and the offsets of
+//! columns 2 and 3 for large function values. The calculator's limit on iterations is above
+//! 16 (runs reached 131 071 and 262 143 samples) and was not found, so [`MAX_ITERATIONS`] is
+//! *unverified*. The model does not cover equal limits.
 //!
-//! With the `serde` feature, every `f64` of the saved state is written as the 16 lowercase
-//! hex digits of its bit pattern (`"3ff0000000000000"` for 1.0), so that any JSON parser
-//! reloads it exactly; a decimal float can be read back one unit in the last place off.
+//! With the `serde` feature, a `Wide` is saved as text, `-123E-5` for
+//! −0.00123, so that a state saved in the middle of an integration continues exactly.
 
+use super::wide::{Rounding, Wide, add13};
 use crate::number::Real;
 
 /// The most iterations: 2¹⁶ − 1 = 65 535 samples. Beyond it the integration ends with
-/// whatever it has. *Unverified*: the Handbook gives no limit.
+/// whatever it has. *Unverified*: the calculator's limit is above 16 and was not found.
 pub const MAX_ITERATIONS: u8 = 16;
 
 /// The smallest digit count that is told apart: `FIX I` and the like with a more negative
@@ -83,26 +87,17 @@ const FIRST_TESTED: u8 = 3;
 /// The last Romberg column that is used.
 const MAX_COLUMN: usize = 3;
 
-/// The first Romberg column that can end the integration: a single correction in column 1
-/// can agree by accident.
-const FIRST_TESTED_COLUMN: usize = 2;
-
-/// Column i is accepted when 4ⁱ times its correction is at most this multiple of the
-/// uncertainty. Fitted: the sixteen measured runs and the Handbook integrals of AFH pp. 46
-/// and 76 allow 2.9 up to, not including, 4.02 (from 4.02 run 9 stops after fewer samples;
-/// below 2.9 the second piece of p. 46 takes another iteration), and the middle, 3.5, is
-/// used.
-pub const TOLERANCE_FACTOR: f64 = 3.5;
-
-/// 4ⁱ for the Romberg columns i = 0 to [`MAX_COLUMN`].
-const COLUMN_SCALE: [f64; MAX_COLUMN + 1] = [1.0, 4.0, 16.0, 64.0];
+/// A column has converged when its change is at most this multiple of the uncertainty,
+/// counting half a unit in the 10th digit of the answer in it.
+const TOLERANCE: u128 = 3;
 
 /// How the display format sets the uncertainty of each sample, with the digit count n
 /// from [`MIN_DIGITS`] to [`MAX_DIGITS`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Digits {
-    /// FIX n: an absolute uncertainty of 0.5·10⁻ⁿ in every sample.
+    /// FIX n: an absolute uncertainty of 0.5·10⁻ⁿ in every sample below 1E10 (less when the
+    /// integer part takes more than 10 − n digits).
     Fixed(i8),
     /// SCI n or ENG n: a relative uncertainty, 0.5·10^(m − n) for a sample with exponent m.
     Scientific(i8),
@@ -125,14 +120,21 @@ impl Digits {
         }
     }
 
-    /// The uncertainty of a sample with the value `f`.
-    fn uncertainty_of(self, f: Real) -> f64 {
+    /// The uncertainty δ of a sample with the value `f`: half a unit in the last digit
+    /// the display shows of it.
+    fn uncertainty_of(self, f: Real) -> Wide {
+        let n = i32::from(self.count());
+        let m = i32::from(f.exponent());
         let exponent = match self {
-            Digits::Fixed(_) => 0,
-            Digits::Scientific(_) if f.is_zero() => 0,
-            Digits::Scientific(_) => i32::from(f.exponent()),
+            Digits::Fixed(_) if !f.is_zero() && m >= 10 => m - 9,
+            Digits::Fixed(_) => {
+                let integer_digits = if f.is_zero() { 1 } else { (m + 1).max(1) };
+                -n.min(10 - integer_digits)
+            }
+            Digits::Scientific(_) if f.is_zero() => -99 - n,
+            Digits::Scientific(_) => m - n,
         };
-        0.5 * 10f64.powi(exponent - i32::from(self.count()))
+        Wide::from_parts(false, 5, exponent - 1)
     }
 }
 
@@ -160,16 +162,30 @@ pub enum Step {
     Done(Integral),
 }
 
+/// What iteration k − 1 left for iteration k: its average, its uncertainty and its offsets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+struct Previous {
+    /// Tₖ₋₁, 13 digits (0 before the first iteration).
+    average: Wide,
+    /// ΔTₖ₋₁, 10 digits.
+    uncertainty: Wide,
+    /// The offsets d₁ to d₃ of the columns from R10(Tₖ₋₁); those past column
+    /// min(k − 2, 3) are 0.
+    offsets: [Wide; MAX_COLUMN],
+}
+
 /// The integration: feed it function values, and it says where to sample next.
 ///
-/// With the `serde` feature, every `f64` is saved as 16 lowercase hex digits of its bit
-/// pattern. Deserializing fails on a state that cannot occur:
+/// With the `serde` feature, a `Wide` is saved as text such as `-123E-5` for
+/// −0.00123. Deserializing fails on a state that cannot occur:
 ///
-/// - an `f64` that is not exactly 16 such digits, or is not finite;
+/// - a number that is not such text, has more than 14 digits or an exponent beyond ±1000;
 /// - an iteration or node outside the range;
 /// - a sample count that disagrees with the iteration and node;
-/// - a table row with a nonzero entry past those the iteration has filled (negative zero
-///   counts as nonzero, so that equal states save to equal text);
+/// - a function value held for the low node of a pair when the next node is not a high one,
+///   or missing when it is;
+/// - an offset past the columns the previous iteration filled;
 /// - a digit count outside [`MIN_DIGITS`] to [`MAX_DIGITS`];
 /// - equal limits without a finished result.
 #[derive(Clone, Debug, PartialEq)]
@@ -183,21 +199,16 @@ pub struct Integrator {
     iteration: u8,
     /// Which of the iteration's new nodes is next, from 0 to 2^(iteration − 1) − 1.
     node: u32,
-    /// The sums over all samples so far of w·f, of w·δ and of w.
-    #[cfg_attr(feature = "serde", serde(serialize_with = "bits::serialize"))]
-    sum: f64,
-    #[cfg_attr(feature = "serde", serde(serialize_with = "bits::serialize"))]
-    sum_uncertainty: f64,
-    #[cfg_attr(feature = "serde", serde(serialize_with = "bits::serialize"))]
-    sum_weight: f64,
-    /// The last row of the Romberg table, R(k − 1, 0) to R(k − 1, min(k − 1, 3)) for
-    /// iteration k. The entries after those are 0.0.
-    #[cfg_attr(feature = "serde", serde(serialize_with = "bits::serialize_row"))]
-    row: [f64; MAX_COLUMN + 1],
-    /// The latest completed approximation: the last used column R(k − 1, min(k − 1, 3)) of
-    /// the row, whether or not the row had converged.
-    #[cfg_attr(feature = "serde", serde(serialize_with = "bits::serialize"))]
-    approximation: f64,
+    /// f at the low node of the pair under way, once the high node is next.
+    low: Option<Real>,
+    /// S of this iteration so far, 13 digits.
+    sum: Wide,
+    /// D of this iteration so far, 10 digits.
+    sum_uncertainty: Wide,
+    previous: Previous,
+    /// The latest completed approximation: the answer the finished iteration would give
+    /// from its highest column, whether or not it had converged.
+    approximation: Real,
     /// The samples taken.
     samples: u32,
     finished: Option<Integral>,
@@ -212,74 +223,13 @@ struct IntegratorRepr {
     digits: Digits,
     iteration: u8,
     node: u32,
-    #[serde(deserialize_with = "bits::deserialize")]
-    sum: f64,
-    #[serde(deserialize_with = "bits::deserialize")]
-    sum_uncertainty: f64,
-    #[serde(deserialize_with = "bits::deserialize")]
-    sum_weight: f64,
-    #[serde(deserialize_with = "bits::deserialize_row")]
-    row: [f64; MAX_COLUMN + 1],
-    #[serde(deserialize_with = "bits::deserialize")]
-    approximation: f64,
+    low: Option<Real>,
+    sum: Wide,
+    sum_uncertainty: Wide,
+    previous: Previous,
+    approximation: Real,
     samples: u32,
     finished: Option<Integral>,
-}
-
-/// The saved form of an `f64`: the 16 lowercase hex digits of its bit pattern.
-#[cfg(feature = "serde")]
-mod bits {
-    use serde::de::Error as _;
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    /// The number of hex digits in the saved form.
-    const DIGITS: usize = 16;
-
-    fn encode(x: f64) -> String {
-        format!("{:016x}", x.to_bits())
-    }
-
-    fn decode(text: &str) -> Result<f64, String> {
-        let valid = text.len() == DIGITS
-            && text
-                .bytes()
-                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c));
-        if !valid {
-            return Err(format!(
-                "{text:?} is not {DIGITS} lowercase hex digits of an f64 bit pattern"
-            ));
-        }
-        u64::from_str_radix(text, 16)
-            .map(f64::from_bits)
-            .map_err(|e| e.to_string())
-    }
-
-    pub fn serialize<S: Serializer>(x: &f64, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&encode(*x))
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
-        decode(&String::deserialize(deserializer)?).map_err(D::Error::custom)
-    }
-
-    pub fn serialize_row<S: Serializer>(
-        row: &[f64; super::MAX_COLUMN + 1],
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        // An array, as `deserialize_row` reads it.
-        row.map(encode).serialize(serializer)
-    }
-
-    pub fn deserialize_row<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<[f64; super::MAX_COLUMN + 1], D::Error> {
-        let texts = <[String; super::MAX_COLUMN + 1]>::deserialize(deserializer)?;
-        let mut row = [0.0; super::MAX_COLUMN + 1];
-        for (x, text) in row.iter_mut().zip(&texts) {
-            *x = decode(text).map_err(D::Error::custom)?;
-        }
-        Ok(row)
-    }
 }
 
 #[cfg(feature = "serde")]
@@ -307,23 +257,21 @@ impl TryFrom<IntegratorRepr> for Integrator {
                 v.digits.count()
             ));
         }
-        if v.row
-            .iter()
-            .skip(usize::from(v.iteration))
-            .any(|x| x.to_bits() != 0)
-        {
+        let high_next = v.iteration >= 2 && v.node % 2 == 1;
+        if v.low.is_some() != high_next {
             return Err(format!(
-                "a table row in iteration {} has a value past column {}",
+                "node {} of iteration {} {} a held function value",
+                v.node,
                 v.iteration,
-                v.iteration - 1
+                if high_next { "needs" } else { "has no use for" }
             ));
         }
-        let finite = v.row.iter().all(|x| x.is_finite())
-            && [v.sum, v.sum_uncertainty, v.sum_weight, v.approximation]
-                .iter()
-                .all(|x| x.is_finite());
-        if !finite {
-            return Err("a sum or table value is not finite".to_string());
+        let filled = usize::from(v.iteration).saturating_sub(2).min(MAX_COLUMN);
+        if v.previous.offsets.iter().skip(filled).any(|d| !d.is_zero()) {
+            return Err(format!(
+                "an offset past column {filled} in iteration {}",
+                v.iteration
+            ));
         }
         let expected_samples = nodes_through(v.iteration - 1).saturating_add(v.node);
         if v.samples != expected_samples {
@@ -341,10 +289,10 @@ impl TryFrom<IntegratorRepr> for Integrator {
             digits: v.digits,
             iteration: v.iteration,
             node: v.node,
+            low: v.low,
             sum: v.sum,
             sum_uncertainty: v.sum_uncertainty,
-            sum_weight: v.sum_weight,
-            row: v.row,
+            previous: v.previous,
             approximation: v.approximation,
             samples: v.samples,
             finished: v.finished,
@@ -363,21 +311,21 @@ fn nodes_through(k: u8) -> u32 {
     (1u32 << k) - 1
 }
 
-/// A finite `f64` as a [`Real`], with the overflow flag.
-fn to_real(x: f64) -> (Real, bool) {
-    match Real::from_f64(x) {
-        Ok(a) => (a.value, a.overflow),
-        Err(_) => (Real::ZERO, false),
-    }
+/// 4ᵏ.
+fn four_to(k: u32) -> u128 {
+    4u128.saturating_pow(k)
 }
 
-/// One unit in the 10th significant digit of `x`, or 0 for 0.
-fn unit_in_last_place(x: f64) -> f64 {
-    if x == 0.0 {
-        return 0.0;
-    }
-    let (rounded, _) = to_real(x);
-    10f64.powi(i32::from(rounded.exponent()) - 9)
+/// The Wide 3, the factor of the convergence test.
+fn tolerance() -> Wide {
+    Wide::from_int(TOLERANCE)
+}
+
+/// What the answer of a finished iteration is, before it is stored.
+struct Answer {
+    value: Wide,
+    uncertainty: Wide,
+    overflow: bool,
 }
 
 impl Integrator {
@@ -400,12 +348,16 @@ impl Integrator {
             digits: digits.clamped(),
             iteration: 1,
             node: 0,
-            sum: 0.0,
-            sum_uncertainty: 0.0,
-            sum_weight: 0.0,
+            low: None,
+            sum: Wide::ZERO,
+            sum_uncertainty: Wide::ZERO,
             // Iteration 0 has no nodes: its average is 0.
-            row: [0.0; MAX_COLUMN + 1],
-            approximation: 0.0,
+            previous: Previous {
+                average: Wide::ZERO,
+                uncertainty: Wide::ZERO,
+                offsets: [Wide::ZERO; MAX_COLUMN],
+            },
+            approximation: Real::ZERO,
             samples: 0,
             finished,
         }
@@ -435,7 +387,7 @@ impl Integrator {
     pub fn approximation(&self) -> Real {
         match self.finished {
             Some(integral) => integral.value,
-            None => to_real(self.approximation).0,
+            None => self.approximation,
         }
     }
 
@@ -446,11 +398,21 @@ impl Integrator {
         if self.finished.is_some() {
             return self.status();
         }
-        let weight = self.node_weight();
-        self.sum += f.to_f64() * weight;
-        self.sum_uncertainty += self.digits.uncertainty_of(f) * weight;
-        self.sum_weight += weight;
         self.samples += 1;
+        if self.iteration == 1 {
+            let one_and_a_half = Wide::from_parts(false, 15, -1);
+            let delta = self.digits.uncertainty_of(f);
+            self.sum = one_and_a_half.times_exact(Wide::from(f)).truncate(13);
+            self.sum_uncertainty = one_and_a_half.times_exact(delta).round();
+        } else if self.node.is_multiple_of(2) {
+            // The low node: the pair is summed when the high node is in.
+            self.low = Some(f);
+            self.node += 1;
+            return self.status();
+        } else {
+            let low = self.low.take().unwrap_or(f);
+            self.add_pair(low, f);
+        }
         self.node += 1;
         if self.node >= nodes_in(self.iteration) {
             self.finish_iteration();
@@ -458,102 +420,194 @@ impl Integrator {
         self.status()
     }
 
-    /// The distance 1 + u of the next node from the lower end, in u: the odd multiple
-    /// j·2^(1−k) of the step, exact in `f64`.
-    fn node_t(&self) -> f64 {
-        let j = f64::from(2 * self.node + 1);
-        j * 0.5f64.powi(i32::from(self.iteration) - 1)
+    /// Adds the pair of the current node with the function values `low` and `high` to S
+    /// and D.
+    fn add_pair(&mut self, low: Real, high: Real) {
+        let (_, weight) = self.pair(self.node / 2);
+        let values = Wide::from(low).plus_exact(Wide::from(high));
+        let terms = weight.times_exact(values).truncate(13);
+        self.sum = add13(self.sum, terms);
+        let deltas = self
+            .digits
+            .uncertainty_of(low)
+            .plus_exact(self.digits.uncertainty_of(high));
+        let spread = weight.times_exact(deltas).truncate(13);
+        self.sum_uncertainty = self.sum_uncertainty.plus_exact(spread).round();
     }
 
-    /// The weight (3/2)(1 − u²) of the next node.
-    fn node_weight(&self) -> f64 {
-        let t = self.node_t();
-        1.5 * t * (2.0 - t)
+    /// The unrounded low node L and the weight of pair `i` of the current iteration
+    /// (k ≥ 2).
+    fn pair(&self, i: u32) -> (Wide, Wide) {
+        let m = u32::from(self.iteration) - 1;
+        let two_m = 1u128 << m;
+        let j = u128::from(2 * i + 1);
+        // t = 1 − j/2ᵐ = n/2ᵐ.
+        let n = two_m.saturating_sub(j);
+        let t_squared = Wide::from_int(1).scaled(n * n, four_to(m), 10, Rounding::HalfUp);
+        // (3 − t)/4 = (3·2ᵐ − n)/2^(m+2), written out in decimals.
+        let cubic = Wide::from_parts(
+            false,
+            (3 * two_m - n) * 5u128.pow(m + 2),
+            -i32::try_from(m + 2).unwrap_or(0),
+        );
+        let s = t_squared.times_exact(cubic).truncate(13).round();
+        let (a, b) = (Wide::from(self.a), Wide::from(self.b));
+        let low = add13(a, add13(b, a.negated()).times_exact(s).round());
+        let weight =
+            Wide::from_int(1).scaled(3 * (four_to(m) - j * j), 2 * four_to(m), 13, Rounding::Down);
+        (low, weight)
     }
 
     /// The x of the next node, as a 10-digit number.
-    ///
-    /// x = a + h(1 + w) with w = (3u − u³)/2, and 1 + w = t²(3 − t)/2 for t = 1 + u. Below
-    /// the middle it is computed from a, above from b with the mirror image, so a node
-    /// close to a limit keeps its relative distance from it.
     fn node_x(&self) -> Real {
-        let (a, b) = (self.a.to_f64(), self.b.to_f64());
-        let h = (b - a) / 2.0;
-        let t = self.node_t();
-        let x = if t <= 1.0 {
-            a + h * (t * t * (3.0 - t) / 2.0)
+        let (a, b) = (Wide::from(self.a), Wide::from(self.b));
+        if self.iteration == 1 {
+            return add13(a, b)
+                .scaled(5, 10, 10, Rounding::HalfUp)
+                .to_real()
+                .value;
+        }
+        let (low, _) = self.pair(self.node / 2);
+        let x = if self.node.is_multiple_of(2) {
+            low
         } else {
-            let s = 2.0 - t;
-            b - h * (s * s * (3.0 - s) / 2.0)
+            add13(add13(a, b), low.negated())
         };
-        to_real(x).0
+        x.to_real().value
     }
 
-    /// Completes iteration k: the new average, the new row of the table and the test for
+    /// Completes iteration k: the new average, uncertainty and offsets, and the test for
     /// the end.
     fn finish_iteration(&mut self) {
-        let k = self.iteration;
-        let width = self.b.to_f64() - self.a.to_f64();
-        let average = self.sum / self.sum_weight * width;
-        let uncertainty = (self.sum_uncertainty / self.sum_weight * width).abs();
-        // Column i of the new row is the correction of column i − 1 by its distance from
-        // the same column of the old row. Only the columns up to `columns` are used.
-        let columns = usize::from(k).min(MAX_COLUMN);
-        let mut row = [0.0; MAX_COLUMN + 1];
-        let [first, rest @ ..] = &mut row;
-        *first = average;
-        let (mut left, mut previous) = (average, average);
-        let corrected = rest
-            .iter_mut()
-            .zip(&self.row)
-            .zip(COLUMN_SCALE.iter().skip(1))
-            .take(columns);
-        for ((cell, above), scale) in corrected {
-            previous = left;
-            left += (left - above) / (scale - 1.0);
-            *cell = left;
+        let k = u32::from(self.iteration);
+        let previous = self.previous;
+        let four_k = four_to(k);
+        let denominator = four_k - 1;
+        // The average (3) and its uncertainty (4).
+        let m = self.sum.scaled(1, 1 << k, 14, Rounding::Down);
+        let p = add13(
+            previous.average,
+            previous
+                .average
+                .scaled(1, four_to(k - 1), 13, Rounding::Down)
+                .negated(),
+        );
+        let half_p = p.scaled(1, 2, 14, Rounding::Down);
+        let average = add13(half_p, m).scaled(four_k, denominator, 13, Rounding::Down);
+        let t10 = average.round();
+        let epsilon = average.minus_exact(t10);
+        let mu = self
+            .sum_uncertainty
+            .scaled(1, 1 << (k - 1), 10, Rounding::HalfUp);
+        let pu =
+            previous
+                .uncertainty
+                .scaled(four_to(k - 1) - 1, four_to(k - 1), 10, Rounding::Down);
+        let au = add13(pu, mu).scaled(1, 2, 10, Rounding::HalfUp);
+        let uncertainty = au.scaled(four_k, denominator, 10, Rounding::HalfUp);
+        // The offsets of the Romberg columns (5).
+        let t10_before = previous.average.round();
+        let change = t10.minus_exact(t10_before);
+        let mut offsets = [Wide::ZERO; MAX_COLUMN];
+        if k >= 2 {
+            let c = average.minus_exact(previous.average).round();
+            offsets[0] = epsilon
+                .plus_exact(c.scaled(1, 3, 13, Rounding::Down))
+                .round();
         }
-        // `left` is now R(k, columns) and `previous` R(k, columns − 1).
-        let converged = row
-            .windows(2)
-            .zip(COLUMN_SCALE.iter().skip(1))
-            .enumerate()
-            .find_map(|(j, (pair, scale))| {
-                let i = j + 1;
-                let &[before, value] = pair else {
-                    return None;
-                };
-                if !(FIRST_TESTED_COLUMN..=columns).contains(&i) {
-                    return None;
-                }
-                let limit = TOLERANCE_FACTOR * uncertainty / scale;
-                let correction = (value - before).abs();
-                (correction <= limit.max(unit_in_last_place(value))).then_some(value)
+        for (i, divisor) in [(1, 15), (2, 63)] {
+            if usize::try_from(k).unwrap_or(0) >= i + 2 {
+                let moved = add13(
+                    add13(change, offsets[i - 1]),
+                    previous.offsets[i - 1].negated(),
+                );
+                offsets[i] = offsets[i - 1]
+                    .plus_exact(moved.scaled(1, divisor, 13, Rounding::Down))
+                    .round();
+            }
+        }
+        // The test (6).
+        let (a, b) = (Wide::from(self.a), Wide::from(self.b));
+        let width = add13(b, a.negated());
+        let mut converged = None;
+        if self.iteration >= FIRST_TESTED {
+            let columns = usize::try_from(k - 2).unwrap_or(0).min(MAX_COLUMN);
+            converged = (1..=columns).find(|&i| {
+                let moved = change
+                    .plus_exact(offsets[i - 1])
+                    .minus_exact(previous.offsets[i - 1])
+                    .abs();
+                let ulp = t10
+                    .plus_exact(offsets[i - 1])
+                    .times_exact(width)
+                    .unit_in_last_place();
+                let half_ulp = Wide::from_parts(false, 5, -1).times_exact(ulp);
+                let limit = tolerance()
+                    .times_exact(uncertainty.times_exact(width.abs()).plus_exact(half_ulp));
+                moved.times_exact(width.abs()).at_most(limit)
             });
-        self.approximation = left;
-        if let Some(value) = converged.filter(|_| k >= FIRST_TESTED) {
-            self.finish(value, uncertainty);
-        } else if k >= MAX_ITERATIONS {
-            let spread = (left - previous).abs();
-            self.finish(left, uncertainty.max(spread));
-        } else {
-            self.row = row;
-            self.iteration = k + 1;
-            self.node = 0;
         }
+        let last_column = usize::try_from(k - 1).unwrap_or(0).min(MAX_COLUMN);
+        if converged.is_some() || self.iteration >= MAX_ITERATIONS {
+            let column = (converged.unwrap_or(MAX_COLUMN) + 1).min(last_column);
+            let answer = self.answer(t10, offsets[column - 1], uncertainty);
+            self.finished = Some(Integral {
+                value: answer.value.to_real().value,
+                uncertainty: answer.uncertainty.to_real().value,
+                overflow: answer.overflow,
+            });
+            return;
+        }
+        // The approximation shown meanwhile is the answer of the highest column.
+        let highest = if last_column == 0 {
+            Wide::ZERO
+        } else {
+            offsets[last_column - 1]
+        };
+        self.approximation = self.answer(t10, highest, uncertainty).value.to_real().value;
+        self.previous = Previous {
+            average,
+            uncertainty,
+            offsets,
+        };
+        self.sum = Wide::ZERO;
+        self.sum_uncertainty = Wide::ZERO;
+        self.iteration += 1;
+        self.node = 0;
     }
 
-    /// Ends the integration with `value` and the averaged uncertainty `uncertainty`, to
-    /// which half a unit in the 10th digit of the value is added.
-    fn finish(&mut self, value: f64, uncertainty: f64) {
-        let total = uncertainty + 0.5 * unit_in_last_place(value);
-        let (value, overflow_value) = to_real(value);
-        let (uncertainty, overflow_uncertainty) = to_real(total);
-        self.finished = Some(Integral {
+    /// X and Y (7) from the average `t10` with the offset `d` and the uncertainty
+    /// `uncertainty` of the average.
+    fn answer(&self, t10: Wide, d: Wide, uncertainty: Wide) -> Answer {
+        let (a, b) = (Wide::from(self.a), Wide::from(self.b));
+        let width = add13(b, a.negated());
+        let value = add13(t10, d).times_exact(width).truncate(13).round();
+        let half_unit = if value.is_zero() {
+            Wide::ZERO
+        } else {
+            Wide::from_parts(false, 5, value.leading_exp() - 10)
+        };
+        let mut y = add13(uncertainty.times_exact(width.abs()).truncate(13), half_unit).round();
+        if !y.is_zero() && y.leading_exp() < -99 {
+            y = Wide::ZERO;
+        }
+        let limit = Wide::from_parts(false, 9_999_999_999, 90);
+        let clamp = |x: Wide| {
+            let over = !x.abs().at_most(limit);
+            let clamped = if over {
+                Wide::from_parts(x.is_negative(), 9_999_999_999, 90)
+            } else {
+                x
+            };
+            (clamped, over)
+        };
+        let (value, value_over) = clamp(value);
+        let (uncertainty, y_over) = clamp(y);
+        Answer {
             value,
             uncertainty,
-            overflow: overflow_value || overflow_uncertainty,
-        });
+            overflow: value_over || y_over,
+        }
     }
 }
 
@@ -648,10 +702,8 @@ mod tests {
         );
         assert!((value - 45.602_430_5).abs() < uncertainty, "{value}");
         // AFH pp. 73-76: the contour integral along 1 + 6it in SCI 2 gives
-        // ΔI = 7.87E-4 + 1.23E-3 i. Each part is an integral of its own. Both need
-        // 31 samples: the real part must not stop at iteration 4 on column 3's
-        // correction of 0.22 uncertainties, nor the imaginary part at iteration 3 on
-        // column 1's accidental 0.1.
+        // ΔI = 7.87E-4 + 1.23E-3 i. Each part is an integral of its own, and both take
+        // 31 samples.
         let contour = |t: f64| {
             let z = (1.0, 6.0 * t);
             let norm = z.0 * z.0 + z.1 * z.1;
@@ -771,11 +823,10 @@ mod tests {
         let (hundredth, _, _) = integrate(|_| 0.01, 0.0, 2.0, Digits::Scientific(3));
         let ratio = one.uncertainty.to_f64() / hundredth.uncertainty.to_f64();
         assert!((ratio - 100.0).abs() < 1e-6, "{ratio}");
+        // f = 0 has the exponent -99, so its uncertainty is far below 1E-99 here.
         let (zero, _, _) = integrate(|_| 0.0, 0.0, 2.0, Digits::Scientific(3));
-        // Same samples uncertainty; only the half unit of the value's last digit is absent.
-        let difference = one.uncertainty.to_f64() - zero.uncertainty.to_f64();
-        assert!((difference - 5e-10).abs() < 1e-15, "{difference}");
         assert_eq!(zero.value, Real::ZERO);
+        assert_eq!(zero.uncertainty, Real::ZERO);
         // Counts outside -6 to 9 are limited.
         let (low, _, _) = integrate(|_| 1.0, 0.0, 2.0, Digits::Fixed(-100));
         let (six, _, _) = integrate(|_| 1.0, 0.0, 2.0, Digits::Fixed(-6));
@@ -835,7 +886,7 @@ mod tests {
         let Step::Done(integral) = integrator.status() else {
             panic!("not done");
         };
-        // The uncertainty includes the disagreement among the last three.
+        // The uncertainty is the averaged one plus half a unit in the 10th digit.
         assert!(integral.uncertainty.to_f64() > 1e-9);
     }
 
@@ -854,17 +905,120 @@ mod tests {
         assert!(!small.overflow);
     }
 
+    /// The 10-digit number `mantissa × 10^exp10`.
+    fn digits(mantissa: u64, exp10: i32) -> Real {
+        Real::from_scaled(false, mantissa, exp10)
+    }
+
+    /// Integrates `f` over `a` to `b` with 10-digit arithmetic for the function, as the
+    /// calculator does: returns the integral, the nodes and the finished integrator.
+    fn integrate_real(
+        f: impl Fn(Real) -> Real,
+        a: Real,
+        b: Real,
+        digits: Digits,
+    ) -> (Integral, Vec<Real>, Integrator) {
+        let mut integrator = Integrator::new(a, b, digits);
+        let mut nodes = Vec::new();
+        loop {
+            match integrator.status() {
+                Step::Evaluate(x) => {
+                    nodes.push(x);
+                    integrator.feed(f(x));
+                }
+                Step::Done(integral) => return (integral, nodes, integrator),
+            }
+        }
+    }
+
+    fn square(x: Real) -> Real {
+        x.times(x).value
+    }
+
+    fn cube(x: Real) -> Real {
+        x.times(square(x)).value
+    }
+
+    // The next four tests pin values found with the HP-15C ROM in a simulator
+    // (2026-12-14): the integrals of x² and x³ keyed in as `g x²` and `ENTER ENTER × ×`.
+
+    #[test]
+    fn a_high_node_is_mirrored_from_the_unrounded_low_node() {
+        // x³ over 1 to 2 in FIX 7. Node 21 is a high node: mirroring the rounded low node
+        // would give 1.726745605, the calculator takes 1.726745606.
+        let (integral, nodes, integrator) =
+            integrate_real(cube, Real::ONE, digits(2, 0), Digits::Fixed(7));
+        assert_eq!(nodes[20], digits(1_726_745_606, -9));
+        assert_eq!(integrator.samples(), 31);
+        assert_eq!(integral.value, digits(3_750_000_000, -9));
+        assert_eq!(integral.uncertainty, digits(5_050_000_001, -17));
+    }
+
+    #[test]
+    fn the_uncertainty_sum_is_a_10_digit_register() {
+        // x² over 0 to 2 in ENG 5: with the sum kept to 13 digits, the last digit of Y
+        // would be 8, not 0.
+        let (integral, _, integrator) =
+            integrate_real(square, Real::ZERO, digits(2, 0), Digits::Scientific(5));
+        assert_eq!(integrator.samples(), 31);
+        assert_eq!(integral.value, digits(2_666_666_667, -9));
+        assert_eq!(integral.uncertainty, digits(5_550_326_450, -15));
+    }
+
+    #[test]
+    fn the_first_converged_column_ends_the_integration() {
+        // x³ over 0 to 1 in SCI 6 stops after 31 samples, at the first column whose
+        // change since the previous row is within 3·(ΔT + ½ ulp).
+        let (integral, _, integrator) =
+            integrate_real(cube, Real::ZERO, Real::ONE, Digits::Scientific(6));
+        assert_eq!(integrator.samples(), 31);
+        assert_eq!(integral.value, digits(2_500_000_000, -10));
+        assert_eq!(integral.uncertainty, digits(2_760_270_807, -17));
+    }
+
+    #[test]
+    fn the_limits_are_added_with_the_firmware_add() {
+        // f = 1 over -1.738599150E-41 to -3.958888631E-11 in FIX 1: b − a drops a, whose
+        // leading digit is 30 places below b's, so Y = 1.979444321E-12, not …320.
+        let a = Real::from_scaled(true, 1_738_599_150, -50);
+        let b = Real::from_scaled(true, 3_958_888_631, -20);
+        let (integral, _, integrator) = integrate_real(|_| Real::ONE, a, b, Digits::Fixed(1));
+        assert_eq!(integrator.samples(), 7);
+        assert_eq!(integral.uncertainty, digits(1_979_444_321, -21));
+    }
+
+    #[test]
+    fn a_zero_function_has_the_uncertainty_of_the_exponent_minus_99() {
+        // f = 0 over 0 to 1E5: 7 samples, X = 0, and Y = 0.5·10^(-99 - n)·1E5 in SCI n and
+        // ENG n. In FIX 4 every sample has 0.5E-4, so Y = 5.
+        let width = digits(1, 5);
+        let y = |digits| {
+            let (integral, _, integrator) =
+                integrate_real(|_| Real::ZERO, Real::ZERO, width, digits);
+            assert_eq!(integrator.samples(), 7);
+            assert_eq!(integral.value, Real::ZERO);
+            integral.uncertainty
+        };
+        assert_eq!(y(Digits::Scientific(3)), digits(5_000_000_000, -107));
+        assert_eq!(y(Digits::Scientific(2)), digits(5_000_000_000, -106));
+        assert_eq!(y(Digits::Fixed(4)), digits(5_000_000_000, -9));
+    }
+
     #[cfg(feature = "serde")]
     #[test]
     fn a_halted_integrator_round_trips_and_a_bad_state_is_rejected() {
+        // After 4 samples: iteration 3, with the low node of its first pair taken.
         let mut integrator = Integrator::new(real(0.0), real(PI), Digits::Scientific(3));
-        for _ in 0..5 {
+        for _ in 0..4 {
             if let Step::Evaluate(x) = integrator.status() {
                 integrator.feed(real(x.to_f64().sin()));
             }
         }
         let json = serde_json::to_string(&integrator).unwrap();
+        assert!(json.contains("\"node\":1,\"low\":{"), "{json}");
+        assert!(json.contains("\"sum\":\"0E0\""), "{json}");
         let back: Integrator = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, integrator);
         // The state continues exactly where it was.
         let (mut a, mut b) = (integrator.clone(), back);
         while let (Step::Evaluate(x), Step::Evaluate(y)) = (a.status(), b.status()) {
@@ -873,6 +1027,7 @@ mod tests {
             b.feed(real(y.to_f64().sin()));
         }
         assert_eq!(a.status(), b.status());
+        assert!(matches!(a.status(), Step::Done(_)));
 
         let bad = |old: &str, new: &str| {
             let tampered = json.replace(old, new);
@@ -884,60 +1039,41 @@ mod tests {
         };
         bad("\"iteration\":3", "\"iteration\":0");
         bad("\"iteration\":3", "\"iteration\":17");
-        bad("\"node\":2", "\"node\":4");
-        bad("\"samples\":5", "\"samples\":6");
+        bad("\"node\":1", "\"node\":4");
+        bad("\"samples\":4", "\"samples\":5");
         bad("\"Scientific\":3", "\"Scientific\":10");
         bad("\"Scientific\":3", "\"Scientific\":-7");
-        // Values are saved as bit patterns: 1.0 is "3ff0000000000000".
-        let one = serde_json::to_string(&Integrator {
-            sum: 1.0,
-            ..integrator.clone()
-        })
-        .unwrap();
-        assert!(one.contains("\"sum\":\"3ff0000000000000\""), "{one}");
-        // Anything but exactly 16 lowercase hex digits is rejected.
-        let sum_of = |text: &str| {
-            let start = json.find("\"sum\":\"").unwrap() + 7;
-            format!("{}{text}{}", &json[..start], &json[start + 16..])
-        };
-        assert!(serde_json::from_str::<Integrator>(&sum_of("3ff0000000000000")).is_ok());
-        for text in [
-            "3FF0000000000000",
-            "3ff000000000000",
-            "3ff00000000000000",
-            "+ff0000000000000",
-            "3ff000000000000g",
-            "                ",
-        ] {
-            let tampered = sum_of(text);
-            let error = serde_json::from_str::<Integrator>(&tampered).unwrap_err();
-            assert!(error.to_string().contains("hex digits"), "{text}: {error}");
-        }
-        // A bit pattern that is not finite (infinity, NaN), and a JSON number or null.
-        for text in ["7ff0000000000000", "7ff8000000000000"] {
-            let error = serde_json::from_str::<Integrator>(&sum_of(text)).unwrap_err();
-            assert!(error.to_string().contains("not finite"), "{text}: {error}");
-        }
-        let tampered = json.replace("\"sum\":\"", "\"sum\":null,\"x\":\"");
-        assert!(serde_json::from_str::<Integrator>(&tampered).is_err());
-        let tampered = json.replace("\"sum\":\"", "\"sum\":1.0,\"x\":\"");
-        assert!(serde_json::from_str::<Integrator>(&tampered).is_err());
-        // A table row of the wrong length, and one with a value past the iteration's
-        // (iteration 3 fills 3 of its 4 entries).
-        let row = json.find("\"row\":[").unwrap();
-        let tampered = format!(
-            "{}\"row\":[\"0000000000000000\",{}",
-            &json[..row],
-            &json[row + 7..]
+        // A held function value belongs to a high node only.
+        bad("\"node\":1", "\"node\":2,\"x\":1");
+        let without_low = json.replace(
+            &json[json.find("\"low\":{").unwrap()..json.find(",\"sum\"").unwrap()],
+            "\"low\":null",
         );
-        assert!(serde_json::from_str::<Integrator>(&tampered).is_err());
-        let end = json[row..].find(']').unwrap() + row;
-        // 1.0 there, and negative zero, which would otherwise save to different text.
-        for text in ["3ff0000000000000", "8000000000000000"] {
-            let tampered = format!("{}\"{text}\"{}", &json[..end - 18], &json[end..]);
-            let error = serde_json::from_str::<Integrator>(&tampered).unwrap_err();
-            assert!(error.to_string().contains("past column"), "{text}: {error}");
+        assert!(serde_json::from_str::<Integrator>(&without_low).is_err());
+        // A number must be text such as 12E-3 of at most 14 digits, within ±1000.
+        for text in [
+            "0.5",
+            "5",
+            "E5",
+            "+5E0",
+            "1E1001",
+            "1E-2147483648",
+            "0E-2147483648",
+            "123456789012345E0",
+            "-E3",
+        ] {
+            bad("\"sum\":\"0E0\"", &format!("\"sum\":\"{text}\""));
         }
+        bad("\"sum\":\"0E0\"", "\"sum\":0");
+        assert!(
+            serde_json::from_str::<Integrator>(
+                &json.replace("\"sum\":\"0E0\"", "\"sum\":\"-5E-3\"")
+            )
+            .is_ok()
+        );
+        // An offset in a column the previous iteration did not fill: iteration 3 has
+        // filled column 1 only.
+        bad("\"0E0\",\"0E0\"]", "\"0E0\",\"1E0\"]");
         // Equal limits have no integration to run.
         let equal = Integrator::new(real(1.0), real(1.0), Digits::Fixed(4));
         let json = serde_json::to_string(&equal).unwrap();

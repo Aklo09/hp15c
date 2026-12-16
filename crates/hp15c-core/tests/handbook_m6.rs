@@ -2108,8 +2108,8 @@ fn measured_integrand(label: char) -> Lines<'static> {
 }
 
 /// One row of the measurements: run number, integrand label, upper limit keys, format keys,
-/// samples, X digits, Y digits, and the tolerance in units of the last digit of Y.
-type MeasuredRun = (u8, char, &'static str, &'static str, usize, i64, i64, i64);
+/// samples, X digits and Y digits.
+type MeasuredRun = (u8, char, &'static str, &'static str, usize, i64, i64);
 
 /// The displayed X and Y of each measured run, by run number.
 const MEASURED_TEXTS: [(&str, &str); 16] = [
@@ -2140,36 +2140,32 @@ fn mantissa(x: hp15c_core::Real) -> i64 {
 /// integrals in RAD mode, each with X and Y as ten digits and the number of function
 /// evaluations counted by the integrand itself in R0.
 ///
-/// Every count agrees, and every X digit but the last of run 8 (1382182016 here). Y agrees
-/// to the digit in eleven runs and to 1 or 2 units of its last digit in runs 4, 6, 7, 9
-/// and 14 (the model adds exactly half a unit in the 10th digit of X to the integral of
-/// the sample uncertainties, as the calculator does; the last digit of Y is where its
-/// 13-digit internal sums show). Runs 1 and 2 were
+/// The sample count, X and Y agree to every digit in all sixteen runs: the integrator
+/// follows the firmware's 13-digit arithmetic (see `math::integrate`). Runs 1 and 2 were
 /// measured again with R0 reset: 7 and 15 samples.
 #[test]
 fn measured_integrals() {
-    // (run, label, upper limit keys, format keys, count, X digits, Y digits, tolerance in
-    // units of the last digit of Y)
+    // (run, label, upper limit keys, format keys, count, X digits, Y digits)
     #[rustfmt::skip]
     let runs: [MeasuredRun; 16] = [
-        (1,  '1', "1",     "f 7 4", 7,  1_000_000_000, 5_000_050_000, 0),
-        (2,  '0', "g EEX", "f 7 4", 15, 2_404_005_432, 1_570_801_327, 0),
-        (3,  '0', "g EEX", "f 8 2", 15, 2_404_005_432, 1_570_796_827, 0),
-        (4,  '0', "g EEX", "f 8 6", 63, 2_403_939_431, 1_575_796_329, 2),
-        (5,  '2', "1",     "f 8 2", 7,  1_718_146_601, 5_000_000_500, 0),
-        (6,  '2', "1",     "f 8 5", 31, 1_718_281_829, 5_000_500_001, 1),
-        (7,  '2', "1",     "f 8 9", 63, 1_718_281_829, 1_000_000_001, 1),
-        (8,  '3', "g EEX", "f 8 2", 15, 1_382_182_017, 1_882_646_098, 0),
-        (9,  '3', "g EEX", "f 8 4", 63, 1_382_459_676, 1_709_143_293, 1),
-        (10, '0', "g EEX", "f 7 3", 15, 2_404_005_432, 1_570_796_827, 0),
-        (11, '0', "g EEX", "f 7 5", 31, 2_403_939_766, 1_570_846_327, 0),
-        (12, '0', "g EEX", "f 8 3", 15, 2_404_005_432, 1_570_801_327, 0),
-        (13, '0', "g EEX", "f 8 4", 31, 2_403_939_766, 1_570_846_327, 0),
-        (14, '0', "g EEX", "f 8 5", 63, 2_403_939_437, 1_571_296_329, 2),
-        (15, '2', "1",     "f 7 4", 15, 1_718_281_172, 5_000_050_000, 0),
-        (16, '3', "g EEX", "f 7 4", 31, 1_382_459_022, 1_570_801_327, 0),
+        (1,  '1', "1",     "f 7 4", 7,  1_000_000_000, 5_000_050_000),
+        (2,  '0', "g EEX", "f 7 4", 15, 2_404_005_432, 1_570_801_327),
+        (3,  '0', "g EEX", "f 8 2", 15, 2_404_005_432, 1_570_796_827),
+        (4,  '0', "g EEX", "f 8 6", 63, 2_403_939_431, 1_575_796_329),
+        (5,  '2', "1",     "f 8 2", 7,  1_718_146_601, 5_000_000_500),
+        (6,  '2', "1",     "f 8 5", 31, 1_718_281_829, 5_000_500_001),
+        (7,  '2', "1",     "f 8 9", 63, 1_718_281_829, 1_000_000_001),
+        (8,  '3', "g EEX", "f 8 2", 15, 1_382_182_017, 1_882_646_098),
+        (9,  '3', "g EEX", "f 8 4", 63, 1_382_459_676, 1_709_143_293),
+        (10, '0', "g EEX", "f 7 3", 15, 2_404_005_432, 1_570_796_827),
+        (11, '0', "g EEX", "f 7 5", 31, 2_403_939_766, 1_570_846_327),
+        (12, '0', "g EEX", "f 8 3", 15, 2_404_005_432, 1_570_801_327),
+        (13, '0', "g EEX", "f 8 4", 31, 2_403_939_766, 1_570_846_327),
+        (14, '0', "g EEX", "f 8 5", 63, 2_403_939_437, 1_571_296_329),
+        (15, '2', "1",     "f 7 4", 15, 1_718_281_172, 5_000_050_000),
+        (16, '3', "g EEX", "f 7 4", 31, 1_382_459_022, 1_570_801_327),
     ];
-    for (run_number, label, upper, format, count, x_digits, y_digits, y_tolerance) in runs {
+    for (run_number, label, upper, format, count, x_digits, y_digits) in runs {
         let mut c = with(&[measured_integrand(label)]);
         c.press_keys("g 8").unwrap();
         c.press_keys(format).unwrap();
@@ -2193,16 +2189,8 @@ fn measured_integrals() {
             "run {run_number}: Y as displayed"
         );
         let (x, y) = (mantissa(c.x()), mantissa(c.y()));
-        assert!(
-            // Run 8 is one unit low in the last digit (1382182016): the one X digit that
-            // differs.
-            (x - x_digits).abs() <= i64::from(run_number == 8),
-            "run {run_number}: X {x} against the measured {x_digits}"
-        );
-        assert!(
-            (y - y_digits).abs() <= y_tolerance,
-            "run {run_number}: Y {y} against the measured {y_digits}"
-        );
+        assert_eq!(x, x_digits, "run {run_number}: X");
+        assert_eq!(y, y_digits, "run {run_number}: Y");
     }
 }
 

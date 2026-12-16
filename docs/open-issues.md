@@ -13,10 +13,11 @@ Inferred from the measured rules, not measured themselves (the rule is in [decis
 - SST on an ∫ line runs the function's LBL line too, as measured for SOLVE.
 
 Still to check against a real HP-15C or the Owner's Handbook (see [reference.md](reference.md)):
-- ∫: what happens after very many samples. The emulator stops after 65,535 samples (part 2 of check 75, not run: it takes hours).
+- ∫: the iteration limit. The emulator stops after 65,535 samples (16 iterations, `MAX_ITERATIONS`); the firmware in a simulator ran on to 131,071 and 262,143 samples, so its limit is above that, and was not found (part 2 of check 75 is not run on a real HP-15C: it takes hours).
 - The annuity program (AFH pp. 26–27) with i = 0: p. 27 says Error 0 (Error 4 for PMT), but by the listing, lines 095–096 jump to the missing label 0 first, which is Error 4 for every variable. Here it is Error 4.
 
 Known limits:
+- ∫ follows the firmware's arithmetic (found with the ROM in a simulator, 2026-12-14; see "∫" in [decisions.md](decisions.md)) and matches it digit for digit in all 16 measured runs and about 98.5% of random integrals. The rest differ for three reasons, none with a rule yet: a node within 13 digits of a rounding tie (about 0.07% of nodes), a stop one iteration early or late when the convergence test is within a few percent of its limit, and the offsets of columns 2 and 3 for large function values. The fitted ½ unit of the test is only bracketed (¼ to ¾ fit alike). The trig functions of this emulator also differ from the firmware's in the last digits for some arguments (in RAD, cos 1000.5 is 9.710690144E−1 here and 9.710690151E−1 there, and cos 1.570796327 is −2.051033808E−10 here and −2.05E−10 there), and an integrand that uses them then gives a different integral.
 - 1/x of an LU form with a 0 on its diagonal gives Error 0. When the result matrix is the operand itself, the original firmware (run in a microcode simulator, 2026-12-13) leaves it partly changed; here it is unchanged.
 - The inverse (1/x, number ÷ matrix or matrix ÷ matrix) of a 1×1 matrix holding 0 gives Error 0 in the original firmware (run in a simulator, 2026-12-14); here the zero pivot becomes 1E−99 and the result clamps to 9.999999999E99. MATRIX 9 of that matrix gives `0.0000` there and `1.0000 -99` here. Larger singular matrices agree.
 - RAD trig for |x| ≥ 10⁸ uses plain `f64`, so the last digits can be wrong there. Documented in `math/sci.rs` (`sin_cos`).
