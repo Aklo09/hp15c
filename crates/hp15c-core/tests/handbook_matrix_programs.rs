@@ -5,34 +5,14 @@
 //! The letter keys A to E are `sqrt`, `ex`, `10x`, `yx` and `1/x`. While USER mode is on
 //! they call the labels and `f` gives their functions, so `f 1/x` is the reciprocal.
 //!
-//! Where the Handbook shows a result of a long computation to ten digits and this
-//! emulator's last digit differs, the test says so and checks a stated tolerance (see
-//! "Precision" in `docs/decisions.md`: the real calculator's extended precision is
-//! unspecified).
+//! The matrix arithmetic follows the firmware's 13-digit working (see "Precision" in
+//! `docs/decisions.md`), so the results of long computations match the Handbook's ten
+//! digits. Where one does not, the test says so.
 
 mod common;
 
 use common::{assert_display, key_in_program, run_pauses, run_to_stop};
 use hp15c_core::{Calculator, MatrixName};
-
-/// Presses `keys` and asserts that the display shows `expected` to within `units` units
-/// of its last digit. Both texts are plain decimals (FIX format).
-#[track_caller]
-fn assert_display_within(calc: &mut Calculator, keys: &str, expected: &str, units: u32) {
-    calc.press_keys(keys)
-        .unwrap_or_else(|e| panic!("bad key sequence `{keys}`: {e}"));
-    let text = calc.display().text;
-    let value: f64 = text
-        .parse()
-        .unwrap_or_else(|_| panic!("`{text}` is not a number"));
-    let want: f64 = expected.parse().unwrap();
-    let decimals = i32::try_from(expected.len() - expected.find('.').unwrap() - 1).unwrap();
-    let unit = 10f64.powi(-decimals);
-    assert!(
-        (value - want).abs() <= f64::from(units) * unit * 1.000_001,
-        "after keys `{keys}`: {text} against {expected} (tolerance {units} in the last digit)"
-    );
-}
 
 /// The elements of matrix `name` in row order.
 fn elements(c: &Calculator, name: MatrixName) -> Vec<f64> {
@@ -262,11 +242,12 @@ fn solving_a_large_system_of_complex_equations() {
     // The currents in rectangular form, then as phasors in degrees.
     assert_display(&mut c, "f CHS 1", "C     4  2");
     assert_display(&mut c, "f 8 4", "C     4  2");
-    // The Handbook prints Re(I1) as 1.9550 -04, but its own |I1| = 4.1013 -03 and
-    // Arg(I1) = 87.212 degrees need 1.9952 -04, the value computed here (the exact
-    // solution is 1.9958 -04; the system is ill-conditioned). It reads as a misprint.
+    // The Handbook prints Re(I1) as 1.9550 -04. The firmware's 13-digit arithmetic gives
+    // 1.9950 -04 (the HP-15C ROM in a simulator, 2026-12-14; the exact solution is
+    // 1.9958 -04, the system is ill-conditioned), and the Handbook's own |I1| = 4.1013 -03
+    // and Arg(I1) = 87.212 degrees fit it. The printed 1.9550 reads as a misprint.
     let currents = [
-        ("1.9952  -04", "4.0964  -03", "4.1013  -03", "8.7212   01"),
+        ("1.9950  -04", "4.0964  -03", "4.1013  -03", "8.7212   01"),
         (
             "-1.4489  -03",
             "-3.5633  -02",
@@ -391,11 +372,11 @@ fn least_squares_using_normal_equations() {
     c.press_keys("sqrt").unwrap();
     run_to_stop(&mut c);
     // The Handbook shows Res SS as 13.51217504 and sigma^2 as 1.689021880. The exact
-    // values are 13.512175046 and 1.6890218807, which this emulator rounds to
-    // 13.51217505 and 1.689021881: one unit in the last digit.
-    assert_display_within(&mut c, "f 7 9", "13.51217504", 1);
+    // values are 13.512175046 and 1.6890218807; the firmware's 13-digit arithmetic gives
+    // the Handbook's digits.
+    assert_display(&mut c, "f 7 9", "13.51217504");
     assert_display(&mut c, "RDN", "587.9878252");
-    assert_display_within(&mut c, "RDN RDN", "1.689021880", 1);
+    assert_display(&mut c, "RDN RDN", "1.689021880");
     assert_display(&mut c, "RCL yx", "1.245864326");
     assert_display(&mut c, "RCL yx", "0.379758235");
     assert_display(&mut c, "RCL yx", "0.413552218");
@@ -729,18 +710,17 @@ fn eigenvalues_of_a_symmetric_real_matrix() {
     // The eigenvalues are on the diagonal of A. The other elements are zero but for
     // rounding errors of the order of 1E-9 and 1E-10. The Handbook shows the elements
     // as -9.0006E-10 (a12 and a21), -2.0637E-9, 9.3429E-11 (a22, the second eigenvalue)
-    // and 1.0725E-9. Here a12 and a21 are -9.0009E-10, a22 is 4.3667E-11 and a23 and a32
-    // are 1.0724E-9, so the off-diagonal elements are checked to within 1E-12 and
-    // the second eigenvalue to within 1E-10 of the Handbook's values.
+    // and 1.0725E-9, which the 13-digit arithmetic reproduces. Each is checked to half a
+    // unit of the last printed digit.
     let expected: [(f64, f64); 9] = [
         (-0.8730, 1e-4),
-        (-9.0006e-10, 1e-12),
-        (-2.0637e-9, 1e-12),
-        (-9.0006e-10, 1e-12),
-        (9.3429e-11, 1e-10),
-        (1.0725e-9, 1e-12),
-        (-2.0637e-9, 1e-12),
-        (1.0725e-9, 1e-12),
+        (-9.0006e-10, 5e-15),
+        (-2.0637e-9, 5e-14),
+        (-9.0006e-10, 5e-15),
+        (9.3429e-11, 5e-16),
+        (1.0725e-9, 5e-14),
+        (-2.0637e-9, 5e-14),
+        (1.0725e-9, 5e-14),
         (6.8730, 1e-4),
     ];
     for (i, (want, tol)) in expected.into_iter().enumerate() {

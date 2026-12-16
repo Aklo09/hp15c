@@ -360,7 +360,7 @@ Then:
 - **Question:** how close the calculator comes to the exact values: the determinant is 1/2160 = 4.6296296296…E−4, and B(1, 1), B(2, 2) and B(3, 3) are 9, 192 and 180. The emulator sums exactly, which may be more precise than the calculator.
 - **Emulator before:** `0.0005` (`4629629590`); `9.0000` (`9000000061`), `192.0000` (`1920000017`), `180.0000` (`1800000015`).
 - **Measured:** `0.0005` (`4629629590`);  `9.0000` (`9000000062`), `192.0000` (`1920000017`), `180.0000` (`1800000015`)
-- **Outcome:** differs in the last digit of B(1, 1): `9000000062` here, `9000000061` in the emulator. The determinant and the other two elements match. Not fixed: one reading cannot show how the calculator rounds its sums. Listed in open-issues.md.
+- **Outcome:** fixed. The emulator gave `9000000061` for B(1, 1); the matrix arithmetic now follows the firmware's 13-digit working (found with the ROM in a simulator, 2026-12-14) and gives `9000000062`. The determinant and the other two elements still match.
 
 ## ∫
 

@@ -2826,10 +2826,11 @@ fn residual() {
     assert_eq!(elements(&calc, MB), [5.0, 6.0, 7.0, 8.0]);
 }
 
-/// The residual is one extended-precision sum: 1.000000002 − 1.000000001² is −1E-18,
-/// which a product rounded to 10 digits first would turn into 0.
+/// The residual keeps 13 digits until its final rounding. 1.000000002 − 1.000000001² is
+/// −1E-18 exactly, but the firmware truncates the product to 1.000000002000 (the HP-15C
+/// ROM in a simulator, 2026-12-14), so the residual is 0.
 #[test]
-fn residual_is_rounded_once() {
+fn residual_uses_a_13_digit_product() {
     let mut calc = with(&[
         (MA, 1, 1, &["1.000000001"]),
         (MB, 1, 1, &["1.000000001"]),
@@ -2842,7 +2843,7 @@ fn residual_is_rounded_once() {
         rcl(MB)
     ))
     .unwrap();
-    assert_eq!(elements(&calc, MC), [-1e-18]);
+    assert_eq!(elements(&calc, MC), [0.0]);
     // The ordinary product of the same matrices is rounded to 10 digits.
     calc.press_keys(&format!("{} {} {} *", result_keys(MD), rcl(MA), rcl(MB)))
         .unwrap();

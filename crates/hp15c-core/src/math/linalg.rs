@@ -6,15 +6,30 @@
 //! row by row; a slice that is too short reads as zeros past its end, so no function
 //! panics on inconsistent sizes (the caller checks them).
 //!
-//! The HP-15C does its matrix arithmetic with more digits than it stores (Owner's
-//! Handbook p. 159: the residual exists to correct an inverse, which only works if the
-//! products are not rounded early). Every element computed here is therefore one
-//! [`Accumulator`] sum, formed exactly and rounded once to 10 digits, and later steps use
-//! the stored 10-digit values. The exact digits of the real calculator's internal
-//! working are not documented; this is the most accurate reading of the Handbooks.
+//! The HP-15C does its matrix arithmetic with 13 digits internally and stores 10. This
+//! module follows the firmware digit for digit, as found by running the HP-15C ROM in a
+//! simulator (2026-12-14):
+//!
+//! - A product of two stored numbers is truncated toward zero to 13 digits (`mul13`).
+//! - Two 13-digit numbers are added exactly and the sum is truncated to 13 digits, except
+//!   that the smaller one is dropped when its leading digit is 14 or more places below the
+//!   leading digit of the larger (`add13`). The smaller operand is not cut first.
+//! - A sum of products is accumulated term by term in that arithmetic, in a fixed order
+//!   that depends on the operation, and only the final value is rounded half away from
+//!   zero to 10 digits (`round10`). That is what is stored; later steps use the stored
+//!   values. A quotient or a square root is exact and rounded the same way.
+//! - Scalar × matrix and matrix + matrix are single exact operations, not sums, and
+//!   are done by the caller with [`Real`] arithmetic.
+//!
+//! The order of terms and the intermediate rounding per operation are described on the
+//! functions: [`multiply`], [`residual`], [`row_norm`], [`frobenius_norm`],
+//! [`lu_decompose`], [`determinant`], [`solve`] and [`scaled_inverse`]. The Owner's
+//! Handbook p. 159 explains the residual by this: the unrounded products are why it can
+//! correct an inverse. [`Accumulator`] is an exact sum that no matrix operation uses.
 //!
 //! An overflow of a final element clamps it to `±9.999999999E99` and is reported in
-//! [`Arith::overflow`], like any other function. A result below `1E-99` becomes 0.
+//! [`Arith::overflow`], like any other function. A result below `1E-99` becomes 0. The
+//! 13-digit intermediate values are not range-checked.
 
 use crate::error::Error;
 use crate::invariant::Invariant;
@@ -257,6 +272,182 @@ fn isqrt(n: u128) -> u128 {
     lo
 }
 
+/// A 13-digit internal number of the firmware: `mantissa × 10^exp10`.
+///
+/// The mantissa has at most 13 digits once it has been through [`mul13`] or [`add13`]; a
+/// stored [`Real`] has 10. The decimal exponent is not range-checked.
+#[derive(Clone, Copy, Debug)]
+struct Wide {
+    mantissa: i128,
+    exp10: i32,
+}
+
+impl Wide {
+    const ZERO: Wide = Wide {
+        mantissa: 0,
+        exp10: 0,
+    };
+    const ONE: Wide = Wide {
+        mantissa: 1,
+        exp10: 0,
+    };
+
+    fn is_zero(self) -> bool {
+        self.mantissa == 0
+    }
+
+    fn negated(self) -> Wide {
+        Wide {
+            mantissa: -self.mantissa,
+            exp10: self.exp10,
+        }
+    }
+
+    /// The number of decimal digits of the mantissa (1 for zero).
+    fn digits(self) -> u32 {
+        self.mantissa
+            .unsigned_abs()
+            .checked_ilog10()
+            .map_or(1, |l| l + 1)
+    }
+
+    /// The decimal exponent of the leading digit.
+    fn leading_exp(self) -> i32 {
+        self.exp10 + i32::try_from(self.digits()).or_invariant(1) - 1
+    }
+
+    /// The value cut toward zero to 13 digits.
+    fn truncated(self) -> Wide {
+        let extra = self.digits().saturating_sub(13);
+        Wide {
+            mantissa: self.mantissa / 10i128.saturating_pow(extra),
+            exp10: self.exp10 + i32::try_from(extra).or_invariant(0),
+        }
+    }
+
+    /// The same value with a 13-digit mantissa, for a nonzero number of at most 13 digits.
+    fn widened(self) -> Wide {
+        let pad = 13u32.saturating_sub(self.digits());
+        Wide {
+            mantissa: self.mantissa * 10i128.saturating_pow(pad),
+            exp10: self.exp10 - i32::try_from(pad).or_invariant(0),
+        }
+    }
+}
+
+impl From<Real> for Wide {
+    fn from(x: Real) -> Wide {
+        let magnitude = i128::from(x.mantissa());
+        Wide {
+            mantissa: if x.is_negative() {
+                -magnitude
+            } else {
+                magnitude
+            },
+            exp10: i32::from(x.exponent()) - 9,
+        }
+    }
+}
+
+/// The exact product of two numbers, truncated toward zero to 13 digits.
+fn mul13(a: Wide, b: Wide) -> Wide {
+    Wide {
+        mantissa: a.mantissa * b.mantissa,
+        exp10: a.exp10 + b.exp10,
+    }
+    .truncated()
+}
+
+/// The sum of two 13-digit numbers: if the smaller one's leading digit is 14 or more places
+/// below the larger one's, the larger one alone; otherwise the exact sum truncated toward
+/// zero to 13 digits. The smaller operand is not cut or rounded first.
+fn add13(x: Wide, y: Wide) -> Wide {
+    if x.is_zero() {
+        return y.truncated();
+    }
+    if y.is_zero() {
+        return x.truncated();
+    }
+    let (big, small) = if x.leading_exp() >= y.leading_exp() {
+        (x, y)
+    } else {
+        (y, x)
+    };
+    if small.leading_exp() < big.leading_exp() - 13 {
+        return big.truncated();
+    }
+    let exp10 = big.exp10.min(small.exp10);
+    let align = |w: Wide| {
+        w.mantissa * 10i128.saturating_pow(u32::try_from(w.exp10 - exp10).or_invariant(0))
+    };
+    Wide {
+        mantissa: align(big) + align(small),
+        exp10,
+    }
+    .truncated()
+}
+
+/// The running 13-digit sum of the products of `pairs`, added in order from zero.
+fn dot13(pairs: impl IntoIterator<Item = (Real, Real)>) -> Wide {
+    pairs.into_iter().fold(Wide::ZERO, |sum, (a, b)| {
+        add13(sum, mul13(Wide::from(a), Wide::from(b)))
+    })
+}
+
+/// `start` minus the sum of the products of `pairs`: the products are summed first
+/// (`dot13`), then the sum is subtracted from `start`.
+fn subtract_dot(start: Real, pairs: impl IntoIterator<Item = (Real, Real)>) -> Wide {
+    add13(Wide::from(start), dot13(pairs).negated())
+}
+
+/// The stored number nearest `w`, half away from zero. An overflow clamps and is reported;
+/// a value below `1E-99` is 0.
+fn round10(w: Wide) -> Arith {
+    if w.is_zero() {
+        return exact(Real::ZERO);
+    }
+    Real::from_wide(w.mantissa < 0, w.mantissa.unsigned_abs(), w.exp10)
+}
+
+/// `n / d` rounded to 10 digits from the exact quotient.
+///
+/// # Errors
+///
+/// [`Error::ImproperMath`] if `d` is zero.
+fn divide10(n: Wide, d: Real) -> Result<Arith, Error> {
+    if d.is_zero() {
+        return Err(Error::ImproperMath);
+    }
+    if n.is_zero() {
+        return Ok(exact(Real::ZERO));
+    }
+    // A 13-digit numerator over a 10-digit divisor, with 14 more digits, leaves a quotient
+    // of at least 16 digits, so its 11th digit is right.
+    let n = n.widened();
+    let quotient = n.mantissa.unsigned_abs() * pow10(14) / u128::from(d.mantissa());
+    Ok(Real::from_wide(
+        (n.mantissa < 0) != d.is_negative(),
+        quotient,
+        n.exp10 - 14 - (i32::from(d.exponent()) - 9),
+    ))
+}
+
+/// The square root of a non-negative number, rounded to 10 digits from the exact root. A
+/// negative number gives 0.
+fn sqrt10(w: Wide) -> Arith {
+    if w.mantissa <= 0 {
+        return exact(Real::ZERO);
+    }
+    let mut w = w.widened();
+    if w.exp10.rem_euclid(2) == 1 {
+        w.mantissa *= 10;
+        w.exp10 -= 1;
+    }
+    // At most 14 + 20 digits: below the 2^124 `isqrt` handles.
+    let n = w.mantissa.unsigned_abs() * pow10(20);
+    Real::from_wide(false, isqrt(n), (w.exp10 - 20) / 2)
+}
+
 /// Values and the overflow flag of the elements computed together.
 fn collect(values: Vec<Arith>) -> Arith<Vec<Real>> {
     Arith {
@@ -281,8 +472,10 @@ impl Grid<'_> {
     }
 }
 
-/// The product `a·b` of the `rows × inner` matrix `a` and the `inner × cols` matrix `b`,
-/// each element one exact sum rounded once.
+/// The product `a·b` of the `rows × inner` matrix `a` and the `inner × cols` matrix `b`.
+///
+/// Each element is the 13-digit sum of its products (`mul13`, then `add13`) in order of
+/// increasing inner index, rounded once to 10 digits.
 pub fn multiply(
     a: &[Real],
     rows: usize,
@@ -300,18 +493,17 @@ pub fn multiply(
     let mut out = Vec::with_capacity(rows * cols);
     for i in 0..rows {
         for j in 0..cols {
-            let mut sum = Accumulator::new();
-            for k in 0..inner {
-                sum.add_product(ga.at(i, k), gb.at(k, j));
-            }
-            out.push(sum.round());
+            out.push(round10(dot13(
+                (0..inner).map(|k| (ga.at(i, k), gb.at(k, j))),
+            )));
         }
     }
     collect(out)
 }
 
 /// The product `aᵀ·b` of the transpose of the `inner × rows` matrix `a` and the
-/// `inner × cols` matrix `b`, which is `rows × cols` (MATRIX 5).
+/// `inner × cols` matrix `b`, which is `rows × cols` (MATRIX 5). The sums are those of
+/// [`multiply`].
 pub fn transpose_multiply(
     a: &[Real],
     inner: usize,
@@ -329,19 +521,20 @@ pub fn transpose_multiply(
     let mut out = Vec::with_capacity(rows * cols);
     for i in 0..rows {
         for j in 0..cols {
-            let mut sum = Accumulator::new();
-            for k in 0..inner {
-                sum.add_product(ga.at(k, i), gb.at(k, j));
-            }
-            out.push(sum.round());
+            out.push(round10(dot13(
+                (0..inner).map(|k| (ga.at(k, i), gb.at(k, j))),
+            )));
         }
     }
     collect(out)
 }
 
 /// The residual `r − a·b` (MATRIX 6): `r` is `rows × cols`, `a` is `rows × inner` and `b`
-/// is `inner × cols`. Each element is `r` minus the whole inner product as one exact
-/// sum, rounded once, which is what makes the residual of an inverse useful.
+/// is `inner × cols`.
+///
+/// Each element is the 13-digit sum of the products as in [`multiply`], subtracted from
+/// the element of `r` in 13 digits and rounded once. The sum is not rounded before the
+/// subtraction, which is what makes the residual of an inverse useful.
 pub fn residual(
     r: &[Real],
     a: &[Real],
@@ -361,12 +554,10 @@ pub fn residual(
     let mut out = Vec::with_capacity(rows * cols);
     for i in 0..rows {
         for j in 0..cols {
-            let mut sum = Accumulator::new();
-            sum.add_real(gr.at(i, j));
-            for k in 0..inner {
-                sum.sub_product(ga.at(i, k), gb.at(k, j));
-            }
-            out.push(sum.round());
+            out.push(round10(subtract_dot(
+                gr.at(i, j),
+                (0..inner).map(|k| (ga.at(i, k), gb.at(k, j))),
+            )));
         }
     }
     collect(out)
@@ -437,16 +628,14 @@ pub fn tilde_to_zp(a: &[Real], rows: usize, cols: usize) -> Vec<Real> {
 }
 
 /// The row norm of the `rows × cols` matrix `a`: the largest sum of the absolute values
-/// of one row (MATRIX 7). Each row sum is exact, then rounded once.
+/// of one row (MATRIX 7). Each row is summed in 13 digits from the first column on and
+/// rounded once.
 pub fn row_norm(a: &[Real], rows: usize, cols: usize) -> Arith {
     let g = Grid { data: a, cols };
     let mut norm = exact(Real::ZERO);
     for i in 0..rows {
-        let mut sum = Accumulator::new();
-        for j in 0..cols {
-            sum.add_real(g.at(i, j).abs());
-        }
-        let row = sum.round();
+        let sum = (0..cols).fold(Wide::ZERO, |s, j| add13(s, Wide::from(g.at(i, j).abs())));
+        let row = round10(sum);
         if row.value > norm.value {
             norm = row;
         }
@@ -455,14 +644,14 @@ pub fn row_norm(a: &[Real], rows: usize, cols: usize) -> Arith {
 }
 
 /// The Frobenius norm of `a`: the square root of the sum of the squares of its elements
-/// (MATRIX 8). The squares are summed exactly and the root of that sum is rounded once,
-/// so an element whose square is outside the range of a `Real` still counts.
+/// (MATRIX 8). Each square is truncated to 13 digits and they are added in row-major
+/// order in 13 digits; the root of that sum is exact and rounded once. An element whose
+/// square is outside the range of a `Real` still counts.
 pub fn frobenius_norm(a: &[Real]) -> Arith {
-    let mut sum = Accumulator::new();
-    for &x in a {
-        sum.add_product(x, x);
-    }
-    sum.sqrt()
+    let sum = a.iter().fold(Wide::ZERO, |s, &x| {
+        add13(s, mul13(Wide::from(x), Wide::from(x)))
+    });
+    sqrt10(sum)
 }
 
 /// What replaces a zero pivot in an LU decomposition.
@@ -503,13 +692,13 @@ pub struct Lu {
 /// Decomposes the `n × n` matrix `a` into L and U by Doolittle's method with partial
 /// pivoting.
 ///
-/// Column by column, each element of U and each candidate pivot is `a` minus an exact sum
-/// of products of stored elements, rounded once to 10 digits. The pivot is the candidate
-/// of largest magnitude, the lowest row on a tie; the rows are exchanged and the
-/// candidates below it are divided by it. Each multiplier of L is the unrounded sum of its
-/// candidate divided by the pivot and rounded once, not the rounded candidate divided
-/// again. A zero pivot (found on the rounded candidate) is replaced by
-/// [`zero_pivot_replacement`], and the multipliers are divided by the replacement.
+/// Column by column, each element (above and below the diagonal alike) is `a` minus the
+/// 13-digit sum of the products of the stored elements to its left and above it (as in
+/// [`residual`], with the inner index increasing), rounded to 10 digits. The pivot is the
+/// rounded candidate of largest magnitude from the diagonal down, the lowest row on a tie;
+/// the rows are exchanged. Each multiplier of L is the stored 10-digit candidate divided
+/// by the pivot, rounded once. A zero pivot is replaced by [`zero_pivot_replacement`],
+/// and the multipliers are divided by the replacement.
 pub fn lu_decompose(a: &[Real], n: usize) -> Arith<Lu> {
     let source = Grid { data: a, cols: n };
     let column_max: Vec<Real> = (0..n)
@@ -525,26 +714,19 @@ pub fn lu_decompose(a: &[Real], n: usize) -> Arith<Lu> {
         .collect();
     let mut pivots = Vec::with_capacity(n);
     let mut overflow = false;
+    let at = |w: &[Real], r: usize, c: usize| w.get(r * n + c).copied().or_invariant(Real::ZERO);
     for j in 0..n {
-        // The unrounded candidate sums of the rows from `j` down.
-        let mut candidates: Vec<Accumulator> = vec![Accumulator::new(); n];
-        let at =
-            |w: &[Real], r: usize, c: usize| w.get(r * n + c).copied().or_invariant(Real::ZERO);
         // The elements of U above the diagonal, then the candidate pivots from the
         // diagonal down: both are `a` minus the products of the columns to the left.
         for i in 0..n {
-            let mut sum = Accumulator::new();
-            sum.add_real(at(&w, i, j));
-            for k in 0..i.min(j) {
-                sum.sub_product(at(&w, i, k), at(&w, k, j));
-            }
+            let sum = subtract_dot(
+                at(&w, i, j),
+                (0..i.min(j)).map(|k| (at(&w, i, k), at(&w, k, j))),
+            );
+            let rounded = round10(sum);
+            overflow |= rounded.overflow;
             if let Some(e) = w.get_mut(i * n + j) {
-                let rounded = sum.round();
-                overflow |= rounded.overflow;
                 *e = rounded.value;
-            }
-            if let Some(c) = candidates.get_mut(i) {
-                *c = sum;
             }
         }
         let mut pivot_row = j;
@@ -557,7 +739,6 @@ pub fn lu_decompose(a: &[Real], n: usize) -> Arith<Lu> {
             for c in 0..n {
                 w.swap(j * n + c, pivot_row * n + c);
             }
-            candidates.swap(j, pivot_row);
         }
         pivots.push(pivot_row);
         if at(&w, j, j).is_zero()
@@ -568,7 +749,7 @@ pub fn lu_decompose(a: &[Real], n: usize) -> Arith<Lu> {
         let pivot = at(&w, j, j);
         for i in j + 1..n {
             // A pivot is never zero here, so the division cannot fail.
-            if let Some(Ok(q)) = candidates.get(i).map(|c| c.divided_by(pivot))
+            if let Ok(q) = divide10(Wide::from(at(&w, i, j)), pivot)
                 && let Some(e) = w.get_mut(i * n + j)
             {
                 overflow |= q.overflow;
@@ -589,48 +770,14 @@ pub fn lu_decompose(a: &[Real], n: usize) -> Arith<Lu> {
 /// `pivots`: the product of the diagonal, negated for each column `j` (the last included)
 /// whose entry `pivots[j]` is not `j`.
 ///
-/// The product of the mantissas is formed exactly (decimal limbs times a `u64`) with a
-/// separate exponent, so factors outside the range of a `Real` do not overflow or
-/// underflow while the final value is in range, and it is rounded once.
+/// The product starts from 1 and is multiplied by the diagonal elements in order, each
+/// partial product truncated to 13 digits (`mul13`). It is rounded once, so factors outside
+/// the range of a `Real` do not overflow or underflow while the final value is in range.
 pub fn determinant(lu: &[Real], pivots: &[usize], n: usize) -> Arith {
     let g = Grid { data: lu, cols: n };
-    let mut negative = pivots.iter().enumerate().filter(|&(j, &p)| p != j).count() % 2 == 1;
-    // Base-1e18 limbs, least significant first.
-    let mut limbs: Vec<u64> = vec![1];
-    let mut exp10: i32 = 0;
-    for j in 0..n {
-        let p = g.at(j, j);
-        if p.is_zero() {
-            return exact(Real::ZERO);
-        }
-        negative ^= p.is_negative();
-        exp10 += i32::from(p.exponent()) - 9;
-        let mut carry: u128 = 0;
-        for limb in &mut limbs {
-            let v = u128::from(*limb) * u128::from(p.mantissa()) + carry;
-            *limb = u64::try_from(v % u128::from(BASE)).or_invariant(0);
-            carry = v / u128::from(BASE);
-        }
-        while carry > 0 {
-            limbs.push(u64::try_from(carry % u128::from(BASE)).or_invariant(0));
-            carry /= u128::from(BASE);
-        }
-    }
-    let mut digits = String::new();
-    for (i, limb) in limbs.iter().rev().enumerate() {
-        if i == 0 {
-            digits += &limb.to_string();
-        } else {
-            digits += &format!("{limb:0width$}", width = BASE_DIGITS);
-        }
-    }
-    let kept = digits.len().min(KEPT_DIGITS);
-    let leading: u128 = digits
-        .get(..kept)
-        .and_then(|d| d.parse().ok())
-        .or_invariant(0);
-    let dropped = i32::try_from(digits.len() - kept).or_invariant(0);
-    Real::from_wide(negative, leading, exp10 + dropped)
+    let negative = pivots.iter().enumerate().filter(|&(j, &p)| p != j).count() % 2 == 1;
+    let product = (0..n).fold(Wide::ONE, |d, j| mul13(d, Wide::from(g.at(j, j))));
+    round10(if negative { product.negated() } else { product })
 }
 
 /// Solves `A·X = B` for the `n × cols` matrix `X`, where `A` is given by its LU
@@ -638,10 +785,14 @@ pub fn determinant(lu: &[Real], pivots: &[usize], n: usize) -> Arith {
 ///
 /// `b` is permuted by the row exchanges of every column but the last (rows `j` and
 /// `pivots[j]` for `j` from 0 to `n - 2`, in order; the last entry is ignored, as in the
-/// original HP-15C firmware, run in a microcode simulator, 2026-12-13). Forward
-/// substitution (L has a unit diagonal) and back substitution then give the columns of
-/// `X`. Each solved element is one exact sum, divided by the diagonal element of U in the
-/// back substitution, and rounded once to 10 digits before later elements use it.
+/// original HP-15C firmware, run in a microcode simulator, 2026-12-13). Then, for each
+/// column:
+///
+/// 1. Forward substitution (L has a unit diagonal): `y_i` is `b_i` minus the 13-digit sum
+///    of `l_ik·y_k` for `k < i`, rounded to 10 digits.
+/// 2. Back substitution: `x_i` is `y_i` minus the 13-digit sum of `u_ik·x_k` for `k > i`
+///    in increasing order, divided by `u_ii` and rounded once; the numerator is not
+///    rounded first.
 ///
 /// # Errors
 ///
@@ -672,24 +823,19 @@ pub fn solve(
     let at = |x: &[Real], r: usize, c: usize| x.get(r * cols + c).copied().or_invariant(Real::ZERO);
     for c in 0..cols {
         for i in 0..n {
-            let mut sum = Accumulator::new();
-            sum.add_real(at(&x, i, c));
-            for k in 0..i {
-                sum.sub_product(l.at(i, k), at(&x, k, c));
-            }
-            let r = sum.round();
+            let r = round10(subtract_dot(
+                at(&x, i, c),
+                (0..i).map(|k| (l.at(i, k), at(&x, k, c))),
+            ));
             overflow |= r.overflow;
             if let Some(e) = x.get_mut(i * cols + c) {
                 *e = r.value;
             }
         }
         for i in (0..n).rev() {
-            let mut sum = Accumulator::new();
-            sum.add_real(at(&x, i, c));
-            for k in i + 1..n {
-                sum.sub_product(l.at(i, k), at(&x, k, c));
-            }
-            let q = sum.divided_by(l.at(i, i))?;
+            let numerator =
+                subtract_dot(at(&x, i, c), (i + 1..n).map(|k| (l.at(i, k), at(&x, k, c))));
+            let q = divide10(numerator, l.at(i, i))?;
             overflow |= q.overflow;
             if let Some(e) = x.get_mut(i * cols + c) {
                 *e = q.value;
@@ -699,23 +845,105 @@ pub fn solve(
     Ok(Arith { value: x, overflow })
 }
 
-/// `scale · A⁻¹` for the matrix `A` given by its LU decomposition and pivot record: the
-/// solution of `A·X = scale·I`. The inverse is `scale = 1`.
+/// `scale · A⁻¹` for the matrix `A` given by its LU decomposition and pivot record. The
+/// inverse is `scale = 1`.
+///
+/// The firmware does not solve with the identity. It forms U⁻¹ and L⁻¹ with rounded
+/// 10-digit entries and multiplies them:
+///
+/// 1. U⁻¹, column `j` from the diagonal up: the entry `(i, j)` is `e_ij` minus the 13-digit
+///    sum of `u_ik·iu_kj` for `k` from `i + 1` to `j`, divided by `u_ii` and rounded
+///    (`e_ij` is 1 on the diagonal and 0 above it).
+/// 2. L⁻¹, unit diagonal, column `j` from the diagonal down: the entry is `e_ij` minus
+///    the 13-digit sum of `l_ik·il_kj` for `k` from `i − 1` down to `j`, rounded.
+/// 3. Element `(i, j)` of the product is the 13-digit sum of `iu_ik·il_kj` for `k` from
+///    `max(i, j + 1)` to `n − 1`, then `iu_ij` added last (the term of the unit diagonal
+///    of L⁻¹), rounded once.
+/// 4. Columns `k` and `pivots[k]` are exchanged for `k` from `n − 2` down to 0.
+///
+/// A `scale` other than 1 multiplies each element of that result (one product rounded
+/// once).
 ///
 /// # Errors
 ///
-/// As [`solve`].
+/// Returns [`Error::ImproperMath`] (Error 0) if a diagonal element of U is zero, as
+/// [`solve`] does.
 pub fn scaled_inverse(
     lu: &[Real],
     pivots: &[usize],
     n: usize,
     scale: Real,
 ) -> Result<Arith<Vec<Real>>, Error> {
-    let identity: Vec<Real> = (0..n)
-        .flat_map(|i| (0..n).map(move |j| (i, j)))
-        .map(|(i, j)| if i == j { scale } else { Real::ZERO })
-        .collect();
-    solve(lu, pivots, n, &identity, n)
+    let g = Grid { data: lu, cols: n };
+    let mut overflow = false;
+    let mut iu = vec![Real::ZERO; n * n];
+    for j in 0..n {
+        for i in (0..=j).rev() {
+            let e = if i == j { Real::ONE } else { Real::ZERO };
+            let numerator = subtract_dot(
+                e,
+                (i + 1..=j).map(|k| {
+                    (
+                        g.at(i, k),
+                        iu.get(k * n + j).copied().or_invariant(Real::ZERO),
+                    )
+                }),
+            );
+            let q = divide10(numerator, g.at(i, i))?;
+            overflow |= q.overflow;
+            if let Some(slot) = iu.get_mut(i * n + j) {
+                *slot = q.value;
+            }
+        }
+    }
+    let mut il = vec![Real::ZERO; n * n];
+    for j in 0..n {
+        for i in j..n {
+            let e = if i == j { Real::ONE } else { Real::ZERO };
+            let r = round10(subtract_dot(
+                e,
+                (j..i).rev().map(|k| {
+                    (
+                        g.at(i, k),
+                        il.get(k * n + j).copied().or_invariant(Real::ZERO),
+                    )
+                }),
+            ));
+            overflow |= r.overflow;
+            if let Some(slot) = il.get_mut(i * n + j) {
+                *slot = r.value;
+            }
+        }
+    }
+    let (giu, gil) = (Grid { data: &iu, cols: n }, Grid { data: &il, cols: n });
+    let mut inverse = Vec::with_capacity(n * n);
+    for i in 0..n {
+        for j in 0..n {
+            let sum = dot13((i.max(j + 1)..n).map(|k| (giu.at(i, k), gil.at(k, j))));
+            let r = round10(add13(sum, Wide::from(giu.at(i, j))));
+            overflow |= r.overflow;
+            inverse.push(r.value);
+        }
+    }
+    for k in (0..n.saturating_sub(1)).rev() {
+        let p = pivots.get(k).copied().or_invariant(k);
+        if p != k && p < n {
+            for row in 0..n {
+                inverse.swap(row * n + k, row * n + p);
+            }
+        }
+    }
+    if scale != Real::ONE {
+        for e in &mut inverse {
+            let r = e.times(scale);
+            overflow |= r.overflow;
+            *e = r.value;
+        }
+    }
+    Ok(Arith {
+        value: inverse,
+        overflow,
+    })
 }
 
 #[cfg(test)]
@@ -850,14 +1078,35 @@ mod tests {
     }
 
     #[test]
-    fn residual_rounds_once() {
-        // r − a·b with a·b = 1 + 2E-10 + 1E-20: rounding the product first would lose
-        // the 1E-20 that the residual keeps.
+    fn residual_subtracts_the_whole_sum() {
+        // The products are summed first and the sum is subtracted from r. Subtracting one
+        // product at a time, or exactly, gives -7.483405627E1; the firmware gives ...628.
+        let out = residual(
+            &rs(&[-95.00103559]),
+            &rs(&[0.9385259236, 0.7245581622]),
+            1,
+            2,
+            &rs(&[-0.6693950863, -26.96641304]),
+            1,
+        );
+        assert_eq!(out.value[0].to_string(), "-7.483405628E1");
+        // 1.000000002 - 1.000000001² = -1E-18 exactly, but the 13-digit product is
+        // 1.000000002000 and the residual is 0.
         let a = [e(1_000_000_001, -9)];
         let r = [e(1_000_000_002, -9)];
-        // 1.000000001² = 1.000000002000000001, so the residual is −1E-18.
-        let out = residual(&r, &a, 1, 1, &a, 1);
-        assert_eq!(out.value, [e(1, -18).negated()]);
+        assert_eq!(residual(&r, &a, 1, 1, &a, 1).value, [Real::ZERO]);
+    }
+
+    #[test]
+    fn a_term_14_places_below_the_sum_is_dropped() {
+        // 2.5 × 4.000000002 = 10.000000005 (11 digits). A second term of -9E-13 has its
+        // leading digit 14 places below the 1 of 10, so it is ignored and the sum rounds
+        // up to 1.000000001E1; -9E-12 is 13 places below and counts, giving 1.000000000E1.
+        let y = |small: f64| rs(&[2.5, small]);
+        let x = rs(&[4.000_000_002, 1.0]);
+        let product = |small: f64| multiply(&y(small), 1, 2, &x, 1).value[0].to_string();
+        assert_eq!(product(-9e-13), "1.000000001E1");
+        assert_eq!(product(-9e-12), "1.000000000E1");
     }
 
     #[test]
@@ -943,9 +1192,9 @@ mod tests {
     }
 
     #[test]
-    fn determinant_is_rounded_once() {
-        // The exact product is 10000.000005, which rounds to 1.000000001E4. Truncating the
-        // running product would give 1.000000000E4.
+    fn determinant_is_a_chain_of_13_digit_products() {
+        // The exact product is 10000.000005, which would round to 1.000000001E4. The running
+        // product is truncated to 13 digits at each step and the firmware gives 1.000000000E4.
         let d = [
             "6.103515625",
             "1.220703125",
@@ -963,14 +1212,27 @@ mod tests {
         let lu = lu_decompose(&a, 8).value;
         assert_eq!(
             determinant(&lu.elements, &lu.pivots, 8).value.to_string(),
-            "1.000000001E4"
+            "1.000000000E4"
+        );
+        // The exact product of these four is 1464.889497; the chain gives ...496.
+        let mut a = vec![Real::ZERO; 16];
+        for (k, v) in [9.163364092, 6.588799772, 7.008075688, 3.462141618]
+            .iter()
+            .enumerate()
+        {
+            a[k * 5] = r(*v);
+        }
+        let lu = lu_decompose(&a, 4).value;
+        assert_eq!(
+            determinant(&lu.elements, &lu.pivots, 4).value.to_string(),
+            "1.464889496E3"
         );
     }
 
     #[test]
-    fn multipliers_are_rounded_once() {
-        // The candidate L[2][1] is -5.004581391E-1 when its sum is divided before rounding;
-        // dividing the rounded candidate gives ...392.
+    fn multipliers_divide_the_stored_candidate() {
+        // The candidate L[2][1] is stored as -2.875719900E0 before the division by the pivot
+        // -5.004581392E-1, not divided as the 13-digit sum.
         let a = rs(&[
             -0.1235318264,
             -2.794732421,
@@ -984,7 +1246,21 @@ mod tests {
         ]);
         let lu = lu_decompose(&a, 3).value;
         assert_eq!(lu.pivots, [2, 2, 2]);
-        assert_eq!(lu.elements[7].to_string(), "-5.004581391E-1");
+        let shown: Vec<String> = lu.elements.iter().map(|v| v.to_string()).collect();
+        assert_eq!(
+            shown,
+            [
+                "-1.818323236E-1",
+                "1.192092916E-1",
+                "2.408425046E-1",
+                "6.793722038E-1",
+                "-2.875719900E0",
+                "-2.868441186E0",
+                "-7.721888085E-1",
+                "-5.004581392E-1",
+                "-1.078104105E0",
+            ]
+        );
     }
 
     #[test]
@@ -1017,6 +1293,149 @@ mod tests {
         assert_eq!(
             solve(&rs(&[1.0, 1.0, 0.0, 0.0]), &[0, 1], 2, &rs(&[1.0, 1.0]), 1),
             Err(Error::ImproperMath)
+        );
+    }
+
+    #[test]
+    fn the_inverse_is_u_inverse_times_l_inverse() {
+        // Solving with the identity gives 2.451823201E-3 at (1, 2) and 1.960551711E-2 at
+        // (1, 3); the firmware builds the rounded U⁻¹ and L⁻¹ and multiplies them.
+        let a = rs(&[
+            -0.8909541902,
+            2.044490827,
+            82.31342323,
+            -94.4,
+            38.9252615,
+            6.725345967,
+            62.82177191,
+            -4.891459347,
+            -1.789248331,
+        ]);
+        let lu = lu_decompose(&a, 3).value;
+        let inv = scaled_inverse(&lu.elements, &lu.pivots, 3, e(1, 0))
+            .unwrap()
+            .value;
+        let shown: Vec<String> = inv.iter().map(|v| v.to_string()).collect();
+        assert_eq!(
+            shown,
+            [
+                "2.258414093E-4",
+                "2.451823198E-3",
+                "1.960551712E-2",
+                "-1.558408404E-3",
+                "3.176806593E-2",
+                "4.771461967E-2",
+                "1.218983887E-2",
+                "-7.625130240E-4",
+                "-9.729213231E-4",
+            ]
+        );
+    }
+
+    fn shown(x: &[Real]) -> Vec<String> {
+        x.iter().map(|v| v.to_string()).collect()
+    }
+
+    #[test]
+    fn a_dot_product_adds_in_increasing_inner_index() {
+        // Added from the last term it gives -9.422202103E1.
+        let y = rs(&[14.70537144, 32.75869209, 0.003137194231]);
+        let x = rs(&[-6.399657171, -0.009324186845, 61.44437190]);
+        let out = multiply(&y, 1, 3, &x, 1).value;
+        assert_eq!(out[0].to_string(), "-9.422202102E1");
+    }
+
+    #[test]
+    fn the_row_norm_adds_each_row_from_the_first_column_in_13_digits() {
+        let a = rs(&[4.183542057, -1.791571112e-6, -3.657592895e-5]);
+        assert_eq!(row_norm(&a, 1, 3).value.to_string(), "4.183580424E0");
+    }
+
+    #[test]
+    fn the_frobenius_norm_adds_truncated_squares_in_row_major_order() {
+        // Exact squares give 8.531408161E2.
+        let a = rs(&[-853.0908553, -0.5641842938, 9.215409577, -0.05036365034]);
+        assert_eq!(frobenius_norm(&a).value.to_string(), "8.531408160E2");
+    }
+
+    #[test]
+    fn the_inverse_adds_the_diagonal_term_last() {
+        // Starting the sum with the U⁻¹ term changes some elements.
+        let a = rs(&[
+            6.922086950,
+            -4.501,
+            0.2507321336,
+            -50.77517141,
+            -0.912,
+            -7.800444661,
+            -46.95737104,
+            -0.9,
+            -0.52,
+        ]);
+        let lu = lu_decompose(&a, 3).value;
+        let inv = scaled_inverse(&lu.elements, &lu.pivots, 3, e(1, 0))
+            .unwrap()
+            .value;
+        assert_eq!(
+            shown(&inv),
+            [
+                "4.157832507E-3",
+                "1.629923768E-3",
+                "-2.244543843E-2",
+                "-2.158801564E-1",
+                "-5.191914919E-3",
+                "-2.620932170E-2",
+                "-1.824505675E-3",
+                "-1.382004077E-1",
+                "1.491676354E-1",
+            ]
+        );
+    }
+
+    #[test]
+    fn l_inverse_terms_are_added_in_decreasing_k() {
+        let a = rs(&[
+            -81.47734021,
+            -0.7898,
+            83.62676794,
+            26.34624560,
+            80.96017807,
+            -9.282197525,
+            15.68673433,
+            0.4522948869,
+            -71.46759659,
+            0.1799099094,
+            -0.659,
+            88.18630854,
+            -7.002003326,
+            -0.6446,
+            0.5142057194,
+            7.402466493,
+        ]);
+        let lu = lu_decompose(&a, 4).value;
+        let inv = scaled_inverse(&lu.elements, &lu.pivots, 4, e(1, 0))
+            .unwrap()
+            .value;
+        assert_eq!(
+            shown(&inv),
+            [
+                "-9.157377558E-4",
+                "9.913232066E-3",
+                "1.183390821E-2",
+                "-1.383249940E-1",
+                "1.122164558E-2",
+                "-9.010418647E-3",
+                "1.144962260E-1",
+                "-1.403393367E0",
+                "1.138588514E-2",
+                "7.019993581E-3",
+                "6.076461752E-3",
+                "-1.133421090E-1",
+                "-6.799373360E-4",
+                "8.104683387E-3",
+                "2.074184068E-2",
+                "-1.100846958E-1",
+            ]
         );
     }
 }
