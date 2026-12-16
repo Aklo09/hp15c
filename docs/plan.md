@@ -65,7 +65,7 @@ Milestone 7 steps, one at a time because each touches many files:
 15. **Issue #41:** `Calculator::hold` and `release` model held keys: the displays shown only while a key is held, the keys that act on release, and `hold_timeout` for the `null` after about 3 seconds. The app holds a clicked key until the mouse button comes up. Done.
 
 Milestone 8 steps, a prototype front end on eframe/egui, so the emulator can be tried by hand and gaps in the core's API show up:
-1. **Desktop app:** the crate `crates/hp15c-app`. It shows the display and the 39-key keyboard, clickable and typed, and a side panel with the stack, LASTx, the registers, the pending instruction and the program listing. The state persists like Continuous Memory, and a menu offers Reset, the digit-separator swap and program text in and out. The core is not changed; a gap in its API becomes a GitHub issue. Done.
+1. **Desktop app:** the crate `crates/hp15c-app`. It shows the display and the 39-key keyboard, clickable and typed, and a side panel with the stack, LASTx, the registers, the flags, the pending instruction and the program listing. The state persists like Continuous Memory, and a menu offers Reset, the digit-separator swap and program text in and out. The core is not changed; a gap in its API becomes a GitHub issue. Done.
 2. **Web build:** the same crate built for `wasm32-unknown-unknown` with trunk. The state is kept in the browser's local storage. Not started; ask before starting.
 
 Milestone 6 steps (Owner's Handbook Sections 13 and 14, pp. 180–204, and Appendices C–E; Advanced Functions Handbook Sections 1 and 2, pp. 10–55, and p. 63):

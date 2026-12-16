@@ -37,7 +37,7 @@ The milestone plan is in [docs/plan.md](docs/plan.md).
 cargo run -p hp15c-app --release
 ```
 
-Click the keys, or type the most used ones: the digits, `.`, `+ - * /`, Enter, Backspace (←), `f`, `g`, `s` (STO), `r` (RCL), `e` (EEX), `c` (CHS), `x` (x⇄y), `d` (R↓) and Space (R/S). The panel on the right shows the stack, LASTx, the registers, the instruction waiting for its argument and the program listing. The state is kept between runs, as the calculator's Continuous Memory keeps it; the Reset menu item clears it. The Program text window shows the program as text and loads one pasted in.
+Click the keys, or type the most used ones: the digits, `.`, `+ - * /`, Enter, Backspace (←), `f`, `g`, `s` (STO), `r` (RCL), `e` (EEX), `c` (CHS), `x` (x⇄y), `d` (R↓) and Space (R/S). The panel on the right shows the stack, LASTx, the registers, the flags 0 to 9 (a set flag is bright), the instruction waiting for its argument and the program listing. The state is kept between runs, as the calculator's Continuous Memory keeps it; the Reset menu item clears it. The Program text window shows the program as text and loads one pasted in.
 
 ## Programs
 
@@ -78,6 +78,7 @@ assert_eq!(op.key_labels(), ["f", "LBL", ".", "2"]);
 - `Key::labels()` gives the labels printed on a key (`primary`, `gold`, `blue`, and the shared gold `bracket` over the four CLEAR keys), so a front end can draw the keyboard.
 - `Calculator::pending()` gives the instruction waiting for its argument, which the real calculator shows nowhere. Its `to_string()` writes it like an instruction's name, such as `STO + .` or `GTO CHS 01`.
 - `Calculator::hold(key)` and `release()` let a key go down and up at different times. While it is held the display shows what an HP-15C shows then: the 10 mantissa digits for `f CLEAR PREFIX`, the memory status for MEM, the program line for SST. A front end that keeps a key held for about 3 seconds calls `hold_timeout()`. `press` is a whole keystroke.
+- `Calculator::flag(digit)` tells whether flag 0 to 9 is set. The calculator shows only flags 8 and 9 (the C annunciator and the blinking display); 0 to 7 are visible only to a program's `F?`.
 - `Calculator::internal_errors()` counts the emulator's own invariant failures in a release build, so a front end can offer a bug report.
 
 ## Building

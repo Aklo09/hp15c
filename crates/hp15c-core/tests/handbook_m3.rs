@@ -4,7 +4,7 @@
 mod common;
 
 use common::{assert_display, assert_stack, reg, run_pauses, run_to_stop};
-use hp15c_core::{Calculator, Error, Key, RunState};
+use hp15c_core::{Calculator, Digit, Error, Key, RunState};
 
 /// The value of data register `n` in indirect numbering.
 #[track_caller]
@@ -264,6 +264,33 @@ fn indirect_flags() {
     assert!(c.display().blinking);
     c.press_keys("g 5 9").unwrap();
     assert!(!c.display().blinking);
+}
+
+/// `Calculator::flag` reads all ten flags: SF and CF directly and through I, complex mode
+/// as flag 8 and overflow as flag 9 (pp. 92 and 109).
+#[test]
+fn flag_reads_every_flag() {
+    let set = |c: &Calculator| -> Vec<u8> {
+        (0..=9)
+            .filter_map(Digit::new)
+            .filter(|&d| c.flag(d))
+            .map(Digit::get)
+            .collect()
+    };
+    let mut c = Calculator::new();
+    assert!(set(&c).is_empty());
+    c.press_keys("g 4 0 g 4 7").unwrap();
+    assert_eq!(set(&c), [0, 7]);
+    c.press_keys("3 STO TAN g 4 TAN g 5 0").unwrap();
+    assert_eq!(set(&c), [3, 7]);
+    // f I turns on complex mode, which is flag 8.
+    c.press_keys("1 ENTER 2 f TAN").unwrap();
+    assert_eq!(set(&c), [3, 7, 8]);
+    assert_eq!(c.flag(Digit::D8), c.is_complex_mode());
+    // An overflow sets flag 9, and the display blinks.
+    c.press_keys("g 5 8 9 EEX 9 9 ENTER *").unwrap();
+    assert_eq!(set(&c), [3, 7, 9]);
+    assert!(c.display().blinking);
 }
 
 /// A flag number above 9 in I is Error 6.
