@@ -291,9 +291,10 @@ mod reload {
         lines
     }
 
-    /// A ∫ in progress holds `f64` sums. They are saved as bit patterns, so the default
-    /// serde_json parser (without `float_roundtrip`) reloads them exactly: ∫ of cos(sin x)
-    /// over 0 to π in SCI 9, saved to a JSON string and loaded again every 3 program lines.
+    /// A ∫ in progress holds 13-digit decimal sums. They are saved as text such as
+    /// `-123E-5`, so they reload exactly: ∫ of cos(sin x) over 0 to π in SCI 9, saved to a
+    /// JSON string and loaded again every 3 program lines. The result is the HP-15C
+    /// ROM's (found in a simulator, 2026-12-14).
     #[test]
     fn a_saved_integral_reloads_exactly_with_the_default_json_parser() {
         let mut calc = Calculator::new();
@@ -307,7 +308,7 @@ mod reload {
         }
         assert!(reloads > 100, "only {reloads} reloads");
         assert_eq!(calc.x().to_string(), "2.403939431E0");
-        assert_eq!(calc.y().to_string(), "6.570796327E-10");
+        assert_eq!(calc.y().to_string(), "6.570796328E-10");
     }
 
     /// Reaching SOLVE and ∫ after the issue was filed adds state to the calculator: the

@@ -35,6 +35,8 @@ use crate::error::Error;
 use crate::invariant::Invariant;
 use crate::number::{Arith, Real};
 
+use super::wide::{Wide, add13, divide10, exact, isqrt, mul13, pow10, round10, sqrt10};
+
 /// Decimal limbs of the accumulator: base 10^18.
 const BASE: u64 = 1_000_000_000_000_000_000;
 const BASE_DIGITS: usize = 18;
@@ -47,10 +49,6 @@ const LOW_EXP: i32 = -216;
 const KEPT_DIGITS: usize = 27;
 
 type Limbs = [u64; LIMBS];
-
-fn pow10(n: u32) -> u128 {
-    10u128.saturating_pow(n)
-}
 
 /// Adds `v` to the limbs starting at limb `at`. Anything past the last limb is dropped.
 fn add_at(limbs: &mut Limbs, at: usize, v: u128) {
@@ -251,142 +249,6 @@ impl Accumulator {
     }
 }
 
-fn exact(value: Real) -> Arith {
-    Arith {
-        value,
-        overflow: false,
-    }
-}
-
-/// Integer square root (floor) of `n < 2^124`.
-fn isqrt(n: u128) -> u128 {
-    let (mut lo, mut hi) = (0u128, 1u128 << 62);
-    while lo < hi {
-        let mid = lo + (hi - lo).div_ceil(2);
-        if mid * mid <= n {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    lo
-}
-
-/// A 13-digit internal number of the firmware: `mantissa × 10^exp10`.
-///
-/// The mantissa has at most 13 digits once it has been through [`mul13`] or [`add13`]; a
-/// stored [`Real`] has 10. The decimal exponent is not range-checked.
-#[derive(Clone, Copy, Debug)]
-struct Wide {
-    mantissa: i128,
-    exp10: i32,
-}
-
-impl Wide {
-    const ZERO: Wide = Wide {
-        mantissa: 0,
-        exp10: 0,
-    };
-    const ONE: Wide = Wide {
-        mantissa: 1,
-        exp10: 0,
-    };
-
-    fn is_zero(self) -> bool {
-        self.mantissa == 0
-    }
-
-    fn negated(self) -> Wide {
-        Wide {
-            mantissa: -self.mantissa,
-            exp10: self.exp10,
-        }
-    }
-
-    /// The number of decimal digits of the mantissa (1 for zero).
-    fn digits(self) -> u32 {
-        self.mantissa
-            .unsigned_abs()
-            .checked_ilog10()
-            .map_or(1, |l| l + 1)
-    }
-
-    /// The decimal exponent of the leading digit.
-    fn leading_exp(self) -> i32 {
-        self.exp10 + i32::try_from(self.digits()).or_invariant(1) - 1
-    }
-
-    /// The value cut toward zero to 13 digits.
-    fn truncated(self) -> Wide {
-        let extra = self.digits().saturating_sub(13);
-        Wide {
-            mantissa: self.mantissa / 10i128.saturating_pow(extra),
-            exp10: self.exp10 + i32::try_from(extra).or_invariant(0),
-        }
-    }
-
-    /// The same value with a 13-digit mantissa, for a nonzero number of at most 13 digits.
-    fn widened(self) -> Wide {
-        let pad = 13u32.saturating_sub(self.digits());
-        Wide {
-            mantissa: self.mantissa * 10i128.saturating_pow(pad),
-            exp10: self.exp10 - i32::try_from(pad).or_invariant(0),
-        }
-    }
-}
-
-impl From<Real> for Wide {
-    fn from(x: Real) -> Wide {
-        let magnitude = i128::from(x.mantissa());
-        Wide {
-            mantissa: if x.is_negative() {
-                -magnitude
-            } else {
-                magnitude
-            },
-            exp10: i32::from(x.exponent()) - 9,
-        }
-    }
-}
-
-/// The exact product of two numbers, truncated toward zero to 13 digits.
-fn mul13(a: Wide, b: Wide) -> Wide {
-    Wide {
-        mantissa: a.mantissa * b.mantissa,
-        exp10: a.exp10 + b.exp10,
-    }
-    .truncated()
-}
-
-/// The sum of two 13-digit numbers: if the smaller one's leading digit is 14 or more places
-/// below the larger one's, the larger one alone; otherwise the exact sum truncated toward
-/// zero to 13 digits. The smaller operand is not cut or rounded first.
-fn add13(x: Wide, y: Wide) -> Wide {
-    if x.is_zero() {
-        return y.truncated();
-    }
-    if y.is_zero() {
-        return x.truncated();
-    }
-    let (big, small) = if x.leading_exp() >= y.leading_exp() {
-        (x, y)
-    } else {
-        (y, x)
-    };
-    if small.leading_exp() < big.leading_exp() - 13 {
-        return big.truncated();
-    }
-    let exp10 = big.exp10.min(small.exp10);
-    let align = |w: Wide| {
-        w.mantissa * 10i128.saturating_pow(u32::try_from(w.exp10 - exp10).or_invariant(0))
-    };
-    Wide {
-        mantissa: align(big) + align(small),
-        exp10,
-    }
-    .truncated()
-}
-
 /// The running 13-digit sum of the products of `pairs`, added in order from zero.
 fn dot13(pairs: impl IntoIterator<Item = (Real, Real)>) -> Wide {
     pairs.into_iter().fold(Wide::ZERO, |sum, (a, b)| {
@@ -398,54 +260,6 @@ fn dot13(pairs: impl IntoIterator<Item = (Real, Real)>) -> Wide {
 /// (`dot13`), then the sum is subtracted from `start`.
 fn subtract_dot(start: Real, pairs: impl IntoIterator<Item = (Real, Real)>) -> Wide {
     add13(Wide::from(start), dot13(pairs).negated())
-}
-
-/// The stored number nearest `w`, half away from zero. An overflow clamps and is reported;
-/// a value below `1E-99` is 0.
-fn round10(w: Wide) -> Arith {
-    if w.is_zero() {
-        return exact(Real::ZERO);
-    }
-    Real::from_wide(w.mantissa < 0, w.mantissa.unsigned_abs(), w.exp10)
-}
-
-/// `n / d` rounded to 10 digits from the exact quotient.
-///
-/// # Errors
-///
-/// [`Error::ImproperMath`] if `d` is zero.
-fn divide10(n: Wide, d: Real) -> Result<Arith, Error> {
-    if d.is_zero() {
-        return Err(Error::ImproperMath);
-    }
-    if n.is_zero() {
-        return Ok(exact(Real::ZERO));
-    }
-    // A 13-digit numerator over a 10-digit divisor, with 14 more digits, leaves a quotient
-    // of at least 16 digits, so its 11th digit is right.
-    let n = n.widened();
-    let quotient = n.mantissa.unsigned_abs() * pow10(14) / u128::from(d.mantissa());
-    Ok(Real::from_wide(
-        (n.mantissa < 0) != d.is_negative(),
-        quotient,
-        n.exp10 - 14 - (i32::from(d.exponent()) - 9),
-    ))
-}
-
-/// The square root of a non-negative number, rounded to 10 digits from the exact root. A
-/// negative number gives 0.
-fn sqrt10(w: Wide) -> Arith {
-    if w.mantissa <= 0 {
-        return exact(Real::ZERO);
-    }
-    let mut w = w.widened();
-    if w.exp10.rem_euclid(2) == 1 {
-        w.mantissa *= 10;
-        w.exp10 -= 1;
-    }
-    // At most 14 + 20 digits: below the 2^124 `isqrt` handles.
-    let n = w.mantissa.unsigned_abs() * pow10(20);
-    Real::from_wide(false, isqrt(n), (w.exp10 - 20) / 2)
 }
 
 /// Values and the overflow flag of the elements computed together.

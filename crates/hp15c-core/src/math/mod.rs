@@ -13,6 +13,7 @@ pub mod prob;
 pub mod sci;
 pub(crate) mod solve;
 pub(crate) mod stats;
+mod wide;
 
 use crate::display::{Notation, round_to_notation};
 use crate::error::Error;
