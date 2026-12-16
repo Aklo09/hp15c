@@ -1029,6 +1029,25 @@ impl Calculator {
         self.flags.complex()
     }
 
+    /// Whether flag `n` is set.
+    ///
+    /// Flags 0 to 7 are free for programs, which set them with `SF`, clear them with `CF`
+    /// and test them with `F?`. Flag 8 is complex mode ([`Calculator::is_complex_mode`]),
+    /// and flag 9 is set by an overflow and makes the display blink
+    /// ([`Display::blinking`]).
+    ///
+    /// ```
+    /// use hp15c_core::{Calculator, Digit};
+    ///
+    /// let mut calc = Calculator::new();
+    /// assert!(!calc.flag(Digit::D3));
+    /// calc.press_keys("g 4 3").unwrap(); // SF 3
+    /// assert!(calc.flag(Digit::D3));
+    /// ```
+    pub fn flag(&self, n: Digit) -> bool {
+        self.counting(|c| c.flags.get(n.get()).or_invariant(false))
+    }
+
     /// The imaginary parts of X, Y, Z, T and LASTx, or `None` outside complex mode.
     ///
     /// Turning complex mode off discards the values.

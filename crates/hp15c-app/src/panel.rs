@@ -1,7 +1,7 @@
-//! The side panel: stack, machine state, registers and the program listing.
+//! The side panel: stack, machine state, registers, flags and the program listing.
 
 use eframe::egui::{self, Align, Color32, RichText, ScrollArea, Ui};
-use hp15c_core::{Calculator, Op, Pending, Real, RunState, Value};
+use hp15c_core::{Calculator, Digit, Op, Pending, Real, RunState, Value};
 
 /// State the panel keeps between frames.
 #[derive(Debug, Default)]
@@ -66,6 +66,24 @@ pub fn register_rows(calc: &Calculator) -> Vec<(String, String)> {
         .collect();
     rows.push(("I".to_owned(), calc.format(calc.index_value())));
     rows
+}
+
+/// Flags 0 to 9 in order, each with whether it is set.
+pub fn flag_states(calc: &Calculator) -> Vec<(u8, bool)> {
+    (0..=9)
+        .filter_map(Digit::new)
+        .map(|d| (d.get(), calc.flag(d)))
+        .collect()
+}
+
+/// What a flag is for, shown when the pointer is over it: 8 and 9 have fixed meanings,
+/// 0 to 7 are free for programs.
+pub fn flag_hint(n: u8) -> &'static str {
+    match n {
+        8 => "flag 8: complex mode",
+        9 => "flag 9: overflow (the display blinks)",
+        _ => "free for programs (SF, CF, F?)",
+    }
 }
 
 /// One listing row: the line number, the keycodes as the calculator shows them and the
@@ -146,6 +164,19 @@ pub fn show(ui: &mut Ui, calc: &Calculator, state: &mut PanelState) {
     });
 
     ui.separator();
+    egui::CollapsingHeader::new("Flags").show(ui, |ui| {
+        // One row of the ten flag numbers: a set flag is bright, a clear one dim.
+        ui.horizontal(|ui| {
+            for (n, set) in flag_states(calc) {
+                let text = mono(n.to_string());
+                let text = if set { text.strong() } else { text.weak() };
+                ui.label(text).on_hover_text(flag_hint(n));
+            }
+        });
+        ui.label(RichText::new("8 complex · 9 overflow").small().weak());
+    });
+
+    ui.separator();
     let mode = if calc.is_program_mode() {
         " (PRGM mode)"
     } else {
@@ -208,6 +239,19 @@ mod tests {
         let rows = register_rows(&Calculator::new());
         assert_eq!(rows.len(), 21);
         assert_eq!(rows[20].0, "I");
+    }
+
+    #[test]
+    fn flag_states_list_all_ten_flags() {
+        let mut calc = Calculator::new();
+        calc.press_keys("g 4 2 g 4 8").unwrap(); // SF 2, SF 8
+        let states = flag_states(&calc);
+        let numbers: Vec<u8> = states.iter().map(|s| s.0).collect();
+        assert_eq!(numbers, (0..=9).collect::<Vec<u8>>());
+        let set: Vec<u8> = states.iter().filter(|s| s.1).map(|s| s.0).collect();
+        assert_eq!(set, [2, 8]);
+        assert_eq!(flag_hint(8), "flag 8: complex mode");
+        assert_eq!(flag_hint(3), "free for programs (SF, CF, F?)");
     }
 
     #[test]
