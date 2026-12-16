@@ -18,7 +18,7 @@ Still to check against a real HP-15C or the Owner's Handbook (see [reference.md]
 
 Known limits:
 - 1/x of an LU form with a 0 on its diagonal gives Error 0. When the result matrix is the operand itself, the original firmware (run in a microcode simulator, 2026-12-13) leaves it partly changed; here it is unchanged.
-- Ill-conditioned matrices can differ in the last digit: for the inverse of the 3×3 Hilbert matrix an original HP-15C gives B(1, 1) = `9000000062` and the emulator `9000000061`, while the determinant and B(2, 2) and B(3, 3) agree (check 62). The emulator sums products exactly; how the calculator rounds them is not known.
+- The inverse (1/x, number ÷ matrix or matrix ÷ matrix) of a 1×1 matrix holding 0 gives Error 0 in the original firmware (run in a simulator, 2026-12-14); here the zero pivot becomes 1E−99 and the result clamps to 9.999999999E99. MATRIX 9 of that matrix gives `0.0000` there and `1.0000 -99` here. Larger singular matrices agree.
 - RAD trig for |x| ≥ 10⁸ uses plain `f64`, so the last digits can be wrong there. Documented in `math/sci.rs` (`sin_cos`).
 - SOLVE is slow on two kinds of minimum, though it ends correctly: a cusp at 0 such as |x|^0.1 + 1E−9 takes about 345 evaluations before Error 8, and x² from 1, 2 takes about 100 before x² underflows to a root, because the square-root parabola that speeds up x⁴ suits x² badly.
 

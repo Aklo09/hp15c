@@ -41,9 +41,10 @@
 //!   letter, and DIM I and RCL DIM I use its matrix (Error 11 for a number in I).
 //!   The matrix operations work too: `+ − × ÷`, CHS and 1/x with descriptors, and MATRIX
 //!   4 to 9 (transpose, `YᵀX`, the residual, the row and Frobenius norms and the
-//!   determinant with LU decomposition), computed with exact sums rounded once
-//!   ([`math::linalg`]). The complex-matrix transforms work as well: Py,x and Cy,x with a
-//!   descriptor in X (ZC to ZP and back) and MATRIX 2 and 3 (ZP to Z̃ and back). Any other
+//!   determinant with LU decomposition), computed with the firmware's 13-digit
+//!   arithmetic and stored to 10 digits ([`math::linalg`]). The complex-matrix
+//!   transforms work as well: Py,x and Cy,x with a descriptor in X (ZC to ZP and back)
+//!   and MATRIX 2 and 3 (ZP to Z̃ and back). Any other
 //!   operation that meets a descriptor gives Error 1.
 //!
 //! # Public API

@@ -52,7 +52,7 @@ Milestone 7 steps, one at a time because each touches many files:
 
     - after follow-up checks 65, 66 and 68: a `.n` register in a two-field program line (`001-  44 .3`); a key that does not fit after the `f` inside GTO acts as an `f`-shifted key (`GTO f SIN` starts DIM); a 0×0 matrix works as an empty matrix.
 
-    Check 62 differs in the last digit of one element, a known limit in `docs/open-issues.md`.
+    Check 62 matches since the matrix arithmetic follows the firmware's 13-digit working (`docs/decisions.md`).
 11. **Issues #29–#31,** for front ends that show more than the real display:
     - #29: `Calculator::format(value)` formats any number or descriptor as the display formats X. Done.
     - #30: `Op` implements `Display` with the instruction's name (`LBL .2`, `STO + 1`), the same names saved program files carry as comments. Done.
