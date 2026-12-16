@@ -126,37 +126,44 @@ impl ReturnStack {
     }
 }
 
-/// A SOLVE in progress: the search, where the function starts and what the SOLVE needs
+/// A SOLVE or a ∫ in progress: its search, where the function starts and what it needs
 /// to finish.
 ///
-/// It exists exactly while a [`Return::Solver`] marker is on the return stack.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A SOLVE ([`SolverRun`]) exists exactly while a [`Return::Solver`] marker is on the
+/// return stack. A ∫ ([`IntegratorRun`]) exists while a [`Return::Integrator`] marker
+/// is, or while the function's RTN is handing f(x) to it.
+#[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub(crate) struct SolverRun {
-    search: Solver,
+pub(crate) struct IterationRun<S> {
+    /// The search or the integration.
+    state: S,
     /// The line of the function's label.
     pub(crate) entry: usize,
-    /// Whether the SOLVE was run as a program line, which pushed a return line under the
-    /// first marker.
+    /// Whether it was run as a program line, which pushed a return line under the first
+    /// marker.
     pub(crate) in_program: bool,
-    /// What the last run of the function left in Y, which ends up in T.
+}
+
+/// What a SOLVE needs besides its search: what the last run of the function left in Y,
+/// which ends up in T.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub(crate) struct SolverState {
+    search: Solver,
     last_y: Value,
 }
 
-/// A ∫ in progress: the integration, where the function starts and what the ∫ needs to
-/// finish.
-///
-/// It exists exactly while a [`Return::Integrator`] marker is on the return stack, or
-/// while the function's RTN is handing f(x) to it.
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub(crate) struct IntegratorRun {
-    integrator: Integrator,
-    /// The line of the function's label.
-    pub(crate) entry: usize,
-    /// Whether the ∫ was run as a program line, which pushed a return line under the
-    /// first marker.
-    pub(crate) in_program: bool,
+/// A SOLVE in progress.
+pub(crate) type SolverRun = IterationRun<SolverState>;
+
+/// A ∫ in progress.
+pub(crate) type IntegratorRun = IterationRun<Integrator>;
+
+/// Which of the two iterations a start, a return or a finish is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Solve,
+    Integrate,
 }
 
 /// What a line that ran successfully does to the program position.
@@ -504,8 +511,7 @@ impl Calculator {
                     return;
                 }
                 None => {
-                    self.set_line(0);
-                    self.stop();
+                    self.halt_at_start();
                     return;
                 }
             }
@@ -532,20 +538,53 @@ impl Calculator {
     /// program line `line`, or from the keyboard if `line` is `None`. The position moves
     /// to the function and the first run of it is set up.
     ///
-    /// Run as a program line, SOLVE keeps a return to the line after it on the return
-    /// stack; every run of the function then needs one more entry. From the keyboard it
-    /// keeps none (Owner's Handbook p. 192) and, like a keyboard GSB, first clears the
-    /// return stack and drops any SOLVE halted earlier.
+    /// Errors and return handling are those of `start_iteration`.
+    fn start_solve(&mut self, label: Label, line: Option<usize>) -> Result<(), Error> {
+        let (entry, y, x) = self.start_iteration(Kind::Solve, label, line)?;
+        let search = Solver::new(y, x);
+        let first = search.pending();
+        self.solver = Some(IterationRun {
+            state: SolverState {
+                search,
+                last_y: Value::Number(Real::ZERO),
+            },
+            entry,
+            in_program: line.is_some(),
+        });
+        self.begin_evaluation(first, entry, Return::Solver);
+        Ok(())
+    }
+
+    /// The checks and the return handling that SOLVE and ∫ share when they start. It
+    /// returns the line of the function's label and the numbers in Y and X.
+    ///
+    /// Run as a program line, the iteration keeps a return to the line after it on the
+    /// return stack; every run of the function then needs one more entry. From the
+    /// keyboard it keeps none (Owner's Handbook p. 192) and, like a keyboard GSB, first
+    /// clears the return stack and drops any SOLVE or ∫ halted earlier.
     ///
     /// # Errors
     ///
-    /// In this order: [`Error::RecursiveSolve`] when a program line meets a SOLVE in
-    /// progress, [`Error::ImproperLine`] if the label is not in the program,
-    /// [`Error::SubroutineTooDeep`] if the return stack has no room (program line only),
-    /// [`Error::InsufficientMemory`] if 5 pool registers are not free, and
-    /// [`Error::ImproperMatrixOperation`] for a descriptor in X or Y. Nothing changes.
-    fn start_solve(&mut self, label: Label, line: Option<usize>) -> Result<(), Error> {
-        if line.is_some() && self.solver.is_some() {
+    /// In this order: [`Error::RecursiveSolve`] when a program line meets an iteration of
+    /// the same kind in progress, [`Error::ImproperLine`] if the label is not in the
+    /// program, [`Error::SubroutineTooDeep`] if the return stack has no room (program line
+    /// only), [`Error::InsufficientMemory`] if the pool registers of the iteration (5 for
+    /// SOLVE, 23 for ∫, counting those the other one in progress already holds) are not
+    /// free, and [`Error::ImproperMatrixOperation`] for a descriptor in X or Y. Nothing
+    /// changes.
+    fn start_iteration(
+        &mut self,
+        kind: Kind,
+        label: Label,
+        line: Option<usize>,
+    ) -> Result<(usize, Real, Real), Error> {
+        let in_program = line.is_some();
+        let (solving, integrating) = (self.solver.is_some(), self.integrator.is_some());
+        let running = match kind {
+            Kind::Solve => solving,
+            Kind::Integrate => integrating,
+        };
+        if in_program && running {
             return Err(Error::RecursiveSolve);
         }
         let from = line.unwrap_or_else(|| self.program.current());
@@ -553,28 +592,22 @@ impl Calculator {
             .program
             .find_label(label, from)
             .ok_or(Error::ImproperLine)?;
-        if line.is_some() && self.returns.len() + 2 > MAX_RETURNS {
+        if in_program && self.returns.len() + 2 > MAX_RETURNS {
             return Err(Error::SubroutineTooDeep);
         }
-        // A keyboard SOLVE drops a ∫ halted earlier, so only a program line keeps one.
-        let integrating = line.is_some() && self.integrator.is_some();
-        self.check_pool(memory::iteration_registers(true, integrating))?;
+        // A keyboard start drops the other iteration halted earlier, so only a program
+        // line keeps one.
+        self.check_pool(memory::iteration_registers(
+            kind == Kind::Solve || (in_program && solving),
+            kind == Kind::Integrate || (in_program && integrating),
+        ))?;
         let (y, x) = (self.stack.number_y()?, self.stack.number_x()?);
-        let search = Solver::new(y, x);
-        let first = search.pending();
         if let Some(line) = line {
             self.returns.push(Return::Line(line + 1));
         } else {
             self.clear_returns();
         }
-        self.solver = Some(SolverRun {
-            search,
-            entry,
-            in_program: line.is_some(),
-            last_y: Value::Number(Real::ZERO),
-        });
-        self.begin_evaluation(first, entry, Return::Solver);
-        Ok(())
+        Ok((entry, y, x))
     }
 
     /// Fails with [`Error::InsufficientMemory`] if the data registers, program memory, the
@@ -609,103 +642,88 @@ impl Calculator {
     /// program and abandons the SOLVE.
     fn solver_returned(&mut self) {
         let Some(mut run) = self.solver.take() else {
-            self.set_line(0);
-            self.stop();
+            self.halt_at_start();
             return;
         };
-        run.last_y = self.stack.y_value();
-        let f = match self.stack.number_x() {
-            Ok(f) => f,
-            Err(e) => {
-                if run.in_program {
-                    self.returns.pop();
-                }
-                self.error = Some(e);
-                self.abandon_iterations();
-                self.stop();
-                return;
-            }
+        run.state.last_y = self.stack.y_value();
+        let Some(f) = self.iteration_result(run.in_program) else {
+            return;
         };
-        match run.search.feed(f) {
+        match run.state.search.feed(f) {
             Step::Evaluate(x) => {
                 let entry = run.entry;
                 self.solver = Some(run);
                 self.begin_evaluation(x, entry, Return::Solver);
             }
             Step::Done(solution) => {
-                self.stack
-                    .set_real_stack(solution.x, solution.previous, solution.f, run.last_y);
+                self.stack.set_real_stack(
+                    solution.x,
+                    solution.previous,
+                    solution.f,
+                    run.state.last_y,
+                );
                 self.stack.set_lift(true);
                 self.stack.set_clear_imaginary(true);
-                if run.in_program {
-                    match self.returns.pop() {
-                        // A root continues at the next line, no root skips it (p. 192).
-                        Some(Return::Line(ret)) => {
-                            self.advance(if solution.root { ret } else { ret + 1 })
-                        }
-                        _ => {
-                            self.set_line(0);
-                            self.stop();
-                        }
-                    }
-                } else {
-                    self.set_line(0);
-                    if !solution.root {
-                        self.error = Some(Error::NoRoot);
-                    }
-                    self.stop();
+                if !run.in_program && !solution.root {
+                    self.error = Some(Error::NoRoot);
                 }
+                // A root continues at the next line, no root skips it (p. 192).
+                self.finish_iteration(run.in_program, usize::from(!solution.root));
             }
         }
+    }
+
+    /// The number the function returned in X for the solver or the integrator. A
+    /// descriptor in X is Error 1: it drops the return line of a program-line iteration,
+    /// stops the program and abandons the SOLVE and the ∫, and gives `None`.
+    fn iteration_result(&mut self, in_program: bool) -> Option<Real> {
+        match self.stack.number_x() {
+            Ok(f) => Some(f),
+            Err(e) => {
+                if in_program {
+                    self.returns.pop();
+                }
+                self.error = Some(e);
+                self.abandon_iterations();
+                self.stop();
+                None
+            }
+        }
+    }
+
+    /// Ends a SOLVE or ∫ whose result is already in the stack. A program line continues
+    /// at its return line plus `skip` lines (running past the last line acts as `RTN`);
+    /// the keyboard stops at line 000 with X showing.
+    fn finish_iteration(&mut self, in_program: bool, skip: usize) {
+        let ret = if in_program { self.returns.pop() } else { None };
+        match ret {
+            Some(Return::Line(ret)) => self.advance(ret + skip),
+            _ => self.halt_at_start(),
+        }
+    }
+
+    /// Stops the program at line 000.
+    fn halt_at_start(&mut self) {
+        self.set_line(0);
+        self.stop();
     }
 
     /// Starts ∫ with the function at `label`, from the limits in Y and X: from the
     /// program line `line`, or from the keyboard if `line` is `None`. The position moves
     /// to the function and the first run of it is set up.
     ///
-    /// Return handling is as for SOLVE (see `start_solve`): a program line keeps a return
-    /// to the line after it, a keyboard ∫ keeps none and first clears the return stack and
-    /// drops any SOLVE or ∫ halted earlier. The digit count of the uncertainty comes from
-    /// the display format (see [`Calculator::integration_digits`]).
-    ///
-    /// # Errors
-    ///
-    /// In this order: [`Error::RecursiveSolve`] when a program line meets a ∫ in
-    /// progress, [`Error::ImproperLine`] if the label is not in the program,
-    /// [`Error::SubroutineTooDeep`] if the return stack has no room (program line only),
-    /// [`Error::InsufficientMemory`] if 23 pool registers are not free (counting those a
-    /// SOLVE in progress already holds), and [`Error::ImproperMatrixOperation`] for a
-    /// descriptor in X or Y. Nothing changes.
+    /// Errors and return handling are those of `start_iteration`. The digit count of the
+    /// uncertainty comes from the display format (see [`Calculator::integration_digits`]).
     fn start_integrate(&mut self, label: Label, line: Option<usize>) -> Result<(), Error> {
-        if line.is_some() && self.integrator.is_some() {
-            return Err(Error::RecursiveSolve);
-        }
-        let from = line.unwrap_or_else(|| self.program.current());
-        let entry = self
-            .program
-            .find_label(label, from)
-            .ok_or(Error::ImproperLine)?;
-        if line.is_some() && self.returns.len() + 2 > MAX_RETURNS {
-            return Err(Error::SubroutineTooDeep);
-        }
-        // A keyboard ∫ drops a SOLVE halted earlier, so only a program line keeps one.
-        let solving = line.is_some() && self.solver.is_some();
-        self.check_pool(memory::iteration_registers(solving, true))?;
-        let (a, b) = (self.stack.number_y()?, self.stack.number_x()?);
+        let (entry, a, b) = self.start_iteration(Kind::Integrate, label, line)?;
         let digits = self.integration_digits();
-        let integrator = Integrator::new(a, b, digits);
-        if let Some(line) = line {
-            self.returns.push(Return::Line(line + 1));
-        } else {
-            self.clear_returns();
-        }
-        let first = integrator.status();
-        let run = IntegratorRun {
-            integrator,
+        let state = Integrator::new(a, b, digits);
+        let first = state.status();
+        self.integrator = Some(IterationRun {
+            state,
             entry,
             in_program: line.is_some(),
-        };
-        self.integrator = Some(run);
+        });
         self.continue_integration(first);
         Ok(())
     }
@@ -730,12 +748,12 @@ impl Calculator {
         match step {
             IntegrateStep::Evaluate(x) => {
                 let entry = run.entry;
-                self.stack.set_real_last_x(run.integrator.approximation());
+                self.stack.set_real_last_x(run.state.approximation());
                 self.integrator = Some(run);
                 self.begin_evaluation(x, entry, Return::Integrator);
             }
             IntegrateStep::Done(integral) => {
-                let (a, b) = run.integrator.limits();
+                let (a, b) = run.state.limits();
                 self.stack.set_real_stack(
                     integral.value,
                     integral.uncertainty,
@@ -748,18 +766,7 @@ impl Calculator {
                 if integral.overflow {
                     self.flags.set_overflow(true);
                 }
-                if run.in_program {
-                    match self.returns.pop() {
-                        Some(Return::Line(ret)) => self.advance(ret),
-                        _ => {
-                            self.set_line(0);
-                            self.stop();
-                        }
-                    }
-                } else {
-                    self.set_line(0);
-                    self.stop();
-                }
+                self.finish_iteration(run.in_program, 0);
             }
         }
     }
@@ -769,23 +776,13 @@ impl Calculator {
     /// the program and abandons the ∫.
     fn integrator_returned(&mut self) {
         let Some(mut run) = self.integrator.take() else {
-            self.set_line(0);
-            self.stop();
+            self.halt_at_start();
             return;
         };
-        let f = match self.stack.number_x() {
-            Ok(f) => f,
-            Err(e) => {
-                if run.in_program {
-                    self.returns.pop();
-                }
-                self.error = Some(e);
-                self.abandon_iterations();
-                self.stop();
-                return;
-            }
+        let Some(f) = self.iteration_result(run.in_program) else {
+            return;
         };
-        let step = run.integrator.feed(f);
+        let step = run.state.feed(f);
         self.integrator = Some(run);
         self.continue_integration(step);
     }
