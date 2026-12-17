@@ -9,6 +9,7 @@
 //! - [`mul13`]: the exact product, truncated to 13 digits.
 //! - [`add13`]: the exact sum, truncated to 13 digits, except that the smaller operand is
 //!   dropped when its leading digit is 14 or more places below the larger one's.
+//! - [`div13`]: the exact quotient, truncated to 13 digits.
 //! - [`round10`]: a stored [`Real`], rounded half away from zero, with the overflow clamp
 //!   and the underflow to 0.
 //! - [`divide10`] and [`sqrt10`]: an exact quotient or root, rounded the same way.
@@ -120,6 +121,11 @@ impl Wide {
         mantissa: 1,
         exp10: 0,
     };
+
+    /// The number `mantissa × 10^exp10`, for constants.
+    pub const fn literal(mantissa: i128, exp10: i32) -> Wide {
+        Wide { mantissa, exp10 }
+    }
 
     /// The value `±magnitude × 10^exp10`.
     pub fn from_parts(negative: bool, magnitude: u128, exp10: i32) -> Wide {
@@ -427,6 +433,33 @@ pub(super) fn add13(x: Wide, y: Wide) -> Wide {
     big.plus_exact(small).truncated()
 }
 
+/// The exact quotient of two numbers, truncated toward zero to 13 digits, or `None` if `d`
+/// is zero. The operands are cut to 17 digits first, which changes nothing for the 13-digit
+/// results of [`mul13`] and [`add13`] or a stored [`Real`].
+pub(super) fn div13(n: Wide, d: Wide) -> Option<Wide> {
+    if d.is_zero() {
+        return None;
+    }
+    if n.is_zero() {
+        return Some(Wide::ZERO);
+    }
+    let (n, d) = (n.truncate(17), d.truncate(17));
+    let (a, b) = (n.mantissa.unsigned_abs(), d.mantissa.unsigned_abs());
+    // Enough digits that the integer quotient has at least 14, so its cut to 13 sees the
+    // exact quotient's digits. The product stays below 10^31.
+    let shift = (14 + digits_of(b)).saturating_sub(digits_of(a));
+    let quotient = a * pow10(shift) / b;
+    let exp10 = i64::from(n.exp10) - i64::from(d.exp10) - i64::from(shift);
+    Some(
+        Wide::from_parts(
+            n.is_negative() != d.is_negative(),
+            quotient,
+            i32::try_from(exp10).unwrap_or(if exp10 < 0 { i32::MIN } else { i32::MAX }),
+        )
+        .truncated(),
+    )
+}
+
 /// The stored number nearest `w`, half away from zero. An overflow clamps and is reported;
 /// a value below `1E-99` is 0.
 pub(super) fn round10(w: Wide) -> Arith {
@@ -530,6 +563,23 @@ mod tests {
         assert_eq!(add13(d("1"), d("-1E-14")), d("1"));
         assert_eq!(add13(d("1.234567890123"), d("1E-20")), d("1.234567890123"));
         assert_eq!(add13(d("0.1"), d("0.2")), d("0.3"));
+    }
+
+    #[test]
+    fn the_firmware_quotient_is_truncated_to_13_digits() {
+        let q = |n: &str, m: &str| div13(d(n), d(m)).unwrap();
+        assert_eq!(q("1", "3"), d("0.3333333333333"));
+        assert_eq!(q("2", "3"), d("0.6666666666666"));
+        assert_eq!(q("-2", "3"), d("-0.6666666666666"));
+        assert_eq!(q("2", "-3"), d("-0.6666666666666"));
+        assert_eq!(q("-1", "-7"), d("0.1428571428571"));
+        assert_eq!(q("1", "8"), d("0.125"));
+        // A long dividend over a short divisor, and the reverse.
+        assert_eq!(q("1.234567890123", "1E-5"), d("123456.7890123"));
+        assert_eq!(q("5", "1.234567890123"), d("4.050000036451"));
+        assert_eq!(q("1E-40", "3E60"), d("0.3333333333333E-100"));
+        assert_eq!(q("0", "7"), Wide::ZERO);
+        assert!(div13(d("1"), Wide::ZERO).is_none());
     }
 
     #[test]

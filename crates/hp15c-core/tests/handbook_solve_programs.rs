@@ -13,11 +13,10 @@
 //! - Annuities and Compound Amounts (pp. 24-34), with all five examples.
 //! - Discounted Cash Flow Analysis (pp. 34-39), with both examples.
 //!
-//! What a search shows after it stops without a root (the x left after Error 8, the
-//! previous estimate in Y) or inside a tolerance band depends on the order of the samples,
-//! which this emulator takes from the Handbook's description of the search and not from
-//! HP's ROM. Those values are checked through the property the Handbook describes (Error 8,
-//! x at the bottom of the valley with f(x) near its minimum) or against a stated tolerance.
+//! The search is the HP-15C's own (see `math/solve.rs`), so the x left after Error 8 and
+//! the previous estimate in Y are the calculator's. The Handbook prints fewer digits than
+//! the display holds, so several values are checked against a stated tolerance, and the
+//! sunrise search against the displays of an original HP-15C.
 //! The keystrokes that clear an error display, shown as `−` in the Handbook, are BSP.
 
 mod common;
@@ -147,34 +146,25 @@ fn sunrise_polynomial_pp14_16() {
 }
 
 /// Pages 15-16: from the larger positive estimates 1000 and 1100 the search ends with
-/// Error 8, in the positive local minimum near 278.44 where f = 7.8948 (it ends there
-/// again when started over from the stack as it was left). The Handbook shows X = 278.4497
-/// and 278.4398 with their previous estimates; the test checks that X lies in the valley
-/// and that Z is the valley floor.
-///
-/// The emulator's search leaves the valley: its secant step from 255.1 is nearly
-/// horizontal and lands at -105.2, which starts a sign change and ends in the root
-/// 7.5137 instead of Error 8.
+/// Error 8, in the positive local minimum near 278.44 where f = 7.8948: X = 278.4497, Y =
+/// 276.7942 (as on an original HP-15C, check 74 in `docs/checks-round4.md`). Searching
+/// again from the stack as it was left (BSP clears the error) ends in Error 8 again with
+/// X = 278.4398 and the previous X = 278.4497 as Y, which the Handbook shows.
 #[test]
-#[ignore = "SOLVE from 1000 and 1100 finds the root 7.5137 instead of the Handbook's Error 8"]
 fn sunrise_no_further_positive_root_pp15_16() {
     let mut c = sunrise();
     assert_eq!(run(&mut c, "1 0 0 0 ENTER 1 1 0 0 f / sqrt"), " Error  8");
-    for round in 0..2 {
-        assert_close(c.x().to_f64(), 278.44, 0.05, "X in the valley");
-        assert_close(c.y().to_f64(), 278.44, 5.0, "Y near the valley");
-        assert_close(
-            c.z().to_f64(),
-            7.8948,
-            1e-3,
-            "f at the bottom of the valley",
-        );
-        if round == 0 {
-            // Restore the stack and search again.
-            keys(&mut c, "BSP g RDN g RDN");
-            assert_eq!(run(&mut c, "f / sqrt"), " Error  8");
-        }
-    }
+    assert_display(&mut c, "BSP", "278.4497");
+    assert_display(&mut c, "RDN", "276.7942");
+    assert_display(&mut c, "RDN", "7.8948");
+
+    // Again from the stack as the first search left it.
+    let mut c = sunrise();
+    assert_eq!(run(&mut c, "1 0 0 0 ENTER 1 1 0 0 f / sqrt"), " Error  8");
+    assert_eq!(run(&mut c, "BSP f / sqrt"), " Error  8");
+    assert_display(&mut c, "BSP", "278.4398");
+    assert_display(&mut c, "RDN", "278.4497");
+    assert_display(&mut c, "RDN", "7.8948");
 }
 
 // ---------------------------------------------------------------------------------------
