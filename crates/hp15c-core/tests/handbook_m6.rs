@@ -343,7 +343,8 @@ fn discontinuity_is_a_root_pp227_229() {
 }
 
 /// Pages 223-224: the search ends in Error 8 for |x² − 5| from any estimates, because no
-/// 10-digit number gives zero or a change of sign.
+/// 10-digit number gives zero or a change of sign. The firmware leaves X within 9E−4 of
+/// the root: 2.235195954 from 2 and 2.3, the same here.
 #[test]
 fn absolute_value_of_a_square_p223() {
     let routine: Lines = &[
@@ -368,7 +369,7 @@ fn absolute_value_of_a_square_p223() {
             "{estimates}"
         );
         // The best estimate is near the square root of 5.
-        assert_close(c.x().to_f64().abs(), 5f64.sqrt(), 1e-4, estimates);
+        assert_close(c.x().to_f64().abs(), 5f64.sqrt(), 1e-3, estimates);
     }
 }
 
@@ -400,7 +401,9 @@ fn a_nonzero_minimum_ends_in_error_8_p187() {
 }
 
 /// Page 223: when the function underflows to zero, that is the root found. The Handbook's
-/// X depends on its search; what holds is f(X) = 0.
+/// X depends on its search; what holds is f(X) = 0. The firmware takes 289 runs for x⁴ from
+/// 1 and 2 (X = 1.505960796E−25) and 397 for 1/x² from 10 and 20 (X = 3.170657950E49), and
+/// so does this search.
 #[test]
 fn underflow_ends_with_f_zero_p223() {
     let fourth: Lines = &[
@@ -411,10 +414,10 @@ fn underflow_ends_with_f_zero_p223() {
     ];
     let mut c = with(&[fourth]);
     let runs = count_runs(&mut c, "1 ENTER 2 f / 1", 1);
-    assert!(runs <= 150, "{runs} runs of the function");
+    assert_eq!(runs, 289);
     assert_ne!(c.display().text, " Error  8");
     assert_eq!(c.z().to_f64(), 0.0);
-    assert!(c.x().to_f64().abs() < 1e-24, "X = {}", c.x());
+    assert_eq!(c.x().to_string(), "1.505960796E-25");
 
     let inverse_square: Lines = &[
         ("f SST 1", "42,21, 1"),
@@ -424,10 +427,10 @@ fn underflow_ends_with_f_zero_p223() {
     ];
     let mut c = with(&[inverse_square]);
     let runs = count_runs(&mut c, "1 0 ENTER 2 0 f / 1", 1);
-    assert!(runs <= 150, "{runs} runs of the function");
+    assert_eq!(runs, 397);
     assert_ne!(c.display().text, " Error  8");
     assert_eq!(c.z().to_f64(), 0.0);
-    assert!(c.x().to_f64() > 1e40, "X = {}", c.x());
+    assert_eq!(c.x().to_string(), "3.170657950E49");
 }
 
 /// Page 224: round-off makes [(|x| + 1) + 1E15]² − 1E30 exactly zero at 1.

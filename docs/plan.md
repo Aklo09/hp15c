@@ -163,13 +163,19 @@ Tests press keys by mnemonic, for example `calc.press_keys("9 ENTER 4 - 6 *")`. 
 ## Remaining milestones
 
 8. **A prototype front end:** the steps listed under "Milestone 8 steps" above.
-9. **SOLVE follows HP's search:** the steps listed under "Milestone 9 steps" below. Not started; ask before starting.
+9. **SOLVE follows HP's search:** the steps listed under "Milestone 9 steps" below. In progress (2026-12-17): step 4b or step 5 next.
 
-Milestone 9 steps. `math/solve.rs` follows Appendix D and Kahan's article, so roots match the Handbooks but results that depend on the search path do not (checks 73 and 74). HP's original firmware, run in a microcode simulator outside this repository, logs every x that SOLVE tries, and it reproduces checks 72, 73 and 74 exactly. The milestone rebuilds the search from those logs:
-1. **Logs:** log SOLVE on a set of functions: the Owner's Handbook and Advanced Functions Handbook examples, constant and nearly constant functions, poles, double roots, minima of |f|, underflow, a single estimate, and complex mode. Steps 1 and 2 happen in the simulator's folder; nothing in this repository changes.
-2. **Rules:** work out the search from the logs, with Kahan's article (HP Journal, December 1979) as the guide: the secant step, what replaces it near a minimum or on a flat stretch (on the constant 1 from 1 and 2 the calls are 1, 2, −99.00000010, −49.00000005, 5001.000010, 2501.000005, …), and when the search gives up with Error 8. Report to the user before step 3.
-3. **Search:** replace the search in `math/solve.rs`, keeping how `exec.rs` drives it, with tests that replay the logs value by value.
-4. **Hardware:** confirm a few logs on the real HP-15C, for example by halting in the function at each call.
+Milestone 9 steps. `math/solve.rs` follows Appendix D and Kahan's article, so roots match the Handbooks but results that depend on the search path do not (checks 73 and 74). HP's original firmware, run in a microcode simulator outside this repository, logs every x that SOLVE tries, and it reproduces checks 72, 73 and 74 exactly. The milestone rebuilds the search from those logs, in small steps that are each checked and reported before the next one starts. Steps 1 to 3 happen in the simulator's folder; nothing in this repository changes.
+1. **Logger:** a reusable logger that records, for every call of the function, x, f(x) and the values SOLVE keeps in its hidden registers, and caches each run. Checked when it reproduces checks 72, 73 and 74. Done (2026-12-16): `tools/solve_log.py` in the simulator's folder.
+2. **Case library:** about 60 logged cases: the Owner's Handbook and Advanced Functions Handbook examples, constant and nearly constant functions, poles, double roots, minima of |f|, underflow, a single estimate, and complex mode, each with its category. Done (2026-12-16): 127 cases in 10 categories, `tools/solve_cases.py`, frozen in `tools/solve_logs.json`.
+3. **Rules,** worked out from the logs with Kahan's article (HP Journal, December 1979) as the guide, each part as a Python model scored against its category's logs:
+   - **3a, a sign change found:** how the next x is chosen inside the interval, and when the search stops. Done (2026-12-16): 99.3% of x values digit for digit, the misses one unit in the last digit (`tools/solve_model.py`, notes in `tools/SOLVE_NOTES.md`).
+   - **3b, no sign change yet:** the extrapolation, the growing steps, and the far jumps on a flat function (on the constant 1 from 1 and 2 the calls are 1, 2, −99.00000010, −49.00000005, 5001.000010, 2501.000005, …). Structure done (2026-12-17): the first two calls, the registers, the secant, the flat jump and the parabola step; 89% of the calls before a sign change match digit for digit, the rest one unit off in the last digit (two rounding details open).
+   - **3c, the ends:** when the search gives up with Error 8 and what it leaves in X, Y and Z, a single estimate, and the order of the first two calls. Done (2026-12-17): the give-up counter, the parabola failure, the final stack of every ending, the stop test, a single estimate and complex mode; every ending of 163 logged runs is right.
+   - **3d, rounding details:** the one-unit misses left by 3a and 3b, traced through the firmware's intermediate values. Done (2026-12-17): every logged x of 163 runs is reproduced digit for digit, and so is every ending; free runs from the estimates match the firmware.
+4. **Search:** replace the search in `math/solve.rs`, keeping how `exec.rs` drives it, with tests that replay the logs value by value. Done (2026-12-17): every logged run matches given the firmware's f values, and checks 73 and 74 match. A review found 8 of 480 random functions that still take another path (`docs/open-issues.md`).
+   - **4b, the rest of the rules:** work out those 8 cases in the simulator and add them to the case library. Not started.
+5. **Hardware:** confirm a few logs on the real HP-15C, for example by halting in the function at each call.
 
 ## How each milestone is run
 

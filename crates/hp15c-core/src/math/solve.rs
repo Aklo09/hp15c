@@ -6,106 +6,145 @@
 //! returns the next x or the final [`Solution`]. The caller owns the function, so the
 //! same machine runs a user's program on the calculator and a Rust closure in a test.
 //!
-//! The search follows what the Owner's Handbook describes in Section 13 and Appendix D
-//! (pp. 220-223 and 226-230), not the HP-15C's own routine, so the path of estimates
-//! differs from the real calculator's; the results it promises are the same:
+//! The search is the HP-15C's own, as worked out from the original firmware run in a
+//! simulator (the HP-15C ROM in a simulator, 2026-12-17). Given the firmware's f values,
+//! it reproduces every x of 166 logged runs; on random functions it still differs in
+//! rare cases near a root, next to a pole and when f overflows (`docs/open-issues.md`).
+//! Complex mode searches the real axis the same way. The
+//! arithmetic is the firmware's (see [`wide`](super::wide)): a step is computed in 13
+//! digits, cut toward zero, and every number the firmware keeps (x, f, a step, a ratio) is
+//! rounded half away from zero to 10 digits, so a [`Real`] stands for a stored number and
+//! a [`Wide`] for an intermediate one.
 //!
-//! - **A root** is an x with f(x) = 0 exactly, or two 10-digit numbers that differ by one
-//!   unit in the 10th digit and have function values of opposite sign (a sign change at a
-//!   discontinuity or a pole counts). For a sign change the solution holds the one with
-//!   the smaller |f| and the other as the previous estimate; for an exact zero the
-//!   previous estimate is the root itself, as Kahan describes (HP Journal, December 1979,
-//!   p. 21).
-//! - **No root** ends the search with Error 8 at the estimate with the smallest |f|. It
-//!   happens when f keeps one nonzero value over several samples, when |f| has a nonzero
-//!   minimum that the search has pinned down, and, as a last resort, after
-//!   [`MAX_EVALUATIONS`] evaluations.
+//! # The search
 //!
-//! The search has three stages:
+//! The first two calls are the estimates. A single estimate (both equal) is called twice:
+//! first at x moved away from zero by 1000 units of its last digit (1E−7 for 0), then at x
+//! itself.
 //!
-//! 1. **No sign change yet.** Secant steps through the two points with the smallest |f|.
-//!    When several steps in a row go the same way and |f| shrinks slowly (an asymptote, a
-//!    root of high multiplicity), the step doubles each time. A flat function takes
-//!    steps 16 times the last one. Once a third point has a larger |f| than the one
-//!    between it and a neighbor, the minimum of |f| is bracketed and a parabola fit
-//!    narrows it, with a bisection every other step if the interval does not shrink.
-//! 2. **A sign change.** The interval between the two estimates shrinks with Illinois
-//!    regula falsi, and with a bisection (geometric when the ends are far apart in size)
-//!    whenever two steps in a row have not halved the interval, until the ends are
-//!    adjacent 10-digit numbers.
-//! 3. **The end.** [`Step::Done`].
+//! **Before a sign change** (all f of one sign) the search keeps the newest point A, the
+//! point B with the smallest |f| of the older ones and, once there are three, a guard C,
+//! the next best.
 //!
-//! Internal arithmetic is `f64`; every x handed out is a [`Real`], and no x is handed out
-//! twice in a row.
+//! - *Secant step*, when there is no guard or |f(A)| < |f(B)|: from the point m with the
+//!   smaller |f| (B on a tie) towards the other, o. With q = f(m) × 1.000000001 /
+//!   (f(m) − f(o)) rounded to 10 digits, x = m + (o − m) q, then × (1 + 1E−9 w) with w = 1
+//!   if the step moves away from zero (also across it) and w = −0.1 otherwise. When
+//!   |1 − f(o)/f(m)| ≤ 0.01 the secant is almost flat and q = −100 (a *flat jump*;
+//!   *unverified*: the limit 0.01 lies between the measured 0.0086, flat, and 0.0101, not
+//!   flat). A result equal to m (no progress) is replaced by the reflection of m about o.
+//! - *Parabola step*, when the guard exists and B has the smallest |f|: the vertex of the
+//!   parabola through A, B and C, or the midpoint of A and B if the parabola is degenerate
+//!   or its vertex is B. If the midpoint is A or B there is no new x and SOLVE gives up
+//!   with Error 8.
+//! - *Patience:* a [`Patience`] starts at 3. After a secant step (not a parabola step) it
+//!   goes up by one if the new point has a smaller |f| than every earlier one or the
+//!   other sign, and down by one otherwise; SOLVE gives up with Error 8 when it would go
+//!   below 0. A sign change or an f of 0 ends this phase, and the patience stops mattering.
+//!
+//! **After a sign change** the search keeps A (newest), B (the point it is paired with,
+//! usually the previous A) and the opposite-sign partner P of A: B if its f has the sign
+//! opposite to A's, else the guard C. The step is a secant from A towards P,
+//! x = A + w / (1 − f′/f(A) + 1E−9) with w = P − A, rounded to 10 digits, where f′ is the
+//! stored f of P:
+//!
+//! - P = B: f′ = f(B).
+//! - P = C: f′ = r′ f(A), with r = 1 + q u, q = (C − A)/(A − B), u = 1 − f(B)/f(A) and q u
+//!   and r rounded to 10 digits (r is the line through A and B, at C, divided by f(A)).
+//!   For r ≥ 0 the line misses C and r′ = −(r + 0.001)/(1 + r). For −0.001 < r < 0 r is
+//!   first replaced by −r (*unverified*: one logged call shows it, and no logged r lies
+//!   between −0.001 and −0.0039 otherwise). For r < −1000 r′ = −1000, which makes the least
+//!   step w/1001. Otherwise r′ = r.
+//! - A result equal to A moves one unit of the last digit towards P; one equal to P (when P
+//!   is B) one unit towards A. A result equal to C (when P is C) is evaluated.
+//!
+//! The search ends when f is 0 (X = Y = x, Z = 0), or when the new point is one unit of
+//! the last digit away from a point of opposite sign that is the previous A (when f
+//! changed sign at the new point) or B (when f kept the sign of A and B had the opposite
+//! one). An adjacent C does not end it. X is the end of that pair with the smaller |f| (the
+//! new point on a tie), Y the other end and Z = f(X).
+//!
+//! **Error 8** (no root): X = B, Z = f(B), and Y is C when the patience ran out and the new
+//! point when a parabola step failed.
+//!
+//! A number below 1E−99 is 0, so a next x that small is 0.
+//!
+//! The firmware has no limit on the number of calls (its longest logged run has 477). The
+//! emulator stops a search after [`MAX_EVALUATIONS`] calls as a guard against a function
+//! that never lets the search end; the firmware does not do that.
 
+use super::wide::{Wide, add13, div13, mul13, round10};
+use crate::invariant::Invariant;
 use crate::number::Real;
 
-/// The most evaluations of the function before a sign change is found. Beyond it the
-/// search gives up with no root. Once the function has changed sign the search always
-/// runs to adjacent numbers, however many evaluations that takes.
-pub const MAX_EVALUATIONS: u16 = 500;
-
-/// Consecutive samples with the same nonzero function value that end the search.
-const FLAT_LIMIT: u8 = 6;
-
-/// How much a step grows over the last one while the function is flat.
-const FLAT_GROWTH: f64 = 16.0;
-
-/// A step counts as slow when |f| shrinks to more than this fraction of the best |f|.
-const SLOW_RATIO: f64 = 0.01;
-
-/// The factor by which a step grows for each slow step in a row before it.
-const ACCELERATION: f64 = 2.0;
-
-/// The largest number of doublings of an accelerated step.
-const MAX_STREAK: u8 = 60;
-
-/// An interval of at most this fraction of |x| around the minimum of |f| is narrow
-/// enough to stop.
-const MINIMUM_WIDTH: f64 = 4e-6;
-
-/// The |x| below which the minimum-width test uses this instead, so a minimum at or near
-/// zero ends (to within 4E−12) rather than shrinking until f rounds flat.
-const MINIMUM_FLOOR: f64 = 1e-6;
-
-/// How much larger than |f| at the best point |f| may be at the walls of a minimum near
-/// zero for the interval to count as flat, as a fraction.
-const FLAT_BOTTOM: f64 = 1e-6;
-
-/// |f| at the best point below this fraction of |f| at both walls selects the square-root
-/// parabola.
-const DEEP_MINIMUM: f64 = 1e-1;
-
-/// A parabola vertex this close to the best x, as a fraction of |x|, is no new information.
-const VERTEX_TOLERANCE: f64 = 1e-7;
-
-/// Two steps in a row that have not halved the interval force a bisection.
-const STALL_LIMIT: u8 = 2;
-
-/// The smallest positive 10-digit magnitude.
-const TINY: f64 = 1e-99;
-
-/// A sample of the function: f(x).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-struct Point {
-    x: Real,
-    f: Real,
-}
+/// The most calls of the function the emulator allows one search. Past it the search ends
+/// with no root (Error 8), with X the end with the smaller |f| of the newest point and its
+/// partner (in a `SameSide` bracket the partner's f is a stand-in, not a sample). This
+/// is a guard of the emulator, not firmware behavior: no logged firmware run needed more
+/// than 477, and the search ends by itself in every one of them.
+pub const MAX_EVALUATIONS: u32 = 100_000;
 
 /// What a finished search found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Solution {
-    /// The root, or with no root the estimate with the smallest |f|.
+    /// The root, or with no root the estimate the firmware keeps as B.
     pub x: Real,
-    /// The previous estimate: the other end of the final interval, the last x tried when
-    /// there is no root, and `x` itself for an exact zero.
+    /// The previous estimate: the other end of the final pair, the guard (or the last x)
+    /// when there is no root, and `x` itself for an exact zero.
     pub previous: Real,
     /// The function value at `x`.
     pub f: Real,
     /// Whether `x` is a root (see the module docs). `false` is Error 8.
     pub root: bool,
+}
+
+impl Solution {
+    /// f is zero at `x`.
+    fn zero_at(x: Real) -> Solution {
+        Solution {
+            x,
+            previous: x,
+            f: Real::ZERO,
+            root: true,
+        }
+    }
+
+    /// A root between two points that are a unit of the last digit apart: X is the end
+    /// with the smaller |f|, `newest` on a tie.
+    fn pair(newest: Point, other: Point) -> Solution {
+        let (x, y) = if other.f.abs() < newest.f.abs() {
+            (other, newest)
+        } else {
+            (newest, other)
+        };
+        Solution {
+            x: x.x,
+            previous: y.x,
+            f: x.f,
+            root: true,
+        }
+    }
+
+    /// The end the emulator imposes at [`MAX_EVALUATIONS`]: no root, X the point with the
+    /// smaller |f| (`other` on a tie) and Y the other.
+    fn abandoned(newest: Point, other: Point) -> Solution {
+        if newest.f.abs() < other.f.abs() {
+            Solution::no_root(newest, other.x)
+        } else {
+            Solution::no_root(other, newest.x)
+        }
+    }
+
+    /// No root: `best` in X and its f in Z, `previous` in Y.
+    fn no_root(best: Point, previous: Real) -> Solution {
+        Solution {
+            x: best.x,
+            previous,
+            f: best.f,
+            root: false,
+        }
+    }
 }
 
 /// What to do after giving the solver a function value.
@@ -117,87 +156,307 @@ pub enum Step {
     Done(Solution),
 }
 
-/// Which end of a bracket.
+/// A sample of the function, or a stored stand-in for one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-enum Side {
-    A,
-    B,
+struct Point {
+    x: Real,
+    /// f(x), except for the partner of a pulled-back step and the B that follows it, where
+    /// it is the stored f the step used.
+    f: Real,
 }
 
-/// An interval whose ends have function values of opposite sign.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// How many more steps that do not improve on the best point the search puts up with
+/// before a sign change. Only 0 to 3 exist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-struct Bracket {
+enum Patience {
+    Zero,
+    One,
+    Two,
+    Three,
+}
+
+impl Patience {
+    /// One more, up to 3.
+    fn gained(self) -> Patience {
+        match self {
+            Patience::Zero => Patience::One,
+            Patience::One => Patience::Two,
+            Patience::Two | Patience::Three => Patience::Three,
+        }
+    }
+
+    /// One less, or `None` if there was none left: the search gives up.
+    fn lost(self) -> Option<Patience> {
+        match self {
+            Patience::Zero => None,
+            Patience::One => Some(Patience::Zero),
+            Patience::Two => Some(Patience::One),
+            Patience::Three => Some(Patience::Two),
+        }
+    }
+}
+
+/// The search while every f so far has the same sign and none is zero.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+struct Seeking {
+    /// The newest point.
     a: Point,
+    /// The point with the smallest |f| among the older ones (the older of the first two).
     b: Point,
-    /// How many times the retained end's f has been halved (the Illinois rule).
-    a_halvings: u8,
-    b_halvings: u8,
-    /// The end that was added last.
-    newest: Side,
-    /// The width of the interval when it last halved, and the steps since.
-    reference_width: Real,
-    stall: u8,
+    /// The next best older point; `None` after the second call and after a parabola step.
+    guard: Option<Point>,
+    patience: Patience,
 }
 
-/// The search for a sign change.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-struct Search {
-    /// Every sample so far, in the order they were taken (at most [`MAX_EVALUATIONS`]
-    /// before the search ends). All have the same sign of f.
-    points: Vec<Point>,
-    /// The sign of every f so far.
-    negative: bool,
-    /// Steps in a row that went the same way with |f| shrinking slowly.
-    streak: u8,
-    /// Samples in a row with the same f.
-    flat: u8,
-    /// The interval around the minimum when it last halved; zero when not yet set.
-    reference_width: Real,
-    stall: u8,
+/// The next move of a [`Seeking`] search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Plan {
+    /// Evaluate at the x of a secant step or flat jump.
+    Secant(Real),
+    /// Evaluate at the x of a parabola vertex or midpoint.
+    Vertex(Real),
+    /// The parabola step has no new x: Error 8.
+    Stuck,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+impl Plan {
+    /// The x of the step, if there is one.
+    fn at(self) -> Option<Real> {
+        match self {
+            Plan::Secant(x) | Plan::Vertex(x) => Some(x),
+            Plan::Stuck => None,
+        }
+    }
+}
+
+impl Seeking {
+    fn plan(&self) -> Plan {
+        match self.guard {
+            Some(c) if self.b.f.abs() <= self.a.f.abs() => match vertex(self.a, self.b, c) {
+                Some(x) => Plan::Vertex(x),
+                None => Plan::Stuck,
+            },
+            _ => Plan::Secant(secant(self.a, self.b)),
+        }
+    }
+
+    /// The state after f at the x of [`Seeking::plan`] is `f`.
+    fn feed(self, f: Real) -> Phase {
+        let plan = self.plan();
+        let n = Point {
+            x: plan.at().unwrap_or(self.a.x),
+            f,
+        };
+        let (best, second) = best_two(self.b, self.a, self.guard);
+        if !same_side(n.f, self.a.f) {
+            return Bracket::first(n, best);
+        }
+        let patience = match plan {
+            Plan::Secant(_) => {
+                let record = self.a.f.abs().min(self.b.f.abs());
+                if n.f.abs() < record {
+                    Some(self.patience.gained())
+                } else {
+                    self.patience.lost()
+                }
+            }
+            Plan::Vertex(_) | Plan::Stuck => Some(self.patience),
+        };
+        let Some(patience) = patience else {
+            return Phase::Finished(Solution::no_root(best, second.x));
+        };
+        let next = Seeking {
+            a: n,
+            b: best,
+            guard: match plan {
+                Plan::Vertex(_) => None,
+                Plan::Secant(_) | Plan::Stuck => Some(second),
+            },
+            patience,
+        };
+        if next.plan() == Plan::Stuck {
+            Phase::Finished(Solution::no_root(best, n.x))
+        } else {
+            Phase::Seeking(next)
+        }
+    }
+}
+
+/// The search once f has changed sign (or is 0 at a point that ends it).
+///
+/// A is the newest point and f(A) is not 0. The variant says which point is A's partner of
+/// opposite sign, so the step never has to ask.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-enum Stage {
-    /// The first estimate is being evaluated; `second` follows.
-    First {
-        second: Real,
-    },
-    /// The second estimate is being evaluated.
-    Second {
-        first: Point,
-    },
-    Search(Search),
-    Bracket(Bracket),
+enum Bracket {
+    /// B has the sign opposite to A's (or is 0) and is the partner.
+    Opposite { a: Point, b: Point },
+    /// A and B have the same sign. The partner is the older point at `c`, whose f the step
+    /// derives from A and B.
+    SameSide { a: Point, b: Point, c: Real },
+}
+
+impl Bracket {
+    /// A at the new point `a` and the older `b`, with `c` the x of the point that the
+    /// previous A and B leave on the other side. The variant follows the signs.
+    fn new(a: Point, b: Point, c: Real) -> Bracket {
+        if same_side(a.f, b.f) {
+            Bracket::SameSide { a, b, c }
+        } else {
+            Bracket::Opposite { a, b }
+        }
+    }
+
+    /// The state at the call whose f first has another sign than A's (or is 0). `n` is that
+    /// point and `best` the B that was kept.
+    fn first(n: Point, best: Point) -> Phase {
+        if n.f.is_zero() {
+            Phase::Finished(Solution::zero_at(n.x))
+        } else if adjacent(n.x, best.x) {
+            Phase::Finished(Solution::pair(n, best))
+        } else {
+            Phase::Bracketed(Bracket::Opposite { a: n, b: best })
+        }
+    }
+
+    fn a(&self) -> Point {
+        match *self {
+            Bracket::Opposite { a, .. } | Bracket::SameSide { a, .. } => a,
+        }
+    }
+
+    /// The x of the next call, and the partner with the stored f the step used for it.
+    fn step(&self) -> (Real, Point) {
+        let (a, partner, f_used) = match *self {
+            Bracket::Opposite { a, b } => (a, b, wide(b.f)),
+            Bracket::SameSide { a, b, c } => {
+                let f = pulled_back_f(a, b, c);
+                (a, Point { x: c, f: stored(f) }, f)
+            }
+        };
+        let w = diff(wide(partner.x), wide(a.x));
+        // f′/f(A) is not positive here, so the divisor is at least 1.
+        let ratio = div13(f_used, wide(a.f)).or_invariant(Wide::ZERO);
+        let divisor = add13(add13(Wide::ONE, ratio.negated()), BIAS);
+        let step = div13(w, divisor).or_invariant(Wide::ZERO).round();
+        let x = stored(add13(wide(a.x), step));
+        let x = if x == a.x {
+            nudge(a.x, w.is_negative())
+        } else if x == partner.x && matches!(self, Bracket::Opposite { .. }) {
+            nudge(partner.x, !w.is_negative())
+        } else {
+            x
+        };
+        (x, partner)
+    }
+
+    /// The state after f at the x of [`Bracket::step`] is `f`.
+    fn feed(self, f: Real) -> Phase {
+        let a = self.a();
+        let (x, partner) = self.step();
+        let n = Point { x, f };
+        if n.f.is_zero() {
+            return Phase::Finished(Solution::zero_at(n.x));
+        }
+        let changed = !same_side(n.f, a.f);
+        if changed && adjacent(n.x, a.x) {
+            return Phase::Finished(Solution::pair(n, a));
+        }
+        if !changed && matches!(self, Bracket::Opposite { .. }) && adjacent(n.x, partner.x) {
+            return Phase::Finished(Solution::pair(n, partner));
+        }
+        // When f changes sign next to the partner (but not at it: a guard that is
+        // evaluated again is a new A with the old A as B), the partner takes B's place,
+        // and A becomes the guard: the registers hold them that way.
+        if changed && n.x != partner.x && adjacent(n.x, partner.x) {
+            Phase::Bracketed(Bracket::new(n, partner, a.x))
+        } else {
+            Phase::Bracketed(Bracket::new(n, a, partner.x))
+        }
+    }
+}
+
+/// Where a [`Solver`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+enum Phase {
+    /// The first estimate `at` is being evaluated; `then` follows.
+    First { at: Real, then: Real },
+    /// The second estimate `at` is being evaluated.
+    Second { first: Point, at: Real },
+    /// Every f so far has one sign.
+    Seeking(Seeking),
+    /// f has changed sign.
+    Bracketed(Bracket),
     /// The search is over.
     Finished(Solution),
 }
 
+impl Phase {
+    /// The state after f at [`Phase::pending`] is `f`.
+    fn feed(self, f: Real) -> Phase {
+        match self {
+            Phase::First { at, then } => {
+                let first = Point { x: at, f };
+                if f.is_zero() {
+                    Phase::Finished(Solution::zero_at(at))
+                } else {
+                    Phase::Second { first, at: then }
+                }
+            }
+            Phase::Second { first, at } => {
+                let n = Point { x: at, f };
+                if same_side(f, first.f) {
+                    Phase::Seeking(Seeking {
+                        a: n,
+                        b: first,
+                        guard: None,
+                        patience: Patience::Three,
+                    })
+                } else {
+                    Bracket::first(n, first)
+                }
+            }
+            Phase::Seeking(s) => s.feed(f),
+            Phase::Bracketed(b) => b.feed(f),
+            Phase::Finished(_) => self,
+        }
+    }
+
+    /// The x to evaluate next (the solution's x once finished).
+    fn pending(&self) -> Real {
+        match self {
+            Phase::First { at, .. } | Phase::Second { at, .. } => *at,
+            Phase::Seeking(s) => s.plan().at().unwrap_or(s.a.x),
+            Phase::Bracketed(b) => b.step().0,
+            Phase::Finished(solution) => solution.x,
+        }
+    }
+}
+
 /// The root search: feed it function values, and it says where to look next.
 ///
-/// With the `serde` feature, deserializing fails on a state that cannot occur: a bracket
-/// whose ends do not have opposite signs, a search with the wrong number of points or
-/// points of both signs, or more than [`MAX_EVALUATIONS`] evaluations without a sign
-/// change (a bracket has no limit).
+/// With the `serde` feature, deserializing fails on a state that cannot occur: the wrong
+/// number of calls for the phase, more than [`MAX_EVALUATIONS`], an f of 0 or of
+/// different signs where the search keeps only one sign, a bracket whose variant
+/// disagrees with the signs of its f, or a search whose next step has no x.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "SolverRepr"))]
 pub struct Solver {
-    evaluations: u16,
-    pending: Real,
-    stage: Stage,
+    evaluations: u32,
+    phase: Phase,
 }
 
 /// The shape of [`Solver`] before its state is checked.
 #[cfg(feature = "serde")]
 #[derive(serde::Deserialize)]
 struct SolverRepr {
-    evaluations: u16,
-    pending: Real,
-    stage: Stage,
+    evaluations: u32,
+    phase: Phase,
 }
 
 #[cfg(feature = "serde")]
@@ -205,43 +464,37 @@ impl TryFrom<SolverRepr> for Solver {
     type Error = String;
 
     fn try_from(v: SolverRepr) -> Result<Self, String> {
-        // A bracket runs to the end however long it takes; before one is found the cap
-        // applies.
-        if v.evaluations > MAX_EVALUATIONS && !matches!(v.stage, Stage::Bracket(_)) {
+        let nonzero = |p: Point| !p.f.is_zero();
+        let calls_ok = match v.phase {
+            Phase::First { .. } => v.evaluations == 0,
+            Phase::Second { first, .. } => v.evaluations == 1 && nonzero(first),
+            Phase::Seeking(s) => {
+                v.evaluations >= 2
+                    && same_side(s.b.f, s.a.f)
+                    && s.guard.is_none_or(|c| same_side(c.f, s.a.f))
+                    && Seeking::plan(&s) != Plan::Stuck
+            }
+            Phase::Bracketed(b) => {
+                let (a, b_point, same) = match b {
+                    Bracket::Opposite { a, b } => (a, b, false),
+                    Bracket::SameSide { a, b, .. } => (a, b, true),
+                };
+                v.evaluations >= 2 && nonzero(a) && same_side(a.f, b_point.f) == same
+            }
+            Phase::Finished(_) => v.evaluations >= 1,
+        };
+        if !calls_ok {
+            return Err("the number of calls or the points do not fit the search".to_string());
+        }
+        if v.evaluations > MAX_EVALUATIONS {
             return Err(format!(
-                "{} evaluations without a sign change, at most {MAX_EVALUATIONS}",
+                "{} evaluations, at most {MAX_EVALUATIONS}",
                 v.evaluations
             ));
         }
-        match &v.stage {
-            Stage::Bracket(b) => {
-                let opposite = !b.a.f.is_zero()
-                    && !b.b.f.is_zero()
-                    && b.a.f.is_negative() != b.b.f.is_negative();
-                if !opposite || b.a.x == b.b.x {
-                    return Err("a bracket needs two distinct x with opposite f".to_string());
-                }
-            }
-            Stage::Search(s) => {
-                let signs_agree = s
-                    .points
-                    .iter()
-                    .all(|p| !p.f.is_zero() && p.f.is_negative() == s.negative);
-                if s.points.len() < 2
-                    || s.points.len() > usize::from(MAX_EVALUATIONS)
-                    || !signs_agree
-                {
-                    return Err(format!(
-                        "a search needs 2 to {MAX_EVALUATIONS} points of one sign"
-                    ));
-                }
-            }
-            Stage::First { .. } | Stage::Second { .. } | Stage::Finished(_) => {}
-        }
         Ok(Solver {
             evaluations: v.evaluations,
-            pending: v.pending,
-            stage: v.stage,
+            phase: v.phase,
         })
     }
 }
@@ -255,26 +508,25 @@ impl Solver {
     /// and from −5 they are −5.000001, then −5. Measured on an original HP-15C
     /// (2026-12-09).
     pub fn new(first: Real, second: Real) -> Solver {
-        let (first, second) = if first == second {
-            (moved_estimate(first), first)
+        let at = if first == second {
+            moved_estimate(first)
         } else {
-            (first, second)
+            first
         };
         Solver {
             evaluations: 0,
-            pending: first,
-            stage: Stage::First { second },
+            phase: Phase::First { at, then: second },
         }
     }
 
     /// The x at which the function is to be evaluated next.
     pub fn pending(&self) -> Real {
-        self.pending
+        self.phase.pending()
     }
 
     /// How many function values the solver has taken.
     #[cfg(test)]
-    pub fn evaluations(&self) -> u16 {
+    pub fn evaluations(&self) -> u32 {
         self.evaluations
     }
 
@@ -282,27 +534,215 @@ impl Solver {
     ///
     /// After [`Step::Done`], further calls return the same result.
     pub fn feed(&mut self, f: Real) -> Step {
-        if let Stage::Finished(solution) = self.stage {
+        if let Phase::Finished(solution) = self.phase {
             return Step::Done(solution);
         }
         self.evaluations = self.evaluations.saturating_add(1);
-        let point = Point { x: self.pending, f };
-        // The stage moves out of `self` (a search holds every sample) and the new one is
-        // stored below.
-        let stage = std::mem::replace(&mut self.stage, Stage::First { second: point.x });
-        let (stage, step) = advance(stage, point, self.evaluations);
-        // The cap on evaluations is applied in `search_next`: once there is a sign change
-        // the search always runs to adjacent numbers.
-        let (stage, step) = match step {
-            Step::Evaluate(_) => (stage, step),
-            Step::Done(solution) => (Stage::Finished(solution), step),
-        };
-        if let Step::Evaluate(x) = step {
-            self.pending = x;
+        let mut next = self.phase.feed(f);
+        if self.evaluations >= MAX_EVALUATIONS {
+            let pair = match next {
+                Phase::Seeking(s) => Some((s.a, s.b)),
+                Phase::Bracketed(b) => Some((b.a(), b.step().1)),
+                _ => None,
+            };
+            if let Some((newest, other)) = pair {
+                next = Phase::Finished(Solution::abandoned(newest, other));
+            }
         }
-        self.stage = stage;
-        step
+        self.phase = next;
+        match next {
+            Phase::Finished(solution) => Step::Done(solution),
+            _ => Step::Evaluate(next.pending()),
+        }
     }
+}
+
+// ---------------------------------------------------------------------------------------
+// The firmware's steps. Stored values are `Real`, intermediate 13-digit ones `Wide`.
+// ---------------------------------------------------------------------------------------
+
+/// Added to the divisor of a step of the bracketed phase, 1E−9.
+const BIAS: Wide = Wide::literal(1, -9);
+
+/// The factor on the dividend of a secant step before a sign change, 1.000000001.
+const GAIN: Wide = Wide::literal(1_000_000_001, -9);
+
+/// The weight of the bias in the factor 1 + 1E−9 w when a step moves towards zero.
+const TOWARDS_ZERO: Wide = Wide::literal(-1, -1);
+
+/// The quotient of a flat jump, −100.
+const FLAT_JUMP: Wide = Wide::literal(-100, 0);
+
+/// |1 − f(o)/f(m)| at or below which a secant step is a flat jump (*unverified* near the
+/// limit, see the module docs), 0.01.
+const FLAT: Wide = Wide::literal(1, -2);
+
+/// Sets the step a pulled-back secant takes when the line misses the guard, 0.001.
+const FLOOR: Wide = Wide::literal(1, -3);
+
+/// The least r of a pulled-back step: its step is then w/1001.
+const RATIO_MIN: Wide = Wide::literal(-1000, 0);
+
+/// Half, the weight of the vertex step.
+const HALF: Wide = Wide::literal(5, -1);
+
+/// The value as a 13-digit intermediate.
+fn wide(r: Real) -> Wide {
+    Wide::from(r)
+}
+
+/// The number the calculator stores in x for a result: 10 digits, half away from zero, 0
+/// below 1E−99 and clamped at 9.999999999E99. The other 10-digit results of a step (a
+/// quotient, a ratio, a step) are kept with [`Wide::round`] and no limit on the exponent.
+fn stored(w: Wide) -> Real {
+    round10(w).value
+}
+
+/// `x − y` in the firmware's 13 digits.
+fn diff(x: Wide, y: Wide) -> Wide {
+    add13(x, y.negated())
+}
+
+/// Both f are nonzero and have the same sign.
+fn same_side(f: Real, g: Real) -> bool {
+    !f.is_zero() && !g.is_zero() && f.is_negative() == g.is_negative()
+}
+
+/// The two numbers are at most a unit of the last digit of the larger apart.
+fn adjacent(x: Real, y: Real) -> bool {
+    let larger = if x.abs() >= y.abs() { x } else { y };
+    diff_exact(x, y).at_most(wide(larger).unit_in_last_place())
+}
+
+/// |x − y|, exactly.
+fn diff_exact(x: Real, y: Real) -> Wide {
+    wide(x).minus_exact(wide(y)).abs()
+}
+
+/// `x` one unit of its last digit up or down (1E−99 from 0).
+fn nudge(x: Real, down: bool) -> Real {
+    let unit = if x.is_zero() {
+        Wide::literal(1, -99)
+    } else {
+        wide(x).unit_in_last_place()
+    };
+    stored(wide(x).plus_exact(if down { unit.negated() } else { unit }))
+}
+
+/// The two points with the smallest |f| out of `older`, `newer` and `guard`, in that
+/// order; a tie keeps the earlier one.
+fn best_two(older: Point, newer: Point, guard: Option<Point>) -> (Point, Point) {
+    let (mut points, len) = match guard {
+        Some(c) => ([older, newer, c], 3),
+        None => ([older, newer, newer], 2),
+    };
+    let candidates = &mut points[..len];
+    candidates.sort_by_key(|p| p.f.abs());
+    match candidates {
+        [first, second, ..] => (*first, *second),
+        _ => (older, newer),
+    }
+}
+
+/// The next x of a search that has seen no sign change, from the two points `a` and `b`:
+/// a secant step from the point m with the smaller |f| (`b` on a tie) towards the other, o.
+fn secant(a: Point, b: Point) -> Real {
+    let (m, o) = if a.f.abs() < b.f.abs() {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    let distance = diff(wide(o.x), wide(m.x));
+    let flat =
+        div13(wide(o.f), wide(m.f)).is_none_or(|ratio| diff(Wide::ONE, ratio).abs().at_most(FLAT));
+    let quotient = if flat {
+        FLAT_JUMP
+    } else {
+        let dividend = mul13(wide(m.f), GAIN);
+        div13(dividend, diff(wide(m.f), wide(o.f))).map_or(FLAT_JUMP, Wide::round)
+    };
+    let step = mul13(distance, quotient);
+    let x13 = add13(wide(m.x), step);
+    let away = !step.is_zero() && !x13.is_zero() && step.is_negative() == x13.is_negative();
+    let weight = if away { Wide::ONE } else { TOWARDS_ZERO };
+    let factor = add13(Wide::ONE, mul13(BIAS, weight));
+    let x = stored(mul13(x13, factor));
+    if x == m.x {
+        stored(diff(wide(m.x), distance))
+    } else {
+        x
+    }
+}
+
+/// The next x of a search with a guard `c` when `b` has the smallest |f|: the vertex of the
+/// parabola through `a`, `b` and `c`, or the midpoint of `a` and `b` when the parabola is
+/// degenerate or its vertex is `b`. `None` when the midpoint is `a` or `b`.
+fn vertex(a: Point, b: Point, c: Point) -> Option<Real> {
+    if let Some(x) = parabola_vertex(a, b, c)
+        && x != b.x
+    {
+        return Some(x);
+    }
+    let midpoint = stored(div13(add13(wide(a.x), wide(b.x)), Wide::literal(2, 0))?);
+    (midpoint != a.x && midpoint != b.x).then_some(midpoint)
+}
+
+/// The vertex of the parabola through three points, in 13-digit arithmetic with only x
+/// rounded; `None` for a degenerate parabola (no curvature, or coinciding x).
+fn parabola_vertex(a: Point, b: Point, c: Point) -> Option<Real> {
+    let p = diff(wide(a.x), wide(b.x));
+    let q = diff(wide(c.x), wide(b.x));
+    let s1 = div13(diff(wide(a.f), wide(b.f)), p)?;
+    let s2 = div13(diff(wide(c.f), wide(b.f)), q)?;
+    // The curvature takes C − A from the points; p and q are cut to 13 digits.
+    let k = div13(diff(s2, s1), diff(wide(c.x), wide(a.x)))?;
+    if k.is_zero() {
+        return None;
+    }
+    let g = div13(s1, k)?;
+    Some(stored(add13(wide(b.x), mul13(diff(p, g), HALF))))
+}
+
+/// The stored f′ of the guard at `c` that a bracketed step uses as the f of its partner
+/// when A and B lie on one side: r′ f(A) for the ratio r′ of the module docs.
+fn pulled_back_f(a: Point, b: Point, c: Real) -> Wide {
+    let r = line_at(a, b, c);
+    let r = if r.is_negative() && less(r.abs(), FLOOR) {
+        r.negated()
+    } else {
+        r
+    };
+    let ratio = if !r.is_negative() {
+        let up = add13(r, FLOOR);
+        let down = add13(Wide::ONE, r);
+        div13(up, down).map_or(Wide::ZERO, Wide::negated)
+    } else if less(r, RATIO_MIN) {
+        RATIO_MIN
+    } else {
+        r
+    };
+    mul13(ratio, wide(a.f)).round()
+}
+
+/// The value at `c` of the line through A and B, divided by f(A), as r = 1 + q u of the
+/// module docs. 1 when the line is flat or A and B coincide.
+fn line_at(a: Point, b: Point, c: Real) -> Wide {
+    if a.f == b.f {
+        return Wide::ONE;
+    }
+    let (Some(ratio), Some(q)) = (
+        div13(wide(b.f), wide(a.f)),
+        div13(diff(wide(c), wide(a.x)), diff(wide(a.x), wide(b.x))),
+    ) else {
+        return Wide::ONE;
+    };
+    let u = diff(Wide::ONE, ratio);
+    add13(Wide::ONE, mul13(q, u).round()).round()
+}
+
+/// `x` is less than `y`.
+fn less(x: Wide, y: Wide) -> bool {
+    x.at_most(y) && x != y
 }
 
 /// The estimate that replaces a single estimate in the first call: one unit in the 7th
@@ -329,876 +769,457 @@ fn moved_estimate(x: Real) -> Real {
     }
 }
 
-fn val(r: Real) -> f64 {
-    r.to_f64()
-}
-
-/// The 10-digit number nearest `x`, or `None` for NaN. Beyond the range it clamps.
-fn real(x: f64) -> Option<Real> {
-    Real::from_f64(x).ok().map(|a| a.value)
-}
-
-fn solution(x: Real, previous: Real, f: Real, root: bool) -> Solution {
-    Solution {
-        x,
-        previous,
-        f,
-        root,
-    }
-}
-
-/// Takes one function value in `stage`, which is not [`Stage::Finished`].
-fn advance(stage: Stage, p: Point, count: u16) -> (Stage, Step) {
-    match stage {
-        Stage::First { second } => {
-            if p.f.is_zero() {
-                return finish(solution(p.x, p.x, p.f, true));
-            }
-            (Stage::Second { first: p }, Step::Evaluate(second))
-        }
-        Stage::Second { first } => {
-            if p.f.is_zero() {
-                return finish(solution(p.x, p.x, p.f, true));
-            }
-            if p.f.is_negative() != first.f.is_negative() {
-                return bracket_next(new_bracket(first, p));
-            }
-            let search = Search {
-                points: vec![first, p],
-                negative: p.f.is_negative(),
-                streak: 0,
-                flat: u8::from(first.f == p.f),
-                reference_width: Real::ZERO,
-                stall: 0,
-            };
-            search_next(search, count)
-        }
-        Stage::Search(s) => search_step(s, p, count),
-        Stage::Bracket(b) => bracket_step(b, p),
-        Stage::Finished(s) => finish(s),
-    }
-}
-
-fn finish(s: Solution) -> (Stage, Step) {
-    (Stage::Finished(s), Step::Done(s))
-}
-
-/// The two points ordered by |f|, the smaller first; the first of a tie comes first.
-fn better_first(a: Point, b: Point) -> (Point, Point) {
-    if b.f.abs() < a.f.abs() {
-        (b, a)
-    } else {
-        (a, b)
-    }
-}
-
-// ---------------------------------------------------------------------------------
-// Stage 2: a sign change.
-// ---------------------------------------------------------------------------------
-
-/// A bracket from an older sample and a newer one of opposite sign.
-fn new_bracket(older: Point, newer: Point) -> Bracket {
-    Bracket {
-        a: older,
-        b: newer,
-        a_halvings: 0,
-        b_halvings: 0,
-        newest: Side::B,
-        reference_width: newer.x.minus(older.x).value.abs(),
-        stall: 0,
-    }
-}
-
-fn bracket_step(mut br: Bracket, p: Point) -> (Stage, Step) {
-    if p.f.is_zero() {
-        return finish(solution(p.x, p.x, p.f, true));
-    }
-    let side = if p.f.is_negative() == br.a.f.is_negative() {
-        Side::A
-    } else {
-        Side::B
-    };
-    // Illinois: when the same end is replaced twice in a row, the retained end's f
-    // counts half as much, which stops it from pinning one end of the interval.
-    let repeated = side == br.newest;
-    match side {
-        Side::A => {
-            br.a = p;
-            br.a_halvings = 0;
-            if repeated {
-                br.b_halvings = br.b_halvings.saturating_add(1).min(MAX_STREAK);
-            }
-        }
-        Side::B => {
-            br.b = p;
-            br.b_halvings = 0;
-            if repeated {
-                br.a_halvings = br.a_halvings.saturating_add(1).min(MAX_STREAK);
-            }
-        }
-    }
-    br.newest = side;
-    let width = br.b.x.minus(br.a.x).value.abs();
-    if val(width) <= val(br.reference_width) / 2.0 {
-        br.reference_width = width;
-        br.stall = 0;
-    } else {
-        br.stall = br.stall.saturating_add(1);
-    }
-    bracket_next(br)
-}
-
-/// The next x inside the bracket, or the root when the ends are adjacent numbers.
-fn bracket_next(br: Bracket) -> (Stage, Step) {
-    let (lo, hi) = if br.a.x < br.b.x {
-        (br.a.x, br.b.x)
-    } else {
-        (br.b.x, br.a.x)
-    };
-    if lo.next_up().is_none_or(|next| next >= hi) {
-        let (best, other) = better_first(
-            if br.newest == Side::A { br.a } else { br.b },
-            if br.newest == Side::A { br.b } else { br.a },
-        );
-        return finish(solution(best.x, other.x, best.f, true));
-    }
-    let wanted = if br.stall >= STALL_LIMIT {
-        bisection_point(lo, hi)
-    } else {
-        let scale = |p: Point, halvings: u8| val(p.f) * 0.5f64.powi(i32::from(halvings));
-        let (xa, xb) = (val(br.a.x), val(br.b.x));
-        let (fa, fb) = (scale(br.a, br.a_halvings), scale(br.b, br.b_halvings));
-        let t = fa / (fa - fb);
-        let x = xa + t * (xb - xa);
-        if x.is_finite() {
-            x
-        } else {
-            bisection_point(lo, hi)
-        }
-    };
-    let x = inside(wanted, lo, hi);
-    (Stage::Bracket(br), Step::Evaluate(x))
-}
-
-/// `wanted` rounded to a 10-digit number strictly between `lo` and `hi`, which are not
-/// adjacent.
-fn inside(wanted: f64, lo: Real, hi: Real) -> Real {
-    let candidate = real(wanted);
-    match candidate {
-        Some(c) if c > lo && c < hi => c,
-        Some(c) if c >= hi => hi.next_down().unwrap_or(lo),
-        _ => lo.next_up().unwrap_or(hi),
-    }
-}
-
-/// A point in the middle of `lo` and `hi`: the arithmetic mean, but the geometric mean
-/// (of the magnitudes) when both are on one side of zero and differ by more than a factor
-/// of 4, and 0 when they straddle it.
-fn bisection_point(lo: Real, hi: Real) -> f64 {
-    let (l, h) = (val(lo), val(hi));
-    let (near, far, sign) = if l >= 0.0 {
-        (l.max(TINY), h, 1.0)
-    } else if h <= 0.0 {
-        ((-h).max(TINY), -l, -1.0)
-    } else {
-        return 0.0;
-    };
-    let mean = if far > 4.0 * near {
-        (near * far).sqrt()
-    } else {
-        near.midpoint(far)
-    };
-    sign * mean
-}
-
-// ---------------------------------------------------------------------------------
-// Stage 1: no sign change yet.
-// ---------------------------------------------------------------------------------
-
-/// The smallest |f| among the samples.
-fn lowest(points: &[Point]) -> Option<Real> {
-    points.iter().map(|p| p.f.abs()).min()
-}
-
-/// The first sample with the smallest |f|.
-fn first_best(points: &[Point]) -> Option<Point> {
-    let low = lowest(points)?;
-    points.iter().find(|p| p.f.abs() == low).copied()
-}
-
-fn no_root(s: &Search) -> Solution {
-    let Some(best) = first_best(&s.points) else {
-        return solution(Real::ZERO, Real::ZERO, Real::ZERO, false);
-    };
-    let previous = s
-        .points
-        .iter()
-        .rev()
-        .map(|p| p.x)
-        .find(|&x| x != best.x)
-        .unwrap_or(best.x);
-    solution(best.x, previous, best.f, false)
-}
-
-fn direction(from: Real, to: Real) -> i8 {
-    match to.cmp(&from) {
-        std::cmp::Ordering::Less => -1,
-        std::cmp::Ordering::Equal => 0,
-        std::cmp::Ordering::Greater => 1,
-    }
-}
-
-fn search_step(mut s: Search, p: Point, count: u16) -> (Stage, Step) {
-    if p.f.is_zero() {
-        return finish(solution(p.x, p.x, p.f, true));
-    }
-    let Some(&last) = s.points.last() else {
-        return finish(no_root(&s));
-    };
-    if p.f.is_negative() != s.negative {
-        return bracket_next(new_bracket(last, p));
-    }
-    let before_last = s
-        .points
-        .len()
-        .checked_sub(2)
-        .and_then(|i| s.points.get(i))
-        .map_or(last.x, |q| q.x);
-    let low = s
-        .points
-        .iter()
-        .map(|p| p.f.abs())
-        .fold(last.f.abs(), Ord::min);
-    let improved = p.f.abs() < low;
-    let same_way = direction(last.x, p.x) == direction(before_last, last.x);
-    let slow = val(p.f.abs()) > SLOW_RATIO * val(low);
-    s.streak = if improved && same_way && slow {
-        s.streak.saturating_add(1).min(MAX_STREAK)
-    } else {
-        0
-    };
-    s.flat = if p.f == last.f {
-        s.flat.saturating_add(1)
-    } else {
-        0
-    };
-    s.points.push(p);
-    search_next(s, count)
-}
-
-/// The samples around the best one, as (left, middle, right) by x, if |f| has a minimum
-/// between the outer two.
-///
-/// The samples with the lowest |f| (more than one when |f| is tied) form the middle
-/// group, and the walls are the nearest samples on either side of the group with a
-/// strictly larger |f|. Without a wall on both sides the minimum is not bracketed: a tie
-/// of rounded values at the best point says nothing about where |f| goes next. The
-/// fourth element of the result is the number of samples in the group.
-fn bracketed_minimum(points: &[Point]) -> Option<(Point, Point, Point, usize)> {
-    let low = lowest(points)?;
-    let mut group: Vec<Point> = points
-        .iter()
-        .filter(|p| p.f.abs() == low)
-        .copied()
-        .collect();
-    group.sort_by_key(|p| p.x);
-    let (first, last) = (group.first()?.x, group.last()?.x);
-    let wall = |q: &&Point| q.f.abs() > low;
-    let left = points
-        .iter()
-        .filter(wall)
-        .filter(|q| q.x < first)
-        .max_by_key(|q| q.x)?;
-    let right = points
-        .iter()
-        .filter(wall)
-        .filter(|q| q.x > last)
-        .min_by_key(|q| q.x)?;
-    let middle = *group.get(group.len() / 2)?;
-    Some((*left, middle, *right, group.len()))
-}
-
-fn search_next(s: Search, count: u16) -> (Stage, Step) {
-    if s.flat >= FLAT_LIMIT || count >= MAX_EVALUATIONS {
-        return finish(no_root(&s));
-    }
-    if let Some((l, m, r, tied)) = bracketed_minimum(&s.points) {
-        return minimum_next(s, l, m, r, tied);
-    }
-    let (Some(low), Some(&last), Some(b)) =
-        (lowest(&s.points), s.points.last(), first_best(&s.points))
-    else {
-        return finish(no_root(&s));
-    };
-    let before_last = s
-        .points
-        .len()
-        .checked_sub(2)
-        .and_then(|i| s.points.get(i))
-        .map_or(last.x, |q| q.x);
-    let known: Vec<Real> = s.points.iter().map(|q| q.x).collect();
-    // Two samples with the same |f| at the lowest value: if |f| is smooth there is a
-    // minimum between them, so look there once. (When every sample is equal the
-    // function is flat; the flat steps deal with that.)
-    let tied: Vec<Point> = s
-        .points
-        .iter()
-        .filter(|q| q.f.abs() == low)
-        .copied()
-        .collect();
-    let varied = tied.len() < s.points.len();
-    if varied
-        && let (Some(lo), Some(hi)) = (
-            tied.iter().min_by_key(|q| q.x),
-            tied.iter().max_by_key(|q| q.x),
-        )
-        && lo.x != hi.x
-        && let Some(c) = real(val(lo.x).midpoint(val(hi.x))).filter(|c| !known.contains(c))
-    {
-        return (Stage::Search(s), Step::Evaluate(c));
-    }
-    // The secant goes through the best point and the best of the others with another |f|.
-    let partner = s
-        .points
-        .iter()
-        .filter(|q| q.f.abs() != low)
-        .min_by_key(|q| q.f.abs())
-        .copied();
-    let flat_step = || {
-        let (l, bl) = (val(last.x), val(before_last));
-        l + FLAT_GROWTH * (l - bl)
-    };
-    let wanted = match partner {
-        None => flat_step(),
-        Some(second) => {
-            let (xb, xs) = (val(b.x), val(second.x));
-            let (fb, fs) = (val(b.f), val(second.f));
-            let delta = -fb * (xb - xs) / (fb - fs);
-            let x = xb + ACCELERATION.powi(i32::from(s.streak)) * delta;
-            if x.is_finite() { x } else { flat_step() }
-        }
-    };
-    let Some(candidate) = real(wanted) else {
-        return finish(no_root(&s));
-    };
-    // The step may be shorter than a unit in the 10th digit: it still has a direction.
-    let up = if wanted == val(b.x) {
-        candidate >= b.x
-    } else {
-        wanted > val(b.x)
-    };
-    match fresh(candidate, up, &known) {
-        Some(x) => (Stage::Search(s), Step::Evaluate(x)),
-        None => finish(no_root(&s)),
-    }
-}
-
-/// `candidate`, or the nearest number past it in the direction `up` that is not in
-/// `known`; `None` if a few steps do not find one (the search has stopped moving).
-fn fresh(candidate: Real, up: bool, known: &[Real]) -> Option<Real> {
-    let mut x = candidate;
-    for _ in 0..4 {
-        if !known.contains(&x) {
-            return Some(x);
-        }
-        x = if up { x.next_up()? } else { x.next_down()? };
-    }
-    None
-}
-
-/// The next sample while the minimum of |f| is bracketed by `l`, `m` and `r`; `tied`
-/// samples share the lowest |f|.
-fn minimum_next(mut s: Search, l: Point, m: Point, r: Point, tied: usize) -> (Stage, Step) {
-    let width = r.x.minus(l.x).value;
-    let (xm, wf) = (val(m.x), val(width));
-    let done = |s: &Search| finish(no_root(s));
-    // Three samples with the same lowest |f| inside the walls: f has stopped changing at
-    // the resolution of 10 digits, so the minimum cannot be located any closer.
-    if tied >= 3 {
-        return done(&s);
-    }
-    // Near zero the width cannot be measured against |x|, so the interval must also be
-    // flat: |f| at both walls within 1E−6 of |f| at the best point. That ends a minimum
-    // at zero, but not a function that is still falling toward zero.
-    let flat = |w: Point| val(w.f.abs()) <= val(m.f.abs()) * (1.0 + FLAT_BOTTOM);
-    if wf <= MINIMUM_WIDTH * xm.abs().max(MINIMUM_FLOOR)
-        && (xm.abs() >= MINIMUM_FLOOR || (flat(l) && flat(r)))
-    {
-        return done(&s);
-    }
-    if s.reference_width.is_zero() || wf <= val(s.reference_width) / 2.0 {
-        s.reference_width = width;
-        s.stall = 0;
-    } else {
-        s.stall = s.stall.saturating_add(1);
-    }
-    // Where |f| at the best point is far below the walls, |f| is probably heading for
-    // zero at an even-order root (x⁴ near 0), where |f|'s square root is the parabola.
-    let deep = val(m.f.abs()) < DEEP_MINIMUM * val(l.f.abs()).min(val(r.f.abs()));
-    let vertex = (s.stall < STALL_LIMIT)
-        .then(|| parabola_vertex(l, m, r, deep))
-        .flatten();
-    let known: Vec<Real> = s.points.iter().map(|q| q.x).collect();
-    // A vertex at the best point proves nothing (a parabola can fit three samples of a
-    // kinked |f| with its vertex exactly there), so the bracket is bisected instead.
-    if let Some(v) = vertex
-        && let Some(c) = real(v)
-        && c > l.x
-        && c < r.x
-        && (v - xm).abs() > VERTEX_TOLERANCE * xm.abs().max(f64::MIN_POSITIVE)
-        && !known.contains(&c)
-    {
-        return (Stage::Search(s), Step::Evaluate(c));
-    }
-    // Bisect the larger side of the bracket.
-    let (near, far) = if val(m.x) - val(l.x) >= val(r.x) - val(m.x) {
-        (l.x, m.x)
-    } else {
-        (m.x, r.x)
-    };
-    match real(val(near).midpoint(val(far))) {
-        Some(c) if c > near && c < far && !known.contains(&c) => {
-            (Stage::Search(s), Step::Evaluate(c))
-        }
-        _ => done(&s),
-    }
-}
-
-/// The x of the lowest point of the parabola through `l`, `m` and `r` (by |f|, or by
-/// the square root of |f| when `root` is set), if it opens upward.
-fn parabola_vertex(l: Point, m: Point, r: Point, root: bool) -> Option<f64> {
-    let xm = val(m.x);
-    let (u, w) = (val(l.x) - xm, val(r.x) - xm);
-    let shape = |p: Point| {
-        let f = val(p.f).abs();
-        if root { f.sqrt() } else { f }
-    };
-    let fm = shape(m);
-    let (dl, dr) = (shape(l) - fm, shape(r) - fm);
-    // f(t) = a t² + b t through (u, dl), (0, 0) and (w, dr).
-    let a = (dl * w - dr * u) / (u * w * (u - w));
-    let b = (dl - a * u * u) / u;
-    let vertex = xm - b / (2.0 * a);
-    // A vertex within rounding error of zero is zero.
-    let scale = val(l.x).abs().max(xm.abs()).max(val(r.x).abs());
-    let vertex = if vertex.abs() <= 1e-14 * scale {
-        0.0
-    } else {
-        vertex
-    };
-    (a > 0.0 && vertex.is_finite()).then_some(vertex)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn solves_a_closure() {
-        // x² − 3x − 10 from the estimates 0 and 10 (Owner's Handbook p. 181).
-        let f = |x: Real| {
-            let x = x.to_f64();
-            Real::from_f64(x * x - 3.0 * x - 10.0).unwrap().value
-        };
-        let mut solver = Solver::new(Real::ZERO, Real::from_scaled(false, 10, 0));
-        let solution = loop {
-            match solver.feed(f(solver.pending())) {
-                Step::Evaluate(_) => {}
-                Step::Done(solution) => break solution,
-            }
-        };
-        assert!(solution.root);
-        assert_eq!(solution.x.to_f64(), 5.0);
+    /// The number written like `-99.0000001` or `1.505960796E-25`.
+    fn r(text: &str) -> Real {
+        let (mantissa, exponent) = text.split_once('E').unwrap_or((text, "0"));
+        let (negative, digits) = mantissa
+            .strip_prefix('-')
+            .map_or((false, mantissa), |rest| (true, rest));
+        let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+        let magnitude: u64 = format!("{whole}{fraction}").parse().unwrap();
+        let places = i32::try_from(fraction.len()).unwrap();
+        Real::from_scaled(
+            negative,
+            magnitude,
+            exponent.parse::<i32>().unwrap() - places,
+        )
     }
 
-    fn r(x: f64) -> Real {
-        Real::from_f64(x).unwrap().value
+    fn pt(x: &str, f: &str) -> Point {
+        Point { x: r(x), f: r(f) }
     }
 
-    /// Runs the solver on `f` (evaluated in `f64`, then rounded to 10 digits like the
-    /// calculator does) and returns the solution with the number of evaluations.
-    fn solve(f: impl Fn(f64) -> f64, first: f64, second: f64) -> (Solution, u16) {
+    /// The x² − 4 of check 72, exactly.
+    fn square_minus_4(x: Real) -> Real {
+        x.times(x).value.minus(r("4")).value
+    }
+
+    /// Feeds `f` to a solver from `first` and `second` until it ends. Returns the x of every
+    /// call and the solution.
+    fn solve(f: impl Fn(Real) -> Real, first: &str, second: &str) -> (Vec<Real>, Solution) {
         let mut solver = Solver::new(r(first), r(second));
-        let mut seen = std::collections::HashSet::new();
+        let mut xs = Vec::new();
         loop {
             let x = solver.pending();
-            assert!(seen.insert(x.to_string()), "{x} evaluated twice");
-            match solver.feed(r(f(val(x)))) {
-                Step::Evaluate(next) => assert!(next.abs() <= r(9.999_999_999e99)),
-                Step::Done(s) => return (s, solver.evaluations()),
+            xs.push(x);
+            if let Step::Done(solution) = solver.feed(f(x)) {
+                return (xs, solution);
             }
         }
     }
 
-    fn f_of(f: &impl Fn(f64) -> f64, x: Real) -> Real {
-        r(f(val(x)))
-    }
-
     #[test]
-    fn next_estimates_follow_the_single_estimate_rule() {
-        let two = |x: f64| moved_estimate(r(x)).to_f64();
-        assert_eq!(two(0.0), 1e-7);
-        assert_eq!(two(10.0), 10.00001);
-        assert_eq!(two(-10.0), -10.00001);
-        assert_eq!(two(1.234_567_8), 1.234_568_8);
-        assert_eq!(two(9.999_999_999), 10.000001);
-        let max = Real::from_scaled(false, 9_999_999_999, 90);
-        assert!(moved_estimate(max) < max);
-        // Equal estimates: the moved one is called first, then the estimate itself
-        // (measured on an original HP-15C, 2026-12-09).
-        for (estimate, moved) in [(5.0, 5.000001), (-5.0, -5.000001), (0.0, 1e-7)] {
-            let mut solver = Solver::new(r(estimate), r(estimate));
-            assert_eq!(solver.pending(), r(moved));
-            assert_eq!(solver.feed(r(1.0)), Step::Evaluate(r(estimate)));
+    fn patience_goes_from_3_to_0_and_back_up_to_3_and_no_further() {
+        let mut p = Patience::Three;
+        for left in [Patience::Two, Patience::One, Patience::Zero] {
+            p = p.lost().unwrap();
+            assert_eq!(p, left);
         }
-        // Different estimates: Y first, then X.
-        let mut solver = Solver::new(r(5.0), r(7.0));
-        assert_eq!(solver.pending(), r(5.0));
-        assert_eq!(solver.feed(r(1.0)), Step::Evaluate(r(7.0)));
-    }
-
-    #[test]
-    fn finds_the_roots_of_a_quadratic_exactly() {
-        let q = |x: f64| x * x - 3.0 * x - 10.0;
-        for (a, b, root) in [(0.0, 10.0, 5.0), (0.0, -10.0, -2.0), (10.0, 0.0, 5.0)] {
-            let (s, n) = solve(q, a, b);
-            assert!(s.root, "{a} {b}");
-            assert_eq!(s.x.to_f64(), root);
-            assert!(s.f.is_zero());
-            assert!(n < 40, "{n} evaluations");
-            assert!(
-                (s.previous.to_f64() - root).abs() < 1e-8,
-                "{:?}",
-                s.previous
-            );
-        }
-    }
-
-    #[test]
-    fn a_root_found_by_sign_change_has_adjacent_ends() {
-        // The shear stress with its jump at 10 (Owner's Handbook p. 227): no zero, a
-        // sign change between 9.999999999 and 10.
-        let shear = |x: f64| {
-            if x >= 10.0 {
-                1000.0
-            } else {
-                (3.0 * x - 45.0) * x * x + 350.0
-            }
-        };
-        let (s, _) = solve(shear, 7.0, 14.0);
-        assert!(s.root);
-        assert_eq!(s.x, r(10.0));
-        assert_eq!(s.previous, r(10.0).next_down().unwrap());
-        assert_eq!(s.f, r(1000.0));
-    }
-
-    #[test]
-    fn bracket_shrinks_to_adjacent_numbers_for_a_step_function() {
-        // A jump at 1E-30 inside a bracket that spans 200 decades.
-        let step = |x: f64| if x >= 1e-30 { 1.0 } else { -1.0 };
-        let (s, n) = solve(step, -1e99, 1e99);
-        assert!(s.root);
-        assert_eq!(s.x.max(s.previous), r(1e-30));
-        assert_eq!(s.x.min(s.previous), r(1e-30).next_down().unwrap());
-        assert!(n < 300, "{n} evaluations");
-    }
-
-    #[test]
-    fn a_pole_with_a_sign_change_is_a_root_with_a_large_value() {
-        let (s, _) = solve(|x| 1.0 / (x - 3.123_456_789_5), 2.0, 4.0);
-        assert!(s.root);
-        assert!((s.x.to_f64() - 3.123_456_789_5).abs() < 2e-9);
-        assert!(s.f.abs() > r(1e8));
-    }
-
-    #[test]
-    fn smooth_functions_converge() {
-        type Case = (&'static str, Box<dyn Fn(f64) -> f64>, f64, f64, f64);
-        let cases: [Case; 5] = [
-            ("exp", Box::new(|x| x.exp() - 2.0), 0.0, 1.0, 2f64.ln()),
-            (
-                "cos",
-                Box::new(f64::cos),
-                1.0,
-                2.0,
-                std::f64::consts::FRAC_PI_2,
-            ),
-            (
-                "cubic",
-                Box::new(|x| x * x * x - 2.0),
-                1.0,
-                2.0,
-                2f64.cbrt(),
-            ),
-            ("far", Box::new(|x| x - 123_456.0), 0.0, 1.0, 123_456.0),
-            ("log", Box::new(|x| x.ln() - 20.0), 1.0, 2.0, 20f64.exp()),
-        ];
-        for (name, f, a, b, root) in cases {
-            let (s, n) = solve(&f, a, b);
-            assert!(s.root, "{name}");
-            assert!(
-                (s.x.to_f64() - root).abs() <= root.abs() * 3e-9,
-                "{name}: {:?}",
-                s.x
-            );
-            assert!(n < 80, "{name}: {n} evaluations");
-        }
-    }
-
-    #[test]
-    fn the_ridget_and_the_box_problems() {
-        // Owner's Handbook pp. 184-185 and 189-191.
-        let ridget = |t: f64| 5000.0 * (1.0 - (-t / 20.0).exp()) - 200.0 * t;
-        let (s, _) = solve(ridget, 5.0, 6.0);
-        assert!(s.root && (s.x.to_f64() - 9.2843).abs() < 5e-5);
-        assert!(f_of(&ridget, s.x).abs() < r(1e-4));
-        let sheet = |x: f64| 4.0 * ((x - 6.0) * x + 8.0) * x - 7.5;
-        for (a, b, root) in [(1.0, 2.0, 1.5), (3.0, 4.0, 4.2026), (0.0, 1.0, 0.2974)] {
-            let (s, _) = solve(sheet, a, b);
-            assert!(s.root && (s.x.to_f64() - root).abs() < 5e-5, "{a} {b}");
-        }
-    }
-
-    #[test]
-    fn a_root_at_the_first_estimate_stops_at_once() {
-        let (s, n) = solve(|x| x - 3.0, 3.0, 4.0);
-        assert!(s.root && n == 1);
-        assert_eq!((s.x, s.previous), (r(3.0), r(3.0)));
-        let (s, n) = solve(|x| x - 4.0, 3.0, 4.0);
-        assert!(s.root && n == 2);
-        assert_eq!((s.x, s.previous), (r(4.0), r(4.0)));
-    }
-
-    #[test]
-    fn underflow_to_zero_is_a_root() {
-        // Owner's Handbook p. 223.
-        let (s, n) = solve(|x| x.powi(4), 1.0, 2.0);
-        assert!(s.root && s.f.is_zero(), "{s:?}");
-        assert!(n <= 150, "{n} evaluations");
-        let (s, n) = solve(|x| 1.0 / (x * x), 10.0, 20.0);
-        assert!(s.root && s.f.is_zero(), "{s:?}");
-        assert!(n <= 150, "{n} evaluations");
-        assert!(s.x > r(1e40));
-    }
-
-    #[test]
-    fn a_rounded_function_can_be_zero_everywhere() {
-        // Owner's Handbook p. 224: the left side rounds to exactly 1E30 for small x.
-        let f = |x: f64| {
-            let inner = r(x.abs() + 1.0);
-            let sum = r(val(inner) + 1e15);
-            val(sum) * val(sum) - 1e30
-        };
-        let (s, _) = solve(f, 1.0, 2.0);
-        assert!(s.root);
-        assert_eq!(s.x, r(1.0));
-    }
-
-    #[test]
-    fn the_sample_that_pins_a_minimum_is_error_8() {
-        let minimum = |x: f64| (x - 2.5).powi(2) + 0.25;
-        let (s, n) = solve(minimum, 0.0, 1.0);
-        assert!(!s.root);
-        assert!((s.x.to_f64() - 2.5).abs() < 2.5e-6, "{:?}", s.x);
-        assert!(n < 60, "{n} evaluations");
-        // The search stops by itself in a few steps even where |f| has a kink.
-        let (s, _) = solve(|x| x.abs() + 1.0, 1.0, -1.0);
-        assert!(!s.root);
-        assert!((s.f.to_f64() - 1.0).abs() < 1e-9);
-        // Of the samples that tie at the lowest |f|, the first sampled is the answer.
-        assert_eq!(s.x, Real::ZERO);
-    }
-
-    #[test]
-    fn the_absolute_value_of_a_square_has_no_root_in_ten_digits() {
-        // Owner's Handbook p. 223.
-        let f = |x: f64| (r(x * x).to_f64() - 5.0).abs();
-        for (a, b) in [
-            (0.0, 1.0),
-            (2.0, 3.0),
-            (-10.0, 5.0),
-            (2.2, 2.3),
-            (100.0, 200.0),
+        assert_eq!(p.lost(), None);
+        for more in [
+            Patience::One,
+            Patience::Two,
+            Patience::Three,
+            Patience::Three,
         ] {
-            let (s, n) = solve(f, a, b);
-            assert!(!s.root, "{a} {b}: {s:?}");
-            assert!(n < 200, "{n} evaluations");
+            p = p.gained();
+            assert_eq!(p, more);
         }
     }
 
     #[test]
-    fn a_convex_function_approached_from_one_side_finds_its_root() {
-        // The root 5.001461921585991 is not a 10-digit number, and f is convex and
-        // positive to its right, so every step lands on the same side. Two of the
-        // samples near the root round to the same f.
-        let (r1, r2, r3) = (
-            5.001_461_921_585_991,
-            -8.137_474_752_881_797,
-            -5.229_009_920_025_868,
+    fn a_flat_start_jumps_100_times_the_distance_away() {
+        // Check 73, f = 1 from 1 and 2: 1 - 100 (2 - 1) (1 + 1E-9), call 3.
+        assert_eq!(secant(pt("2", "1"), pt("1", "1")), r("-99.0000001"));
+        // And when f is nearly equal (call 5 of the same run: the points -99.0000001, 1 have
+        // f = 1 as well).
+        assert_eq!(
+            secant(pt("-49.00000005", "1"), pt("1", "1")),
+            r("5001.00001")
         );
-        let cubic = |x: f64| (x - r1) * (x - r2) * (x - r3);
-        let (s, n) = solve(cubic, 5.428_912_781_985_047, 9.144_756_516_807_337);
-        assert!(s.root, "{s:?} after {n}");
-        assert!((s.x.to_f64() - r1).abs() < 2e-9, "{:?}", s.x);
-        assert!(n < 60, "{n} evaluations");
     }
 
     #[test]
-    fn a_minimum_at_zero_ends_well_before_the_cap() {
-        let (s, n) = solve(|x| x.cos() - 2.0, 0.0, 1.0);
-        assert!(!s.root);
-        assert!(n < 100, "{n} evaluations");
-        assert!(s.x.to_f64().abs() < 1e-5, "{:?}", s.x);
-        let (s, n) = solve(|x| x.abs().sqrt() + 1.0, 1.0, 2.0);
-        assert!(!s.root);
-        assert!(n < 100, "{n} evaluations");
-        assert!(s.x.to_f64().abs() < 1e-5, "{:?}", s.x);
+    fn a_secant_step_starts_from_the_point_with_the_smaller_f() {
+        // The sunrise polynomial of check 74 from 1000 and 1100 (call 3).
+        let (a, b) = (pt("1100", "37674.8199"), pt("1000", "24190.8194"));
+        assert_eq!(secant(a, b), r("820.5961247"));
     }
 
     #[test]
-    fn once_the_sign_has_changed_the_cap_does_not_apply() {
-        // A bracket of 600 bisections' worth of lattice cannot exist, but a search that
-        // has used up its evaluations before the sign change still finishes the bracket.
-        let mut solver = Solver::new(r(1.0), r(2.0));
-        solver.evaluations = MAX_EVALUATIONS - 2;
-        solver.feed(r(1.0));
-        // The sign change comes at the 500th evaluation.
-        let step = solver.feed(r(-1.0));
-        assert!(matches!(step, Step::Evaluate(_)), "{step:?}");
-        let f = |x: Real| r(val(x) - 1.5);
-        let done = loop {
-            match solver.feed(f(solver.pending())) {
-                Step::Evaluate(_) => {}
-                Step::Done(s) => break s,
+    fn a_step_that_does_not_move_reflects_m_about_the_other_point() {
+        // e^x - 2 from 3 and 500, f(500) overflowed: the quotient is about 1E-98, so
+        // m + (o - m) q rounds back to m = 3, and the reflection is 3 - (500 - 3).
+        let (a, b) = (pt("500", "9.999999999E99"), pt("3", "18.08553692"));
+        assert_eq!(secant(a, b), r("-494"));
+    }
+
+    #[test]
+    fn a_parabola_step_takes_the_vertex_or_else_the_midpoint() {
+        // Check 74b call 15: B is the minimum of |f| among three points.
+        let (a, b, c) = (
+            pt("-918.4097482", "46350.35363"),
+            pt("263.3956982", "8.76455223"),
+            pt("293.7328387", "8.98953973"),
+        );
+        assert_eq!(vertex(a, b, c), Some(r("278.4496643")));
+        // Check 73 call 4: all f equal, the parabola has no curvature.
+        let (a, b, c) = (pt("-99.0000001", "1"), pt("1", "1"), pt("2", "1"));
+        assert_eq!(vertex(a, b, c), Some(r("-49.00000005")));
+        // The midpoint of two neighbours is one of them.
+        let (a, b, c) = (pt("1", "1"), pt("1.000000001", "1"), pt("2", "1"));
+        assert_eq!(vertex(a, b, c), None);
+    }
+
+    #[test]
+    fn a_step_that_has_no_new_x_gives_up_with_error_8_at_b() {
+        // e^x - 2 from 1 and 200: the third call is at 0.9999999999 with the same f as at 1,
+        // so the midpoint of A and B is A or B (logged: X 1, Y 0.9999999999, Z f(1)).
+        let mut s = Solver::new(r("1"), r("200"));
+        assert_eq!(s.feed(r("0.718281828")), Step::Evaluate(r("200")));
+        assert_eq!(
+            s.feed(r("7.225973768E86")),
+            Step::Evaluate(r("0.9999999999"))
+        );
+        assert_eq!(
+            s.feed(r("0.718281828")),
+            Step::Done(Solution {
+                x: r("1"),
+                previous: r("0.9999999999"),
+                f: r("0.718281828"),
+                root: false,
+            })
+        );
+    }
+
+    #[test]
+    fn a_constant_gives_up_after_9_calls() {
+        let (xs, solution) = solve(|_| r("1"), "1", "2");
+        let want = [
+            "1",
+            "2",
+            "-99.0000001",
+            "-49.00000005",
+            "5001.00001",
+            "2501.000005",
+            "-249999.0007",
+            "-124999.0004",
+            "12500001.05",
+        ];
+        assert_eq!(xs, want.map(r));
+        assert_eq!(
+            solution,
+            Solution {
+                x: r("1"),
+                previous: r("-124999.0004"),
+                f: r("1"),
+                root: false,
             }
-        };
-        assert!(done.root);
-        assert!(solver.evaluations() > MAX_EVALUATIONS);
+        );
     }
 
     #[test]
-    fn a_smooth_nonzero_minimum_ends_in_error_8_by_itself() {
-        // sin x + 1.001 has minima of 0.001 at −π/2 + 2πk; the others are quadratics and
-        // a cosine. Each ends well under the cap, near the minimum, with no x repeated
-        // (the `solve` helper checks that).
-        let sine = |x: f64| x.sin() + 1.001;
-        for (a, b) in [(1.0, 2.0), (0.0, 1.0), (4.0, 5.0), (-3.0, 7.0)] {
-            let (s, n) = solve(sine, a, b);
-            assert!(!s.root, "{a} {b}");
-            assert!(n < 60, "{a} {b}: {n} evaluations");
-            assert!((s.f.to_f64() - 0.001).abs() < 1e-8, "{a} {b}: {s:?}");
-            let k = ((s.x.to_f64() + std::f64::consts::FRAC_PI_2) / std::f64::consts::TAU).round();
-            let at = std::f64::consts::TAU * k - std::f64::consts::FRAC_PI_2;
-            assert!(
-                (s.x.to_f64() - at).abs() < 1e-5 * at.abs().max(1.0),
-                "{a} {b}: {:?}",
-                s.x
+    fn a_root_found_at_a_call_ends_with_x_in_x_and_y() {
+        let zero = Solution::zero_at(r("2"));
+        let (_, found) = solve(square_minus_4, "2", "3");
+        assert_eq!(found, zero);
+        let (xs, found) = solve(square_minus_4, "3", "2");
+        assert_eq!((xs.len(), found), (2, zero));
+    }
+
+    #[test]
+    fn check_72_goes_through_the_same_nine_calls() {
+        let (xs, solution) = solve(square_minus_4, "1", "3");
+        let want = [
+            "1",
+            "3",
+            "1.750000001",
+            "1.947368421",
+            "2.003558719",
+            "1.999952593",
+            "1.999999958",
+            "2.000003513",
+            "2",
+        ];
+        assert_eq!(xs, want.map(r));
+        assert_eq!(solution, Solution::zero_at(r("2")));
+    }
+
+    #[test]
+    fn a_single_estimate_is_called_after_the_estimate_moved_by_1000_units() {
+        assert_eq!(Solver::new(r("1"), r("1")).pending(), r("1.000001"));
+        assert_eq!(
+            Solver::new(r("-0.25"), r("-0.25")).pending(),
+            r("-0.2500001")
+        );
+        assert_eq!(Solver::new(Real::ZERO, Real::ZERO).pending(), r("1E-7"));
+        let (xs, _) = solve(|x| x.minus(r("3")).value, "100", "100");
+        assert_eq!(xs[..2], [r("100.0001"), r("100")]);
+    }
+
+    #[test]
+    fn a_secant_toward_the_opposite_point_of_a_bracket() {
+        // Check 72 call 3: A = 3 (f 5), B = 1 (f -3).
+        let bracket = Bracket::new(pt("3", "5"), pt("1", "-3"), r("3"));
+        assert!(matches!(bracket, Bracket::Opposite { .. }));
+        assert_eq!(bracket.step().0, r("1.750000001"));
+    }
+
+    #[test]
+    fn the_guard_is_pulled_back_by_the_ratio_of_the_line_through_a_and_b() {
+        // (A, B, C, next x, stored f of C) from the firmware's registers.
+        let cases = [
+            // r between -1000 and -0.001: the plain secant (check 72 call 5).
+            (
+                "1.947368421",
+                "-0.207756233",
+                "1.750000001",
+                "-0.937499996",
+                "3",
+                "2.003558719",
+                "3.684210525",
+            ),
+            // r < -1000: the least step, w/1001 (check 72 call 8).
+            (
+                "1.999999958",
+                "-1.68E-7",
+                "1.999952593",
+                "-0.000189626",
+                "2.003558719",
+                "2.000003513",
+                "0.000168",
+            ),
+            // r >= 0: the line misses C (x² - 3x - 10, call 5).
+            (
+                "2.881355938",
+                "-10.34185577",
+                "1.428571436",
+                "-12.24489796",
+                "10",
+                "9.409586486",
+                "0.9353179691",
+            ),
+            // -0.001 < r < 0 (unverified): treated like r > 0 (e^x - 2 from -3, single estimate).
+            (
+                "-1.989109164",
+                "-1.863182747",
+                "-1.98933366",
+                "-1.863213459",
+                "11.63587889",
+                "11.61663635",
+                "0.00263508862",
+            ),
+        ];
+        for (ax, af, bx, bf, c, next, f) in cases {
+            let (a, b) = (pt(ax, af), pt(bx, bf));
+            assert_eq!(
+                pulled_back_f(a, b, r(c)).round(),
+                wide(r(f)),
+                "f of C for {next}"
             );
+            let bracket = Bracket::new(a, b, r(c));
+            assert!(matches!(bracket, Bracket::SameSide { .. }));
+            assert_eq!(bracket.step(), (r(next), Point { x: r(c), f: r(f) }));
         }
-        let (s, n) = solve(|x| x * x - 2.0 * x + 3.0, 0.0, 5.0);
-        assert!(!s.root && n < 60, "{s:?} after {n}");
-        assert!((s.x.to_f64() - 1.0).abs() < 1e-5, "{:?}", s.x);
-        let (s, n) = solve(|x| x.cos() + 1.5, 1.0, 2.0);
-        assert!(!s.root && n < 60, "{s:?} after {n}");
-        assert!((s.f.to_f64() - 0.5).abs() < 1e-9);
     }
 
     #[test]
-    fn constant_functions_end_the_search() {
-        let (s, n) = solve(|_| 7.0, 1.0, 2.0);
-        assert!(!s.root);
-        assert_eq!(s.f, r(7.0));
-        assert!(n <= 10, "{n} evaluations");
+    fn a_step_that_lands_on_a_or_on_the_partner_moves_one_unit() {
+        // A step of 9999999987.00000001 from 1E10 is cut to 10 digits first (x - 3, call 3).
+        let far = Bracket::new(pt("1E10", "9999999997"), pt("1", "-2"), r("1E10"));
+        assert_eq!(far.step().0, r("13"));
+        // The step is no step at all: one unit of the last digit towards B (e^x - 2 from 0
+        // and 100, call 4).
+        let a = Bracket::new(
+            pt("1E-7", "-0.9999999"),
+            pt("100", "2.688117142E43"),
+            r("0"),
+        );
+        assert_eq!(a.step().0, r("1.000000001E-7"));
+        // The step lands on B (x² - 2, call 9): one unit back towards A.
+        let b = Bracket::new(
+            pt("1.414213982", "1.187E-6"),
+            pt("1.414213562", "-1E-9"),
+            r("0"),
+        );
+        assert_eq!(b.step().0, r("1.414213563"));
     }
 
     #[test]
-    fn the_function_of_the_asymptote_example() {
-        // Owner's Handbook pp. 231-233.
-        let g = |x: f64| {
-            let a = x.abs();
-            3.0 + (-a / 10.0).exp() - 2.0 * (x * x * (-a).exp()).exp()
+    fn a_new_point_next_to_the_old_b_ends_the_search_with_the_smaller_f_in_x() {
+        let bracket = Bracket::new(
+            pt("1.414213982", "1.187E-6"),
+            pt("1.414213562", "-1E-9"),
+            r("0"),
+        );
+        let Phase::Finished(solution) = bracket.feed(r("2E-9")) else {
+            panic!("the search goes on");
         };
-        let (s, _) = solve(g, 10.0, moved_estimate(r(10.0)).to_f64());
-        assert!(!s.root);
-        assert!((s.f.to_f64() - 1.0).abs() < 1e-4, "{s:?}");
-        assert!(s.x > r(100.0));
-        let (s, _) = solve(g, 1.0, moved_estimate(r(1.0)).to_f64());
-        assert!(!s.root);
-        // The true minimum of |f| is 0.378427 at 2.0915; the Handbook's search stops
-        // earlier, at 2.1213 (0.3788).
-        assert!((s.x.to_f64() - 2.0915).abs() < 5e-4, "{:?}", s.x);
-        assert!((s.f.to_f64() - 0.378_427).abs() < 1e-5);
-        let (s, _) = solve(g, 1e-20, moved_estimate(r(1e-20)).to_f64());
-        assert!(!s.root);
-        assert_eq!(s.f, r(2.0));
+        assert_eq!(
+            solution,
+            Solution {
+                x: r("1.414213562"),
+                previous: r("1.414213563"),
+                f: r("-1E-9"),
+                root: true,
+            }
+        );
     }
 
     #[test]
-    fn x_stays_in_range() {
-        // f grows and shrinks without crossing zero: the steps head for the overflow.
-        let (s, _) = solve(|x| 1.0 + 1.0 / (1.0 + x * x), 1.0, 2.0);
-        assert!(!s.root);
-        let (s, _) = solve(|x| x.exp().min(1e99) + 1.0, 0.0, 1.0);
-        assert!(!s.root);
-        let (s, _) = solve(f64::exp, -1.0, 0.0);
-        assert!(!s.root || s.f.is_zero());
+    fn a_sign_change_next_to_the_partner_swaps_b_and_the_guard() {
+        // (x - 1)^5 from -4 and 6, call 5: f changes sign at 1.000000001, next to B at
+        // 1.000000002; B takes B's place and the old A becomes the guard.
+        let bracket = Bracket::new(
+            pt("0.995004997", "-3.109415556E-12"),
+            pt("1.000000002", "3.2E-44"),
+            r("-4"),
+        );
+        assert!(matches!(bracket, Bracket::Opposite { .. }));
+        let next = bracket.feed(r("1E-45"));
+        assert_eq!(
+            next,
+            Phase::Bracketed(Bracket::SameSide {
+                a: pt("1.000000001", "1E-45"),
+                b: pt("1.000000002", "3.2E-44"),
+                c: r("0.995004997"),
+            })
+        );
     }
 
     #[test]
-    fn the_cap_ends_a_search_that_never_settles() {
-        // |f| shrinks forever but never reaches zero or a minimum.
-        let (s, n) = solve(|x| 1.0 / x.abs().max(1e-300) + 1e-9 * x.sin(), 1.0, 2.0);
-        assert!(!s.root || n <= MAX_EVALUATIONS);
-        assert!(n <= MAX_EVALUATIONS);
+    fn two_numbers_are_adjacent_when_a_unit_of_the_last_digit_apart() {
+        assert!(adjacent(r("1.414213562"), r("1.414213563")));
+        assert!(adjacent(r("1.000000000"), r("0.9999999999")));
+        assert!(adjacent(r("5"), r("5")));
+        assert!(!adjacent(r("1.414213562"), r("1.414213564")));
+        assert!(!adjacent(r("1E-5"), r("-1E-5")));
+        assert_eq!(nudge(r("1"), true), r("0.999999999"));
+        assert_eq!(nudge(r("-1.5"), false), r("-1.499999999"));
+        assert_eq!(nudge(Real::ZERO, false), r("1E-99"));
+    }
+
+    #[test]
+    fn a_next_x_below_1e_99_is_zero() {
+        // 1/x from -1 and 2 runs into the pole, where the next x underflows to 0 (the run
+        // stops there: its function would fail).
+        let mut solver = Solver::new(r("-1"), r("2"));
+        let mut calls = 0;
+        loop {
+            let x = solver.pending();
+            if x.is_zero() {
+                break;
+            }
+            calls += 1;
+            let f = Real::ONE.divided_by(x).unwrap().value;
+            assert!(matches!(solver.feed(f), Step::Evaluate(_)), "call {calls}");
+        }
+        assert_eq!(calls, 447);
+    }
+
+    #[test]
+    fn the_emulators_guard_ends_a_search_that_does_not_end() {
+        let mut solver = Solver::new(r("1"), r("2"));
+        solver.feed(r("1"));
+        solver.feed(r("1"));
+        solver.evaluations = MAX_EVALUATIONS - 1;
+        // The least |f| is at B, the point of call 1 (x = 1, f = 1: a tie keeps B).
+        assert_eq!(
+            solver.feed(r("1")),
+            Step::Done(Solution {
+                x: r("1"),
+                previous: r("-99.0000001"),
+                f: r("1"),
+                root: false,
+            })
+        );
+        assert_eq!(solver.evaluations(), MAX_EVALUATIONS);
     }
 
     #[test]
     fn a_finished_solver_repeats_its_answer() {
-        let mut solver = Solver::new(r(1.0), r(2.0));
-        let first = solver.feed(Real::ZERO);
-        assert!(matches!(first, Step::Done(_)));
-        assert_eq!(solver.feed(r(5.0)), first);
+        let mut solver = Solver::new(r("2"), r("3"));
+        let done = solver.feed(Real::ZERO);
+        assert_eq!(done, Step::Done(Solution::zero_at(r("2"))));
+        assert_eq!(solver.feed(r("5")), done);
         assert_eq!(solver.evaluations(), 1);
-    }
-
-    #[test]
-    fn the_wide_bracket_of_two_signs_finds_a_root_near_zero() {
-        let (s, _) = solve(|x| x - 3e-40, -1e60, 1e60);
-        assert!(s.root);
-        assert_eq!(s.x, r(3e-40));
     }
 
     #[cfg(feature = "serde")]
     #[test]
-    fn a_solver_round_trips_and_rejects_impossible_states() {
-        // Still searching for a sign change: f stays positive.
-        let mut solver = Solver::new(r(1.0), r(2.0));
-        let f = |x: f64| x * x + 1.0;
-        for _ in 0..3 {
-            let x = solver.pending();
-            solver.feed(f_of(&f, x));
+    fn a_saved_solver_continues_exactly() {
+        // A search through every phase: the two estimates, a secant with no guard, a guard
+        // and a parabola (x² + 1 has no root), a bracket and its pulled-back steps.
+        for (f, first, second) in [
+            (square_minus_4 as fn(Real) -> Real, "1", "3"),
+            (|x: Real| x.times(x).value.plus(r("1")).value, "1", "2"),
+            (
+                |x: Real| x.times(x).value.times(x).value.minus(r("2")).value,
+                "1",
+                "5",
+            ),
+        ] {
+            let mut solver = Solver::new(r(first), r(second));
+            for _ in 0..40 {
+                let saved = serde_json::to_string(&solver).unwrap();
+                let mut loaded: Solver = serde_json::from_str(&saved).unwrap();
+                assert_eq!(loaded, solver, "{saved}");
+                let step = solver.feed(f(solver.pending()));
+                assert_eq!(loaded.feed(f(loaded.pending())), step);
+                if matches!(step, Step::Done(_)) {
+                    break;
+                }
+            }
         }
-        let json = serde_json::to_string(&solver).unwrap();
-        let back: Solver = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, solver);
-        assert!(json.contains("Search"), "{json}");
-        let too_many = json.replacen("\"evaluations\":3", "\"evaluations\":501", 1);
-        assert_ne!(too_many, json);
-        assert!(serde_json::from_str::<Solver>(&too_many).is_err());
-        // A bracket with both ends of one sign.
-        let mut s = Solver::new(r(0.0), r(10.0));
-        s.feed(r(-10.0));
-        s.feed(r(60.0));
-        let json = serde_json::to_string(&s).unwrap();
-        assert!(json.contains("Bracket"), "{json}");
-        assert!(serde_json::from_str::<Solver>(&json).is_ok());
-        // A bracket may have taken more evaluations than the cap; a search may not.
-        let late = json.replace("\"evaluations\":2", "\"evaluations\":900");
-        assert_ne!(late, json);
-        let back: Solver = serde_json::from_str(&late).unwrap();
-        assert_eq!(back.evaluations(), 900);
-        let flipped = json.replacen("\"negative\":true", "\"negative\":false", 1);
-        assert_ne!(flipped, json);
-        assert!(serde_json::from_str::<Solver>(&flipped).is_err());
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn a_solver_that_cannot_occur_does_not_load() {
+        let load = |json: &str| serde_json::from_str::<Solver>(json);
+        // Still looking for a sign change: f stays positive.
+        let mut seeking = Solver::new(r("1"), r("2"));
+        for _ in 0..3 {
+            let x = seeking.pending();
+            seeking.feed(x.times(x).value.plus(r("1")).value);
+        }
+        let json = serde_json::to_string(&seeking).unwrap();
+        assert!(json.contains("Seeking"), "{json}");
+        assert!(load(&json).is_ok());
+        let tampered = [
+            // The wrong number of calls for the phase, and too many for the guard.
+            json.replacen("\"evaluations\":3", "\"evaluations\":1", 1),
+            json.replacen("\"evaluations\":3", "\"evaluations\":100001", 1),
+            // A patience that does not exist.
+            json.replacen("\"patience\":\"Three\"", "\"patience\":\"Four\"", 1),
+            json.replacen("\"patience\":\"Three\"", "\"patience\":3", 1),
+            // A different sign of f at A.
+            json.replacen("\"f\":{\"negative\":false", "\"f\":{\"negative\":true", 1),
+        ];
+        for t in tampered {
+            assert_ne!(t, json);
+            assert!(load(&t).is_err(), "{t}");
+        }
+        // A bracket whose variant disagrees with the signs.
+        let mut bracketed = Solver::new(r("1"), r("3"));
+        bracketed.feed(r("-3"));
+        bracketed.feed(r("5"));
+        let json = serde_json::to_string(&bracketed).unwrap();
+        assert!(json.contains("Opposite"), "{json}");
+        assert!(load(&json).is_ok());
+        let same_side = json.replacen("Opposite", "SameSide", 1).replacen(
+            "}}}",
+            "},\"c\":{\"negative\":false,\"mantissa\":1000000000,\"exponent\":0}}}",
+            1,
+        );
+        assert!(load(&same_side).is_err(), "{same_side}");
+        // A search that is not started has made no call.
+        let fresh = serde_json::to_string(&Solver::new(r("1"), r("2"))).unwrap();
+        assert!(load(&fresh).is_ok());
+        assert!(load(&fresh.replacen("\"evaluations\":0", "\"evaluations\":4", 1)).is_err());
     }
 }

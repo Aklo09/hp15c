@@ -117,10 +117,10 @@ Each check has three parts:
 - **Question:** which x SOLVE leaves after Error 8 when no sample is better than another.
 - **Emulator before:** `Error 8`, `1.0000`, `1,118,482.000`, `1.0000`.
 - **Measured:** `Error 8`, `1.0000`, `-124,999.0004`, `1.0000`
-- **Outcome:** differs; not fixed. The emulator's SOLVE search is its own design, not HP's ([open-issues.md](open-issues.md)). X and Z match, but Y is `-124,999.0004`, where the emulator has `1,118,482.000`: after samples that all have the same value, the calculator's search steps differently.
+- **Outcome:** fixed (2026-12-17). The emulator's SOLVE search is the firmware's, worked out with the ROM in a simulator ("SOLVE" in [decisions.md](decisions.md)), and gives `Error 8`, `1.0000`, `-124,999.0004`, `1.0000` after the same 9 calls.
 
 #### 74. The sunrise polynomial
-The Advanced Functions Handbook, pp. 14–16. The emulator's search differs from the calculator's here.
+The Advanced Functions Handbook, pp. 14–16.
 1. Key in this program: `g P/R`, `f LBL A`, `RCL 4`, `×`, `RCL 3`, `+`, `×`, `RCL 2`, `+`, `×`, `RCL 1`, `+`, `×`, `RCL 0`, `+`, `g RTN`, then `g P/R` again.
 2. Store the five coefficients:
    - `4.2725 EEX CHS 8`, `STO 4`;
@@ -133,7 +133,7 @@ The Advanced Functions Handbook, pp. 14–16. The emulator's search differs from
 - **Question:** the Handbook shows the root `7.5137` in step 3, and in step 4 `Error 8`, then `278.4497`, `276.7942` and `7.8948`. The emulator finds 7.5137 in step 4 too.
 - **Emulator before:** step 3 `7.5137`, `7.5137`, `0.0000`; step 4 `7.5137`, `7.5137`, `0.0000`.
 - **Measured:** `7.5137`, `7.5137`, `0.0000`; step 4 (`Error 8`) `278.4497`, `276.7942`, `7.8948`
-- **Outcome:** differs; not fixed. The emulator's SOLVE search is its own design, not HP's ([open-issues.md](open-issues.md)). Step 3 matches. Step 4 gives `Error 8`, `278.4497`, `276.7942` and `7.8948`, as the Handbook shows; the emulator finds the root 7.5137.
+- **Outcome:** fixed (2026-12-17). Step 3 matched before. Step 4 now gives `Error 8`, `278.4497`, `276.7942` and `7.8948`, as the Handbook shows, because the emulator's SOLVE search is the firmware's ("SOLVE" in [decisions.md](decisions.md)).
 
 ## ∫
 
