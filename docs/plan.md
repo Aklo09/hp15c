@@ -175,7 +175,7 @@ Milestone 9 steps. `math/solve.rs` follows Appendix D and Kahan's article, so ro
    - **3d, rounding details:** the one-unit misses left by 3a and 3b, traced through the firmware's intermediate values. Done (2026-12-17): every logged x of 163 runs is reproduced digit for digit, and so is every ending; free runs from the estimates match the firmware.
 4. **Search:** replace the search in `math/solve.rs`, keeping how `exec.rs` drives it, with tests that replay the logs value by value. Done (2026-12-17): every logged run matches given the firmware's f values, and checks 73 and 74 match. A review found 8 of 480 random functions that still take another path (`docs/open-issues.md`).
    - **4b, the rest of the rules:** work out those 8 cases in the simulator and add them to the case library. Done (2026-12-18; oracle 1a6c84b and d5f8626): SOLVE stops only when the next step finds no new point, a step that lands on B and is moved back keeps B and makes the old A the guard, a parabola vertex on A falls back to the midpoint, and one unit below a power of ten is the unit of the smaller numbers (10 moves to 9.999999999). `math/solve.rs` follows them, and 1,439 of the 1,440 random runs match on the emulator itself; the one left differs through eˣ, not the search (`docs/open-issues.md`). The model matches all 179 library runs, the 480 review runs and 960 new random runs.
-5. **Hardware:** confirm a few logs on the real HP-15C, for example by halting in the function at each call.
+5. **Hardware:** confirm a few logs on the real HP-15C, for example by halting in the function at each call. Checks 100–105 are written in [checks-round5.md](checks-round5.md) (2026-12-18), to be run on the calculator.
 
 ## How each milestone is run
 
