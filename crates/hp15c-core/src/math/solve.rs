@@ -8,8 +8,8 @@
 //!
 //! The search is the HP-15C's own, as worked out from the original firmware run in a
 //! simulator (the HP-15C ROM in a simulator, 2026-12-17). Given the firmware's f values,
-//! it reproduces every x of 166 logged runs; on random functions it still differs in
-//! rare cases near a root, next to a pole and when f overflows (`docs/open-issues.md`).
+//! it reproduces every x of 179 logged runs, and a model of the same rules matches 1440
+//! random runs (`docs/open-issues.md` lists what is left).
 //! Complex mode searches the real axis the same way. The
 //! arithmetic is the firmware's (see [`wide`](super::wide)): a step is computed in 13
 //! digits, cut toward zero, and every number the firmware keeps (x, f, a step, a ratio) is
@@ -35,7 +35,7 @@
 //!   flat). A result equal to m (no progress) is replaced by the reflection of m about o.
 //! - *Parabola step*, when the guard exists and B has the smallest |f|: the vertex of the
 //!   parabola through A, B and C, or the midpoint of A and B if the parabola is degenerate
-//!   or its vertex is B. If the midpoint is A or B there is no new x and SOLVE gives up
+//!   or its vertex is A or B. If the midpoint is A or B there is no new x and SOLVE gives up
 //!   with Error 8.
 //! - *Patience:* a [`Patience`] starts at 3. After a secant step (not a parabola step) it
 //!   goes up by one if the new point has a smaller |f| than every earlier one or the
@@ -55,14 +55,23 @@
 //!   first replaced by −r (*unverified*: one logged call shows it, and no logged r lies
 //!   between −0.001 and −0.0039 otherwise). For r < −1000 r′ = −1000, which makes the least
 //!   step w/1001. Otherwise r′ = r.
-//! - A result equal to A moves one unit of the last digit towards P; one equal to P (when P
-//!   is B) one unit towards A. A result equal to C (when P is C) is evaluated.
+//! - A result equal to A moves one unit of the last digit towards P; if that is P there is
+//!   no new x. A result equal to P when P is B moves one unit towards A (if that is A there
+//!   is no new x) and is a *swap*. A result equal to C (when P is C) is evaluated again.
+//!   One unit towards zero from a power of ten is the unit of the smaller numbers (10 gives
+//!   9.999999999; seen in the firmware: the last step of the Owner's Handbook discontinuity,
+//!   pp. 227-229, goes from 10 to 9.999999999).
 //!
-//! The search ends when f is 0 (X = Y = x, Z = 0), or when the new point is one unit of
-//! the last digit away from a point of opposite sign that is the previous A (when f
-//! changed sign at the new point) or B (when f kept the sign of A and B had the opposite
-//! one). An adjacent C does not end it. X is the end of that pair with the smaller |f| (the
-//! new point on a tie), Y the other end and Z = f(X).
+//! The next state is A' = the new point, B' = the old A and C' = P with the f the step used
+//! for it (for P = B, its f). After a swap B' = P and C' = the old A, whatever f the new
+//! point has: the firmware sets these registers before it evaluates the point.
+//!
+//! The search ends when f is 0 (X = Y = x, Z = 0), or when the next step has no new x. An
+//! adjacent partner alone does not end it: a step that rounds onto an adjacent guard C
+//! evaluates C again, and the search ends only then. X is the end of the pair (A and its
+//! partner) with the smaller |f| (A on a tie), Y the other end and Z = f(X); the f of C is
+//! the one the firmware last stored for C in SOLVE's hidden registers, not a fresh
+//! pulled-back one.
 //!
 //! **Error 8** (no root): X = B, Z = f(B), and Y is C when the patience ran out and the new
 //! point when a parabola step failed.
@@ -79,9 +88,10 @@ use crate::number::Real;
 
 /// The most calls of the function the emulator allows one search. Past it the search ends
 /// with no root (Error 8), with X the end with the smaller |f| of the newest point and its
-/// partner (in a `SameSide` bracket the partner's f is a stand-in, not a sample). This
-/// is a guard of the emulator, not firmware behavior: no logged firmware run needed more
-/// than 477, and the search ends by itself in every one of them.
+/// partner (in a `SameSide` bracket the partner's f is the f the firmware last stored for
+/// C in SOLVE's hidden registers). This is a guard of the emulator, not firmware behavior:
+/// no logged firmware run needed more than 477, and the search ends by itself in every one
+/// of them.
 pub const MAX_EVALUATIONS: u32 = 100_000;
 
 /// What a finished search found.
@@ -161,8 +171,8 @@ pub enum Step {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 struct Point {
     x: Real,
-    /// f(x), except for the partner of a pulled-back step and the B that follows it, where
-    /// it is the stored f the step used.
+    /// f(x), except for a guard C kept through a pulled-back step, where it is the stored
+    /// f the step used.
     f: Real,
 }
 
@@ -288,21 +298,35 @@ impl Seeking {
 /// The search once f has changed sign (or is 0 at a point that ends it).
 ///
 /// A is the newest point and f(A) is not 0. The variant says which point is A's partner of
-/// opposite sign, so the step never has to ask.
+/// opposite sign, so the step never has to ask. The state always has a next x: a bracket
+/// whose step finds none is a finished search (see [`Bracket::into_phase`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 enum Bracket {
     /// B has the sign opposite to A's (or is 0) and is the partner.
     Opposite { a: Point, b: Point },
-    /// A and B have the same sign. The partner is the older point at `c`, whose f the step
-    /// derives from A and B.
-    SameSide { a: Point, b: Point, c: Real },
+    /// A and B have the same sign. The partner is the older point C, whose f is the one
+    /// the hidden registers hold: its f when it was last evaluated, or the stored f′ of the step
+    /// that left it the guard.
+    SameSide { a: Point, b: Point, c: Point },
+}
+
+/// The step of a [`Bracket`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Move {
+    /// The x of the next call, or `None` when the step finds no new point.
+    x: Option<Real>,
+    /// The partner with the stored f the step used for it.
+    partner: Point,
+    /// The step landed on B and was moved back towards A: B stays B and the old A
+    /// becomes the guard.
+    swap: bool,
 }
 
 impl Bracket {
-    /// A at the new point `a` and the older `b`, with `c` the x of the point that the
-    /// previous A and B leave on the other side. The variant follows the signs.
-    fn new(a: Point, b: Point, c: Real) -> Bracket {
+    /// A at the new point `a`, the older `b`, and `c` the point that the previous A and
+    /// B leave on the other side. The variant follows the signs.
+    fn new(a: Point, b: Point, c: Point) -> Bracket {
         if same_side(a.f, b.f) {
             Bracket::SameSide { a, b, c }
         } else {
@@ -315,10 +339,18 @@ impl Bracket {
     fn first(n: Point, best: Point) -> Phase {
         if n.f.is_zero() {
             Phase::Finished(Solution::zero_at(n.x))
-        } else if adjacent(n.x, best.x) {
-            Phase::Finished(Solution::pair(n, best))
         } else {
-            Phase::Bracketed(Bracket::Opposite { a: n, b: best })
+            Bracket::Opposite { a: n, b: best }.into_phase()
+        }
+    }
+
+    /// The search in this state: a bracket, or finished when the step finds no new x,
+    /// with the pair of A and its partner.
+    fn into_phase(self) -> Phase {
+        if self.step().x.is_some() {
+            Phase::Bracketed(self)
+        } else {
+            Phase::Finished(Solution::pair(self.a(), self.partner()))
         }
     }
 
@@ -328,13 +360,28 @@ impl Bracket {
         }
     }
 
-    /// The x of the next call, and the partner with the stored f the step used for it.
-    fn step(&self) -> (Real, Point) {
+    /// The partner of A as the state holds it.
+    fn partner(&self) -> Point {
+        match *self {
+            Bracket::Opposite { b, .. } => b,
+            Bracket::SameSide { c, .. } => c,
+        }
+    }
+
+    /// The next step: where to evaluate, and the partner with the stored f it used.
+    fn step(&self) -> Move {
         let (a, partner, f_used) = match *self {
             Bracket::Opposite { a, b } => (a, b, wide(b.f)),
             Bracket::SameSide { a, b, c } => {
-                let f = pulled_back_f(a, b, c);
-                (a, Point { x: c, f: stored(f) }, f)
+                let f = pulled_back_f(a, b, c.x);
+                (
+                    a,
+                    Point {
+                        x: c.x,
+                        f: stored(f),
+                    },
+                    f,
+                )
             }
         };
         let w = diff(wide(partner.x), wide(a.x));
@@ -342,40 +389,37 @@ impl Bracket {
         let ratio = div13(f_used, wide(a.f)).or_invariant(Wide::ZERO);
         let divisor = add13(add13(Wide::ONE, ratio.negated()), BIAS);
         let step = div13(w, divisor).or_invariant(Wide::ZERO).round();
-        let x = stored(add13(wide(a.x), step));
-        let x = if x == a.x {
-            nudge(a.x, w.is_negative())
-        } else if x == partner.x && matches!(self, Bracket::Opposite { .. }) {
-            nudge(partner.x, !w.is_negative())
+        let raw = stored(add13(wide(a.x), step));
+        let (x, swap) = if raw == a.x {
+            let x = nudge(a.x, w.is_negative());
+            ((x != partner.x).then_some(x), false)
+        } else if raw == partner.x && matches!(self, Bracket::Opposite { .. }) {
+            let x = nudge(partner.x, !w.is_negative());
+            ((x != a.x).then_some(x), true)
         } else {
-            x
+            (Some(raw), false)
         };
-        (x, partner)
+        Move { x, partner, swap }
     }
 
-    /// The state after f at the x of [`Bracket::step`] is `f`.
+    /// The state after f at the x of [`Bracket::step`] is `f`. The firmware sets the
+    /// registers before it evaluates the new point, so f takes part only in the end test.
     fn feed(self, f: Real) -> Phase {
         let a = self.a();
-        let (x, partner) = self.step();
-        let n = Point { x, f };
+        let step = self.step();
+        let n = Point {
+            x: step.x.unwrap_or(a.x),
+            f,
+        };
         if n.f.is_zero() {
             return Phase::Finished(Solution::zero_at(n.x));
         }
-        let changed = !same_side(n.f, a.f);
-        if changed && adjacent(n.x, a.x) {
-            return Phase::Finished(Solution::pair(n, a));
-        }
-        if !changed && matches!(self, Bracket::Opposite { .. }) && adjacent(n.x, partner.x) {
-            return Phase::Finished(Solution::pair(n, partner));
-        }
-        // When f changes sign next to the partner (but not at it: a guard that is
-        // evaluated again is a new A with the old A as B), the partner takes B's place,
-        // and A becomes the guard: the registers hold them that way.
-        if changed && n.x != partner.x && adjacent(n.x, partner.x) {
-            Phase::Bracketed(Bracket::new(n, partner, a.x))
+        if step.swap {
+            Bracket::new(n, step.partner, a)
         } else {
-            Phase::Bracketed(Bracket::new(n, a, partner.x))
+            Bracket::new(n, a, step.partner)
         }
+        .into_phase()
     }
 }
 
@@ -431,7 +475,7 @@ impl Phase {
         match self {
             Phase::First { at, .. } | Phase::Second { at, .. } => *at,
             Phase::Seeking(s) => s.plan().at().unwrap_or(s.a.x),
-            Phase::Bracketed(b) => b.step().0,
+            Phase::Bracketed(b) => b.step().x.unwrap_or(b.a().x),
             Phase::Finished(solution) => solution.x,
         }
     }
@@ -442,7 +486,8 @@ impl Phase {
 /// With the `serde` feature, deserializing fails on a state that cannot occur: the wrong
 /// number of calls for the phase, more than [`MAX_EVALUATIONS`], an f of 0 or of
 /// different signs where the search keeps only one sign, a bracket whose variant
-/// disagrees with the signs of its f, or a search whose next step has no x.
+/// disagrees with the signs of its f, a `SameSide` guard whose stored f has the sign of
+/// A's, or a search (before or after the sign change) whose next step has no x.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "SolverRepr"))]
@@ -479,7 +524,14 @@ impl TryFrom<SolverRepr> for Solver {
                     Bracket::Opposite { a, b } => (a, b, false),
                     Bracket::SameSide { a, b, .. } => (a, b, true),
                 };
-                v.evaluations >= 2 && nonzero(a) && same_side(a.f, b_point.f) == same
+                v.evaluations >= 2
+                    && nonzero(a)
+                    && same_side(a.f, b_point.f) == same
+                    && match b {
+                        Bracket::SameSide { c, .. } => !same_side(c.f, a.f),
+                        Bracket::Opposite { .. } => true,
+                    }
+                    && b.step().x.is_some()
             }
             Phase::Finished(_) => v.evaluations >= 1,
         };
@@ -542,7 +594,7 @@ impl Solver {
         if self.evaluations >= MAX_EVALUATIONS {
             let pair = match next {
                 Phase::Seeking(s) => Some((s.a, s.b)),
-                Phase::Bracketed(b) => Some((b.a(), b.step().1)),
+                Phase::Bracketed(b) => Some((b.a(), b.partner())),
                 _ => None,
             };
             if let Some((newest, other)) = pair {
@@ -608,21 +660,14 @@ fn same_side(f: Real, g: Real) -> bool {
     !f.is_zero() && !g.is_zero() && f.is_negative() == g.is_negative()
 }
 
-/// The two numbers are at most a unit of the last digit of the larger apart.
-fn adjacent(x: Real, y: Real) -> bool {
-    let larger = if x.abs() >= y.abs() { x } else { y };
-    diff_exact(x, y).at_most(wide(larger).unit_in_last_place())
-}
-
-/// |x − y|, exactly.
-fn diff_exact(x: Real, y: Real) -> Wide {
-    wide(x).minus_exact(wide(y)).abs()
-}
-
-/// `x` one unit of its last digit up or down (1E−99 from 0).
+/// The 10-digit number next to `x`, one unit of its last digit up or down (1E−99 from 0).
+/// Towards zero from a power of ten the unit is the one of the smaller numbers: below 10
+/// comes 9.999999999, not 9.99999999.
 fn nudge(x: Real, down: bool) -> Real {
     let unit = if x.is_zero() {
         Wide::literal(1, -99)
+    } else if x.mantissa() == 1_000_000_000 && x.is_negative() != down {
+        Wide::from_parts(false, 1, wide(x).leading_exp() - 10)
     } else {
         wide(x).unit_in_last_place()
     };
@@ -676,10 +721,11 @@ fn secant(a: Point, b: Point) -> Real {
 
 /// The next x of a search with a guard `c` when `b` has the smallest |f|: the vertex of the
 /// parabola through `a`, `b` and `c`, or the midpoint of `a` and `b` when the parabola is
-/// degenerate or its vertex is `b`. `None` when the midpoint is `a` or `b`.
+/// degenerate or its vertex is `a` or `b`. `None` when the midpoint is `a` or `b`.
 fn vertex(a: Point, b: Point, c: Point) -> Option<Real> {
     if let Some(x) = parabola_vertex(a, b, c)
         && x != b.x
+        && x != a.x
     {
         return Some(x);
     }
@@ -791,6 +837,14 @@ mod tests {
 
     fn pt(x: &str, f: &str) -> Point {
         Point { x: r(x), f: r(f) }
+    }
+
+    /// A guard at `x` whose f the step under test does not read.
+    fn at(x: &str) -> Point {
+        Point {
+            x: r(x),
+            f: Real::ZERO,
+        }
     }
 
     /// The x² − 4 of check 72, exactly.
@@ -964,9 +1018,9 @@ mod tests {
     #[test]
     fn a_secant_toward_the_opposite_point_of_a_bracket() {
         // Check 72 call 3: A = 3 (f 5), B = 1 (f -3).
-        let bracket = Bracket::new(pt("3", "5"), pt("1", "-3"), r("3"));
+        let bracket = Bracket::new(pt("3", "5"), pt("1", "-3"), at("3"));
         assert!(matches!(bracket, Bracket::Opposite { .. }));
-        assert_eq!(bracket.step().0, r("1.750000001"));
+        assert_eq!(bracket.step().x, Some(r("1.750000001")));
     }
 
     #[test]
@@ -1021,32 +1075,41 @@ mod tests {
                 wide(r(f)),
                 "f of C for {next}"
             );
-            let bracket = Bracket::new(a, b, r(c));
+            let bracket = Bracket::new(a, b, at(c));
             assert!(matches!(bracket, Bracket::SameSide { .. }));
-            assert_eq!(bracket.step(), (r(next), Point { x: r(c), f: r(f) }));
+            assert_eq!(
+                bracket.step(),
+                Move {
+                    x: Some(r(next)),
+                    partner: Point { x: r(c), f: r(f) },
+                    swap: false
+                }
+            );
         }
     }
 
     #[test]
     fn a_step_that_lands_on_a_or_on_the_partner_moves_one_unit() {
         // A step of 9999999987.00000001 from 1E10 is cut to 10 digits first (x - 3, call 3).
-        let far = Bracket::new(pt("1E10", "9999999997"), pt("1", "-2"), r("1E10"));
-        assert_eq!(far.step().0, r("13"));
+        let far = Bracket::new(pt("1E10", "9999999997"), pt("1", "-2"), at("1E10"));
+        assert_eq!(far.step().x, Some(r("13")));
         // The step is no step at all: one unit of the last digit towards B (e^x - 2 from 0
         // and 100, call 4).
         let a = Bracket::new(
             pt("1E-7", "-0.9999999"),
             pt("100", "2.688117142E43"),
-            r("0"),
+            at("0"),
         );
-        assert_eq!(a.step().0, r("1.000000001E-7"));
+        assert_eq!(a.step().x, Some(r("1.000000001E-7")));
         // The step lands on B (x² - 2, call 9): one unit back towards A.
         let b = Bracket::new(
             pt("1.414213982", "1.187E-6"),
             pt("1.414213562", "-1E-9"),
-            r("0"),
+            at("0"),
         );
-        assert_eq!(b.step().0, r("1.414213563"));
+        let step = b.step();
+        assert_eq!(step.x, Some(r("1.414213563")));
+        assert!(step.swap);
     }
 
     #[test]
@@ -1054,7 +1117,7 @@ mod tests {
         let bracket = Bracket::new(
             pt("1.414213982", "1.187E-6"),
             pt("1.414213562", "-1E-9"),
-            r("0"),
+            at("0"),
         );
         let Phase::Finished(solution) = bracket.feed(r("2E-9")) else {
             panic!("the search goes on");
@@ -1071,13 +1134,13 @@ mod tests {
     }
 
     #[test]
-    fn a_sign_change_next_to_the_partner_swaps_b_and_the_guard() {
-        // (x - 1)^5 from -4 and 6, call 5: f changes sign at 1.000000001, next to B at
-        // 1.000000002; B takes B's place and the old A becomes the guard.
+    fn a_step_onto_b_swaps_b_and_the_guard() {
+        // (x - 1)^5 from -4 and 6, call 5: the step lands on B at 1.000000002 and goes one
+        // unit back to 1.000000001; B stays B and the old A becomes the guard.
         let bracket = Bracket::new(
             pt("0.995004997", "-3.109415556E-12"),
             pt("1.000000002", "3.2E-44"),
-            r("-4"),
+            at("-4"),
         );
         assert!(matches!(bracket, Bracket::Opposite { .. }));
         let next = bracket.feed(r("1E-45"));
@@ -1086,21 +1149,52 @@ mod tests {
             Phase::Bracketed(Bracket::SameSide {
                 a: pt("1.000000001", "1E-45"),
                 b: pt("1.000000002", "3.2E-44"),
-                c: r("0.995004997"),
+                c: pt("0.995004997", "-3.109415556E-12"),
             })
         );
     }
 
     #[test]
-    fn two_numbers_are_adjacent_when_a_unit_of_the_last_digit_apart() {
-        assert!(adjacent(r("1.414213562"), r("1.414213563")));
-        assert!(adjacent(r("1.000000000"), r("0.9999999999")));
-        assert!(adjacent(r("5"), r("5")));
-        assert!(!adjacent(r("1.414213562"), r("1.414213564")));
-        assert!(!adjacent(r("1E-5"), r("-1E-5")));
-        assert_eq!(nudge(r("1"), true), r("0.999999999"));
+    fn a_nudge_moves_one_unit_of_the_last_digit() {
+        assert_eq!(nudge(r("1.5"), true), r("1.499999999"));
         assert_eq!(nudge(r("-1.5"), false), r("-1.499999999"));
         assert_eq!(nudge(Real::ZERO, false), r("1E-99"));
+        // Towards zero across a power of ten the neighbour has the smaller unit.
+        assert_eq!(nudge(r("1"), true), r("0.9999999999"));
+        assert_eq!(nudge(r("10"), true), r("9.999999999"));
+        assert_eq!(nudge(r("-10"), false), r("-9.999999999"));
+        assert_eq!(nudge(r("9.999999999"), false), r("10"));
+        assert_eq!(nudge(r("10"), false), r("10.00000001"));
+    }
+
+    #[test]
+    fn a_swap_happens_whatever_the_sign_of_the_new_f() {
+        let bracket = Bracket::new(
+            pt("1.414213982", "1.187E-6"),
+            pt("1.414213562", "-1E-9"),
+            at("0"),
+        );
+        // The step lands on B and goes back to 1.414213563. Its f has the sign of B, not
+        // of A, yet B stays B and the old A becomes the guard.
+        let Phase::Bracketed(next) = bracket.feed(r("-5E-10")) else {
+            panic!("the search ends");
+        };
+        assert_eq!(
+            next,
+            Bracket::SameSide {
+                a: pt("1.414213563", "-5E-10"),
+                b: pt("1.414213562", "-1E-9"),
+                c: pt("1.414213982", "1.187E-6"),
+            }
+        );
+    }
+
+    #[test]
+    fn a_parabola_vertex_on_a_falls_back_to_the_midpoint() {
+        // The parabola through (1, 1), (2, 0), (3, 1) has its vertex at A = 2.
+        let (a, b, c) = (pt("2", "0"), pt("1", "1"), pt("3", "1"));
+        assert_eq!(parabola_vertex(a, b, c), Some(r("2")));
+        assert_eq!(vertex(a, b, c), Some(r("1.5")));
     }
 
     #[test]
@@ -1204,19 +1298,43 @@ mod tests {
             assert_ne!(t, json);
             assert!(load(&t).is_err(), "{t}");
         }
-        // A bracket whose variant disagrees with the signs.
-        let mut bracketed = Solver::new(r("1"), r("3"));
-        bracketed.feed(r("-3"));
-        bracketed.feed(r("5"));
-        let json = serde_json::to_string(&bracketed).unwrap();
-        assert!(json.contains("Opposite"), "{json}");
-        assert!(load(&json).is_ok());
-        let same_side = json.replacen("Opposite", "SameSide", 1).replacen(
-            "}}}",
-            "},\"c\":{\"negative\":false,\"mantissa\":1000000000,\"exponent\":0}}}",
-            1,
-        );
-        assert!(load(&same_side).is_err(), "{same_side}");
+        // Brackets built directly: each valid one loads, and the variants of it that cannot
+        // occur do not.
+        let bracket = |bracket| {
+            serde_json::to_string(&Solver {
+                evaluations: 5,
+                phase: Phase::Bracketed(bracket),
+            })
+            .unwrap()
+        };
+        // A bracket with a next x loads.
+        let valid = bracket(Bracket::Opposite {
+            a: pt("1.414213562", "-1E-9"),
+            b: pt("1.414213982", "2E-9"),
+        });
+        assert!(load(&valid).is_ok(), "{valid}");
+        // The next step has no x: A and B are adjacent, and the step rounds onto them.
+        let stuck = bracket(Bracket::Opposite {
+            a: pt("1.414213562", "-1E-9"),
+            b: pt("1.414213563", "2E-9"),
+        });
+        assert!(load(&stuck).is_err(), "{stuck}");
+        // A SameSide bracket: A and B have one sign, and the guard C the other.
+        let same_side = |b_f, c_f| {
+            bracket(Bracket::SameSide {
+                a: pt("3", "5"),
+                b: pt("2", b_f),
+                c: pt("1", c_f),
+            })
+        };
+        let valid = same_side("3", "-1");
+        assert!(load(&valid).is_ok(), "{valid}");
+        // The variant disagrees with the signs of A and B.
+        let wrong_variant = same_side("-3", "-1");
+        assert!(load(&wrong_variant).is_err(), "{wrong_variant}");
+        // The guard's stored f has the sign of A's.
+        let wrong_guard = same_side("3", "1");
+        assert!(load(&wrong_guard).is_err(), "{wrong_guard}");
         // A search that is not started has made no call.
         let fresh = serde_json::to_string(&Solver::new(r("1"), r("2"))).unwrap();
         assert!(load(&fresh).is_ok());
