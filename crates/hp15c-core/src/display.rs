@@ -189,6 +189,10 @@ pub(crate) fn format_real(x: Real, notation: Notation) -> String {
     }
 }
 
+/// The mantissa digits that fit beside an exponent: 10 digit cells less three for the
+/// exponent's sign and two digits.
+const EXPONENT_MANTISSA_DIGITS: usize = 7;
+
 fn sign(x: Real) -> &'static str {
     if x.is_negative() { "-" } else { "" }
 }
@@ -308,7 +312,11 @@ fn mantissa_text(q: u64, width: usize) -> String {
 fn unrounded_text(x: Real) -> String {
     let digits = x.digits();
     let head: String = digits.chars().take(1).collect();
-    let tail: String = digits.chars().skip(1).take(6).collect();
+    let tail: String = digits
+        .chars()
+        .take(EXPONENT_MANTISSA_DIGITS)
+        .skip(1)
+        .collect();
     with_exponent(
         &format!("{}{}.{}", sign(x), head, tail),
         &exponent_text(i32::from(x.exponent())),
@@ -321,12 +329,16 @@ fn sci(x: Real, digit: Digit) -> String {
         return unrounded_text(x);
     };
     let digits = mantissa_text(if x.is_zero() { 0 } else { q }, n + 1);
-    // Only six decimals fit beside the exponent.
-    let shown: String = digits.chars().take(n.min(6) + 1).collect();
+    let shown: String = digits.chars().take(EXPONENT_MANTISSA_DIGITS).collect();
     let (head, tail) = shown.split_at(1);
     with_exponent(&format!("{}{}.{}", sign(x), head, tail), &exponent_text(e))
 }
 
+/// ENG format: `x` rounded to `n + 1` significant digits, with one to three integer digits.
+///
+/// Only [`EXPONENT_MANTISSA_DIGITS`] mantissa digits fit beside the exponent, integer
+/// digits included. The rest are cut after the rounding, not rounded again: 12.3456789 in
+/// ENG 7 rounds to 12.345679 and shows `12.34567 00`, as the HP-15C ROM does.
 fn eng(x: Real, digit: Digit) -> String {
     let n = usize::from(digit.get());
     let Some((q, e)) = x.round_sig(u32::from(digit.get()) + 1) else {
@@ -336,7 +348,11 @@ fn eng(x: Real, digit: Digit) -> String {
     let int_len = usize::try_from(e - eng_exp + 1).or_invariant(1);
     let digits = mantissa_text(if x.is_zero() { 0 } else { q }, (n + 1).max(int_len));
     let int_part: String = digits.chars().take(int_len).collect();
-    let frac_part: String = digits.chars().skip(int_len).take(6).collect();
+    let frac_part: String = digits
+        .chars()
+        .take(EXPONENT_MANTISSA_DIGITS)
+        .skip(int_len)
+        .collect();
     with_exponent(
         &format!("{}{}.{}", sign(x), int_part, frac_part),
         &exponent_text(eng_exp),
@@ -407,6 +423,58 @@ mod tests {
         let e2 = Notation::Eng(Digit::D2);
         assert_eq!(format_real(r(false, 12345, 0), e2), "12.3     03");
         assert_eq!(format_real(r(false, 12345, -8), e2), "123.    -06");
+    }
+
+    /// Issue 51. The texts are what the HP-15C ROM shows.
+    #[test]
+    fn eng_shows_at_most_seven_mantissa_digits() {
+        let r = |neg, m, e| Real::from_scaled(neg, m, e);
+        let eng = |x, n| format_real(x, Notation::Eng(n));
+        assert_eq!(eng(r(false, 123_456_789, -9), Digit::D9), "123.4567-03");
+        assert_eq!(eng(r(true, 123_456_789, -9), Digit::D9), "-123.4567-03");
+        assert_eq!(eng(r(false, 123_456_789, -8), Digit::D9), "1.234567 00");
+        // Cut after rounding to n + 1 digits, not rounded to seven.
+        assert_eq!(eng(r(false, 123_456_789, -7), Digit::D7), "12.34567 00");
+        assert_eq!(eng(r(false, 123_456_789, -7), Digit::D6), "12.34568 00");
+        // A rounding carry that adds an integer digit.
+        assert_eq!(eng(r(false, 9_999_999_999, -9), Digit::D8), "10.00000 00");
+    }
+
+    /// Issue 51: the mantissa digits, the spaces and the whole exponent fill the 10 cells
+    /// beside the sign, for every digit count, integer width and sign.
+    #[test]
+    fn eng_always_fills_ten_cells_and_keeps_the_exponent() {
+        let digits = (0..=9).map(|n| Digit::try_from(n).unwrap());
+        for n in digits {
+            for mantissa in [1_000_000_000, 1_234_567_891, 9_999_999_999] {
+                for e in -99..=98 {
+                    for negative in [false, true] {
+                        let x = Real::from_scaled(negative, mantissa, e - 9);
+                        let (_, shown_e) = x.round_sig(u32::from(n.get()) + 1).unwrap();
+                        let exponent = exponent_text(3 * shown_e.div_euclid(3));
+                        for radix in [RadixMark::Point, RadixMark::Comma] {
+                            let text = radix.apply(format_real(x, Notation::Eng(n)));
+                            let unsigned = text.strip_prefix('-').unwrap_or(&text);
+                            let cells = unsigned.chars().filter(|c| !matches!(c, '.' | ','));
+                            assert_eq!(cells.count(), 10, "ENG {n:?} of {x:?}: {text}");
+                            assert_eq!(text.starts_with('-'), negative, "{text}");
+                            assert!(text.ends_with(&exponent), "ENG {n:?} of {x:?}: {text}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Issue 51: RND keeps the digits that ENG has no room to show.
+    #[test]
+    fn rnd_in_eng_keeps_the_digits_the_display_cuts() {
+        let x = Real::from_scaled(false, 123_456_789, -9);
+        assert_eq!(round_to_notation(x, Notation::Eng(Digit::D9)), x);
+        assert_eq!(
+            round_to_notation(x, Notation::Eng(Digit::D7)),
+            Real::from_scaled(false, 12_345_679, -8)
+        );
     }
 
     #[test]
