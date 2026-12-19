@@ -8,6 +8,8 @@
 //! The property that a keyboard error changes nothing needs the private stack-lift flag
 //! and is a unit test in `src/lib.rs` (`a_keyboard_error_changes_nothing`).
 
+mod common;
+
 use hp15c_core::math::linalg::Accumulator;
 use hp15c_core::{Arith, Real};
 
@@ -129,6 +131,7 @@ fn exact_sums_agree() {
 #[cfg(feature = "serde")]
 mod reload {
     use super::Xorshift;
+    use crate::common::Numbers;
     use hp15c_core::{Calculator, Key, MatrixName, RunState};
 
     /// Saves `calc`, loads it again and requires an equal state. Returns the saved text.

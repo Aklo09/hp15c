@@ -140,7 +140,7 @@ pub use op::{
 };
 pub use pending::Pending;
 pub use program_text::{ProgramTextError, ProgramTextErrorKind};
-pub use stack::ImaginaryStack;
+pub use stack::{ImaginaryStack, StackRegister};
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -824,15 +824,15 @@ impl Calculator {
     /// # Examples
     ///
     /// ```
-    /// use hp15c_core::{Calculator, MatrixName, Real, Value};
+    /// use hp15c_core::{Calculator, MatrixName, Real, StackRegister, Value};
     ///
     /// let mut calc = Calculator::new();
     /// // 1234.5678 ENTER 2 leaves 1234.5678 in Y.
     /// calc.press_keys("1 2 3 4 . 5 6 7 8 ENTER 2").unwrap();
-    /// assert_eq!(calc.format(calc.y_value()), "1,234.5678");
+    /// assert_eq!(calc.format(calc.stack(StackRegister::Y)), "1,234.5678");
     /// // In SCI 2 (f 8 2) the same value shows in scientific form.
     /// calc.press_keys("f 8 2").unwrap();
-    /// assert_eq!(calc.format(calc.y_value()), "1.23     03");
+    /// assert_eq!(calc.format(calc.stack(StackRegister::Y)), "1.23     03");
     /// // Any number, such as an element of a matrix, and a descriptor.
     /// assert_eq!(calc.format(Value::Number(Real::from_scaled(false, 25, -2))), "2.50    -01");
     /// assert_eq!(calc.format(Value::Matrix(MatrixName::B)), "b     0  0");
@@ -938,8 +938,7 @@ impl Calculator {
     }
 
     /// All 10 digits of X, for example `6666666667`. Holding f CLEAR PREFIX shows this
-    /// on the real calculator. If X holds a matrix descriptor this is `"0000000000"`,
-    /// like [`Calculator::x`].
+    /// on the real calculator. If X holds a matrix descriptor this is `"0000000000"`.
     pub fn mantissa_digits(&self) -> String {
         self.counting(|c| c.mantissa_digits_impl())
     }
@@ -948,70 +947,30 @@ impl Calculator {
         self.stack.x().digits()
     }
 
-    /// Register X as a number. If X holds a matrix descriptor this is zero; use
-    /// [`Calculator::x_value`] to tell the two apart.
-    pub fn x(&self) -> Real {
-        self.stack.x()
-    }
-
-    /// Register Y as a number, or zero if it holds a matrix descriptor.
-    pub fn y(&self) -> Real {
-        self.stack.y()
-    }
-
-    /// Register Z as a number, or zero if it holds a matrix descriptor.
-    pub fn z(&self) -> Real {
-        self.stack.z()
-    }
-
-    /// Register T as a number, or zero if it holds a matrix descriptor.
-    pub fn t(&self) -> Real {
-        self.stack.t()
-    }
-
-    /// The LASTx register as a number, or zero if it holds a matrix descriptor.
-    pub fn last_x(&self) -> Real {
-        self.stack.last_x()
-    }
-
-    /// Register X, a number or a matrix descriptor.
+    /// A stack register, a number or a matrix descriptor.
     ///
     /// # Examples
     ///
     /// ```
-    /// use hp15c_core::{Calculator, MatrixName, Value};
+    /// use hp15c_core::{Calculator, MatrixName, StackRegister, Value};
     ///
     /// let mut calc = Calculator::new();
     /// // 2 ENTER 3 f DIM A makes A a 2 × 3 matrix; RCL MATRIX A puts its descriptor in X.
     /// calc.press_keys("2 ENTER 3 f SIN sqrt RCL CHS sqrt").unwrap();
-    /// assert_eq!(calc.x_value(), Value::Matrix(MatrixName::A));
-    /// assert_eq!(calc.y().to_f64(), 3.0);
+    /// let x = calc.stack(StackRegister::X);
+    /// assert_eq!(x, Value::Matrix(MatrixName::A));
+    /// assert_eq!(x.as_number(), None);
+    /// assert_eq!(calc.stack(StackRegister::Y).as_number().unwrap().to_f64(), 3.0);
     /// assert_eq!(calc.display().text, "A     2  3");
-    /// // The plain accessor gives zero for a descriptor.
-    /// assert_eq!(calc.x().to_f64(), 0.0);
     /// ```
-    pub fn x_value(&self) -> Value {
-        self.stack.x_value()
-    }
-
-    /// Register Y, a number or a matrix descriptor.
-    pub fn y_value(&self) -> Value {
-        self.stack.y_value()
-    }
-
-    /// Register Z, a number or a matrix descriptor.
-    pub fn z_value(&self) -> Value {
-        self.stack.z_value()
-    }
-
-    /// Register T, a number or a matrix descriptor.
-    pub fn t_value(&self) -> Value {
-        self.stack.t_value()
-    }
-
-    /// The LASTx register, a number or a matrix descriptor.
-    pub fn last_x_value(&self) -> Value {
-        self.stack.last_x_value()
+    pub fn stack(&self, register: StackRegister) -> Value {
+        match register {
+            StackRegister::X => self.stack.x_value(),
+            StackRegister::Y => self.stack.y_value(),
+            StackRegister::Z => self.stack.z_value(),
+            StackRegister::T => self.stack.t_value(),
+            StackRegister::LastX => self.stack.last_x_value(),
+        }
     }
 
     /// The matrix `name`: its dimensions, elements and LU flag.
@@ -1063,7 +1022,7 @@ impl Calculator {
     /// leave complex mode with CF 8.
     ///
     /// ```
-    /// use hp15c_core::Calculator;
+    /// use hp15c_core::{Calculator, StackRegister, Value};
     ///
     /// let mut calc = Calculator::new();
     /// assert!(calc.imaginary_stack().is_none());
@@ -1072,14 +1031,14 @@ impl Calculator {
     /// calc.press_keys("2 ENTER 3 f TAN").unwrap();
     /// assert!(calc.is_complex_mode());
     /// assert!(calc.display().annunciators.complex);
-    /// assert_eq!(calc.x().to_f64(), 2.0);
+    /// assert_eq!(calc.stack(StackRegister::X), Value::Number(2u8.into()));
     /// assert_eq!(calc.imaginary_stack().unwrap().x().to_f64(), 3.0);
     ///
     /// // 4 + 5i goes on top of it; the first number moves up in both stacks.
     /// calc.press_keys("4 ENTER 5 f TAN").unwrap();
-    /// assert_eq!(calc.x().to_f64(), 4.0);
+    /// assert_eq!(calc.stack(StackRegister::X), Value::Number(4u8.into()));
     /// assert_eq!(calc.imaginary_stack().unwrap().x().to_f64(), 5.0);
-    /// assert_eq!(calc.y().to_f64(), 2.0);
+    /// assert_eq!(calc.stack(StackRegister::Y), Value::Number(2u8.into()));
     /// assert_eq!(calc.imaginary_stack().unwrap().y().to_f64(), 3.0);
     ///
     /// // f (i) shows imaginary X until the next key.
@@ -1094,36 +1053,36 @@ impl Calculator {
         self.stack.imaginary()
     }
 
-    /// The contents of a storage register as a number.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::ImproperRegister`] if the register is above the highest
-    /// allocated one ([`Calculator::highest_register`]), and
-    /// [`Error::ImproperMatrixOperation`] if it holds a matrix descriptor (use
-    /// [`Calculator::register_value`] for those).
-    pub fn register(&self, reg: Reg) -> Result<Real, Error> {
-        self.memory.get(reg)
-    }
-
     /// The contents of a storage register, a number or a matrix descriptor.
+    ///
+    /// I, R0 and R1 always exist, so reading them never fails.
     ///
     /// # Errors
     ///
     /// Returns [`Error::ImproperRegister`] if the register is above the highest
     /// allocated one ([`Calculator::highest_register`]).
-    pub fn register_value(&self, reg: Reg) -> Result<Value, Error> {
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Calculator, Reg, Value};
+    ///
+    /// let mut calc = Calculator::new();
+    /// calc.press_keys("7 STO TAN").unwrap(); // STO I
+    /// assert_eq!(calc.register(Reg::I), Ok(Value::Number(7u8.into())));
+    /// ```
+    pub fn register(&self, reg: Reg) -> Result<Value, Error> {
         self.memory.get_value(reg)
     }
 
-    /// The contents of data register `n` in indirect numbering: 0 to 9 are R0 to R9, 10
-    /// to 19 are R.0 to R.9, and 20 to 65 are R20 to R65.
+    /// The contents of data register `n` in indirect numbering, a number or a matrix
+    /// descriptor: 0 to 9 are R0 to R9, 10 to 19 are R.0 to R.9, and 20 to 65 are R20 to
+    /// R65. [`Reg::indirect_name`] gives the register's name for `n`.
     ///
     /// # Errors
     ///
     /// Returns [`Error::ImproperRegister`] if `n` is above 65 or above the highest
-    /// allocated register, and [`Error::ImproperMatrixOperation`] if it holds a matrix
-    /// descriptor (use [`Calculator::register_value_by_number`] for those).
+    /// allocated register.
     ///
     /// # Examples
     ///
@@ -1139,20 +1098,10 @@ impl Calculator {
     /// // 30 DIM (i) allocates R0 to R30, so the same STO (i) now works.
     /// calc.press_keys("ENTER 3 0 f SIN COS 7 STO COS").unwrap();
     /// assert_eq!(calc.highest_register(), 30);
-    /// assert_eq!(calc.register_by_number(20).unwrap().to_f64(), 7.0);
+    /// let r20 = calc.register_by_number(20).unwrap();
+    /// assert_eq!(r20.as_number().unwrap().to_f64(), 7.0);
     /// ```
-    pub fn register_by_number(&self, n: u8) -> Result<Real, Error> {
-        self.memory.read_number(Slot::Number(n))
-    }
-
-    /// Like [`Calculator::register_by_number`], for a register that may hold a matrix
-    /// descriptor. [`Reg::indirect_name`] gives the register's name for `n`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::ImproperRegister`] if `n` is above 65 or above the highest
-    /// allocated register.
-    pub fn register_value_by_number(&self, n: u8) -> Result<Value, Error> {
+    pub fn register_by_number(&self, n: u8) -> Result<Value, Error> {
         self.memory.read(Slot::Number(n))
     }
 
@@ -1160,16 +1109,6 @@ impl Calculator {
     /// is changed by `DIM (i)`.
     pub fn highest_register(&self) -> u8 {
         self.memory.highest()
-    }
-
-    /// The index register I as a number, or zero if it holds a matrix descriptor.
-    pub fn index_register(&self) -> Real {
-        self.memory.index_register()
-    }
-
-    /// The index register I, a number or a matrix descriptor.
-    pub fn index_value(&self) -> Value {
-        self.memory.index_value()
     }
 
     /// Whether the calculator is in program (P/R) mode, where keys record program lines.
@@ -2391,7 +2330,7 @@ mod tests {
                 }
                 c.press_keys(keys).unwrap();
                 assert_eq!(
-                    c.format(c.x_value()),
+                    c.format(c.stack(StackRegister::X)),
                     c.display().text,
                     "{keys}, swap {swap}"
                 );
@@ -2819,10 +2758,10 @@ mod tests {
         let json = serde_json::to_string(&c).unwrap();
         let back: Calculator = serde_json::from_str(&json).unwrap();
         assert_eq!(back, c);
-        assert_eq!(back.x_value(), Value::Matrix(MatrixName::A));
-        assert_eq!(back.index_value(), Value::Matrix(MatrixName::B));
+        assert_eq!(back.stack(StackRegister::X), Value::Matrix(MatrixName::A));
+        assert_eq!(back.register(Reg::I).unwrap(), Value::Matrix(MatrixName::B));
         assert_eq!(
-            back.register_value(Reg::numbered(Digit::D4)),
+            back.register(Reg::numbered(Digit::D4)),
             Ok(Value::Matrix(MatrixName::B))
         );
         assert_eq!(back.result_matrix(), MatrixName::C);

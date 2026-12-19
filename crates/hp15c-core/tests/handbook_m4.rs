@@ -7,7 +7,7 @@
 
 mod common;
 
-use common::{assert_display, assert_stack, key_in_program, reg, run_to_stop};
+use common::{Numbers, assert_display, assert_stack, key_in_program, reg, run_to_stop};
 use hp15c_core::{Calculator, ProgramTextErrorKind, RunState};
 
 /// Asserts the real stack and the imaginary stack, each as `[x, y, z, t]`.

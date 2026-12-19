@@ -60,7 +60,8 @@ Programs can be saved as text and loaded back with `Calculator::save_program` an
 
 A front end can show more than the real display has room for. Apart from the key labels, these additions are not on the calculator; `display()` stays as the HP-15C shows it.
 
-- `Calculator::format(value)` formats any number or matrix descriptor as the display formats X, so Y, Z, T, LASTx, registers (`register_value`) and matrix elements (`matrix`) can be shown the calculator's way.
+- `Calculator::format(value)` formats any number or matrix descriptor as the display formats X, so Y, Z, T and LASTx (`stack`), registers (`register`, `register_by_number`) and matrix elements (`matrix`) can be shown the calculator's way.
+- `Calculator::stack(StackRegister::Y)` and `register(reg)` return a `Value`, a number or a matrix descriptor. `as_number()` gives the number, or `None` for a descriptor.
 - An instruction (`Op`, from `program_lines()`) has a name, `op.to_string()`, and the keys that key it in, `op.keys()` and `op.key_labels()`:
 
 ```rust
@@ -80,7 +81,7 @@ assert_eq!(op.key_labels(), ["f", "LBL", ".", "2"]);
 - `Calculator::pending()` gives the instruction waiting for its argument, which the real calculator shows nowhere. Its `to_string()` writes it like an instruction's name, such as `STO + .` or `GTO CHS 01`.
 - `Calculator::hold(key)` and `release()` let a key go down and up at different times. While it is held the display shows what an HP-15C shows then: the 10 mantissa digits for `f CLEAR PREFIX`, the memory status for MEM, the program line for SST. A front end that keeps a key held for about 3 seconds calls `hold_timeout()`. `press` is a whole keystroke.
 - `Driver` does the timing for a front end, which only passes in the time: press keys through `Driver::press`, `hold` and `release` instead of the `Calculator` methods, and call `Driver::tick` once per frame. It runs a program a few hundred lines at a time, waits one second at a PSE and calls `hold_timeout()` after 3 seconds. The `Wake` it returns says when to call again.
-- `Reg::indirect_name(n)` names the register that `register_value_by_number(n)` reads: `R3`, `R.3` or `R20`.
+- `Reg::indirect_name(n)` names the register that `register_by_number(n)` reads: `R3`, `R.3` or `R20`.
 - `Calculator::flag(digit)` tells whether flag 0 to 9 is set. The calculator shows only flags 8 and 9 (the C annunciator and the blinking display); 0 to 7 are visible only to a program's `F?`.
 - `Calculator::internal_errors()` counts the emulator's own invariant failures in a release build, so a front end can offer a bug report.
 

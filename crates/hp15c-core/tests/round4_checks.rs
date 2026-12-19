@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::assert_display;
+use common::{Numbers, assert_display};
 use hp15c_core::{Calculator, Key, MatrixName};
 
 /// Presses `keys` one at a time and returns the display after each.

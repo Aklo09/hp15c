@@ -11,7 +11,7 @@
 
 mod common;
 
-use common::{assert_display, key_in_program, run_pauses, run_to_stop};
+use common::{Numbers, assert_display, key_in_program, run_pauses, run_to_stop};
 use hp15c_core::{Calculator, MatrixName};
 
 /// The elements of matrix `name` in row order.

@@ -129,9 +129,8 @@ impl Value {
         }
     }
 
-    /// The number, or zero for a descriptor. The plain number accessors of
-    /// [`Calculator`](crate::Calculator) use this.
-    pub fn number_or_zero(self) -> Real {
+    /// The number, or zero for a descriptor.
+    pub(crate) fn number_or_zero(self) -> Real {
         self.as_number().unwrap_or(Real::ZERO)
     }
 

@@ -7,7 +7,10 @@
 //! the `null` of that operation, the display after a `null` and its release (the digits
 //! keyed in, with entry going on), and SST ignoring the timeout.
 
-use hp15c_core::{Calculator, Key, MatrixName, RunState, Value};
+mod common;
+
+use common::Numbers;
+use hp15c_core::{Calculator, Key, MatrixName, RunState, StackRegister, Value};
 
 /// A dimensioned 2 x 3 with R0 = R1 = 1.
 fn matrix_a_2x3() -> Calculator {
@@ -250,7 +253,11 @@ fn every_element_form_waits_for_the_release() {
         c.hold(Key::Sqrt);
         assert_eq!(c.display().text, "A  2,3", "{keys}");
         // Nothing has happened yet.
-        assert_eq!(c.x_value(), before.x_value(), "{keys}");
+        assert_eq!(
+            c.stack(StackRegister::X),
+            before.stack(StackRegister::X),
+            "{keys}"
+        );
         assert_eq!(
             c.matrix(MatrixName::A),
             before.matrix(MatrixName::A),
@@ -281,7 +288,7 @@ fn other_store_and_recall_forms_act_at_hold() {
     // STO g and RCL g with a matrix letter are not elements.
     c.press_keys("RCL CHS").unwrap();
     c.hold(Key::Sqrt);
-    assert_eq!(c.x_value(), Value::Matrix(MatrixName::A));
+    assert_eq!(c.stack(StackRegister::X), Value::Matrix(MatrixName::A));
     c.release();
 }
 
@@ -337,7 +344,7 @@ fn a_result_matrix_operation_waits_for_the_release() {
     let mut c = a_and_b_in_the_stack();
     c.hold(Key::Add);
     assert_eq!(c.display().text, "C     0  0");
-    assert_eq!(c.x_value(), Value::Matrix(MatrixName::B));
+    assert_eq!(c.stack(StackRegister::X), Value::Matrix(MatrixName::B));
     assert_eq!(c.matrix(MatrixName::C).rows(), 0);
     c.release();
     assert_eq!(c.display().text, "C     2  2");
@@ -351,7 +358,7 @@ fn a_result_matrix_operation_timeout_cancels_it() {
     c.hold_timeout();
     assert_eq!(c.display().text, "null");
     c.release();
-    assert_eq!(c.x_value(), Value::Matrix(MatrixName::B));
+    assert_eq!(c.stack(StackRegister::X), Value::Matrix(MatrixName::B));
     assert_eq!(c.matrix(MatrixName::C).rows(), 0);
 }
 

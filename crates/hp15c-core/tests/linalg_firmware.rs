@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::assert_display;
+use common::{Numbers, assert_display};
 use hp15c_core::{Calculator, MatrixName};
 
 /// The stored element `(i, j)` of `name` as text, with all 10 digits.

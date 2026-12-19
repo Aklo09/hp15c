@@ -22,8 +22,8 @@
 
 mod common;
 
-use common::{key_in_program, run_to_stop};
-use hp15c_core::{Calculator, RunState};
+use common::{Numbers, indirect, key_in_program, run_to_stop};
+use hp15c_core::{Calculator, RunState, StackRegister};
 
 type Lines<'a> = &'a [(&'a str, &'a str)];
 
@@ -174,8 +174,8 @@ fn rcl_sigma_plus_p46() {
     keys(&mut c, "f 8 3");
     keys(&mut c, "S+");
     keys(&mut c, "RCL S+");
-    assert_eq!(c.y(), c.register_by_number(5).unwrap());
-    assert_eq!(c.x(), c.register_by_number(3).unwrap());
+    assert_eq!(c.stack(StackRegister::Y), c.register_by_number(5).unwrap());
+    assert_eq!(c.stack(StackRegister::X), c.register_by_number(3).unwrap());
 }
 
 /// Page 46: the second piece, (10, 228) in SCI 0, shows 5. -04 and in SCI 3 5.328 -04
@@ -744,13 +744,13 @@ fn special_functions() -> Calculator {
 fn special_functions_examples_p54() {
     let mut c = special_functions();
     assert_eq!(run(&mut c, "20 f ex"), "2.754   -89");
-    assert_eq!(c.register_by_number(0).unwrap().to_f64(), 20.0);
+    assert_eq!(indirect(&c, 0), 20.0);
     // Y holds the uncertainty of the integral, a tiny positive number here.
     keys(&mut c, "x<>y");
     assert!(c.x().to_f64() >= 0.0, "uncertainty {}", c.x());
     assert_eq!(run(&mut c, "1.234 f sqrt"), "8.914   -01");
     assert_eq!(run(&mut c, ".5 f 1/x"), "5.205   -01");
-    assert_eq!(c.register_by_number(0).unwrap().to_f64(), 0.5);
+    assert_eq!(indirect(&c, 0), 0.5);
 }
 
 /// Page 55: Pr[2 < X ≤ 3] for a normal variable with mean 2.151 and standard deviation

@@ -1,7 +1,7 @@
 //! The side panel: stack, machine state, registers, flags and the program listing.
 
 use eframe::egui::{self, Align, Color32, RichText, ScrollArea, Ui};
-use hp15c_core::{Calculator, Digit, Op, Pending, Real, Reg, RunState, Value};
+use hp15c_core::{Calculator, Digit, Op, Pending, Real, Reg, RunState, StackRegister, Value};
 
 /// State the panel keeps between frames.
 #[derive(Debug, Default)]
@@ -18,13 +18,13 @@ fn format_real(calc: &Calculator, value: Real) -> String {
 
 /// The stack as `(name, text)` rows, T first, then Z, Y, X and LASTx. In Complex mode
 /// each text ends with the imaginary part, as `value  i value`.
-pub fn stack_rows(calc: &Calculator) -> Vec<(&'static str, String)> {
+pub fn stack_rows(calc: &Calculator) -> Vec<(String, String)> {
     let reals = [
-        ("T", calc.t_value()),
-        ("Z", calc.z_value()),
-        ("Y", calc.y_value()),
-        ("X", calc.x_value()),
-        ("LASTx", calc.last_x_value()),
+        StackRegister::T,
+        StackRegister::Z,
+        StackRegister::Y,
+        StackRegister::X,
+        StackRegister::LastX,
     ];
     let imaginary = calc
         .imaginary_stack()
@@ -32,13 +32,13 @@ pub fn stack_rows(calc: &Calculator) -> Vec<(&'static str, String)> {
     reals
         .into_iter()
         .enumerate()
-        .map(|(i, (name, value))| {
-            let mut text = calc.format(value);
+        .map(|(i, register)| {
+            let mut text = calc.format(calc.stack(register));
             if let Some(im) = imaginary {
                 text.push_str("   i ");
                 text.push_str(&format_real(calc, im[i]));
             }
-            (name, text)
+            (register.to_string(), text)
         })
         .collect()
 }
@@ -49,12 +49,15 @@ pub fn register_rows(calc: &Calculator) -> Vec<(String, String)> {
     let mut rows: Vec<(String, String)> = (0..=calc.highest_register())
         .map(|n| {
             let text = calc
-                .register_value_by_number(n)
+                .register_by_number(n)
                 .map_or_else(|_| "?".to_owned(), |v| calc.format(v));
             (Reg::indirect_name(n), text)
         })
         .collect();
-    rows.push((Reg::I.to_string(), calc.format(calc.index_value())));
+    let index = calc
+        .register(Reg::I)
+        .map_or_else(|_| "?".to_owned(), |v| calc.format(v));
+    rows.push((Reg::I.to_string(), index));
     rows
 }
 
@@ -204,7 +207,7 @@ mod tests {
         let mut calc = Calculator::new();
         calc.press_keys("1 ENTER 2 ENTER 3 ENTER 4").unwrap();
         let rows = stack_rows(&calc);
-        let names: Vec<_> = rows.iter().map(|r| r.0).collect();
+        let names: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
         assert_eq!(names, ["T", "Z", "Y", "X", "LASTx"]);
         assert_eq!(rows[0].1, "1.0000");
         assert_eq!(rows[3].1, "4.0000");
