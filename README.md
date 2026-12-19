@@ -25,9 +25,11 @@ Done:
 - **Matrices:** dimensions and elements, arithmetic, inverse, determinant, transpose, norms, solving AX = B, and complex matrices.
 - **SOLVE and ∫:** finding a root of a function that a program computes, and integrating one with an uncertainty for the result. Each can run inside the other's function.
 
-That covers every function on the keyboard. Left to do:
-- **A few checks on a real HP-15C.** Three rounds of keystroke checks on an original HP-15C ([docs/measurements.md](docs/measurements.md) and [docs/checks-round3.md](docs/checks-round3.md), each check with its result) settled most of the behaviors the Handbooks leave open. [docs/open-issues.md](docs/open-issues.md) lists what is still inferred or unchecked.
-- **The front end.** The app is a prototype. It runs on the desktop and in a browser; a layout for phones and a published web page are next.
+That covers every function on the keyboard.
+
+**Checked on a real HP-15C:** 105 keystroke checks in five rounds on an original HP-15C settled most of the behaviors the Handbooks leave open. Each is recorded with its result in [docs/measurements.md](docs/measurements.md) and in the files for rounds [3](docs/checks-round3.md), [4](docs/checks-round4.md) and [5](docs/checks-round5.md). [docs/open-issues.md](docs/open-issues.md) lists the known differences, such as the last digit of some results, and the few details that are inferred or could not be checked.
+
+**Next:** a published web page. The app runs on the desktop and in a browser, also on a phone.
 
 The milestone plan is in [docs/plan.md](docs/plan.md).
 
@@ -45,7 +47,7 @@ trunk serve --release        # then open http://localhost:8080
 trunk build --release        # or write the page to target/web
 ```
 
-Click the keys, or type the most used ones: the digits, `.`, `+ - * /`, Enter, Backspace (←), `f`, `g`, `s` (STO), `r` (RCL), `e` (EEX), `c` (CHS), `x` (x⇄y), `d` (R↓) and Space (R/S). The panel on the right shows the stack, LASTx, the registers, the flags 0 to 9 (a set flag is bright), the instruction waiting for its argument and the program listing. The state is kept between runs, as the calculator's Continuous Memory keeps it (in a browser, in that browser's local storage); the Reset menu item clears it. The Program text window shows the program as text and loads one pasted in.
+Click the keys, or type the most used ones: the digits, `.`, `+ - * /`, Enter, Backspace (←), `f`, `g`, `s` (STO), `r` (RCL), `e` (EEX), `c` (CHS), `x` (x⇄y), `d` (R↓) and Space (R/S). The ☰ button opens and closes the panel, which stands beside the calculator in a wide window, below it in a tall one, and over it on a phone held sideways. It shows the stack, LASTx, the registers, the flags 0 to 9 (a set flag is bright), the instruction waiting for its argument and the program listing. The state is kept between runs, as the calculator's Continuous Memory keeps it (in a browser, in that browser's local storage); the panel's Reset button clears it. The Program text button opens a window that shows the program as text and loads one pasted in.
 
 ## Programs
 

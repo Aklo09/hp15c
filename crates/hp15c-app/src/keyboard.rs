@@ -1,6 +1,7 @@
 //! The 39-key keyboard: layout, drawing and the PC keyboard map.
 
 use crate::display::to_f32;
+use crate::layout::Scale;
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
@@ -197,7 +198,7 @@ const SHIFTED_SIZE: f32 = 13.5;
 const GOLD: Color32 = Color32::from_rgb(240, 188, 70);
 const BLUE: Color32 = Color32::from_rgb(140, 196, 255);
 
-/// Total size of the keyboard in points.
+/// Total size of the keyboard in points, at scale 1.
 pub fn size() -> Vec2 {
     let pitch_y = GOLD_BAND + KEY_SIZE.y + GAP;
     Vec2::new(
@@ -206,40 +207,36 @@ pub fn size() -> Vec2 {
     )
 }
 
-/// The rectangle of a key's body, relative to the keyboard's top left corner.
-fn key_rect(origin: Pos2, pos: KeyPosition) -> Rect {
+/// The rectangle of a key's body on a keyboard whose top left corner is `origin`, drawn at
+/// `scale`.
+fn key_rect(origin: Pos2, pos: KeyPosition, scale: Scale) -> Rect {
     let pitch_y = GOLD_BAND + KEY_SIZE.y + GAP;
     let bracket = if pos.row >= 2 { BRACKET_BAND } else { 0.0 };
-    let x = origin.x + to_f32(pos.col) * (KEY_SIZE.x + GAP);
-    let y = origin.y + to_f32(pos.row) * pitch_y + GOLD_BAND + bracket;
+    let x = to_f32(pos.col) * (KEY_SIZE.x + GAP);
+    let y = to_f32(pos.row) * pitch_y + GOLD_BAND + bracket;
     let height = to_f32(pos.height) * KEY_SIZE.y + to_f32(pos.height - 1) * (GAP + GOLD_BAND);
-    Rect::from_min_size(Pos2::new(x, y), Vec2::new(KEY_SIZE.x, height))
+    Rect::from_min_size(
+        origin + scale.apply(Vec2::new(x, y)),
+        scale.apply(Vec2::new(KEY_SIZE.x, height)),
+    )
 }
 
-/// Draws the keyboard and returns what the pointer did this frame: [`KeyAction::PointerDown`]
-/// when the primary button goes down on a key and [`KeyAction::PointerUp`] when it comes up
-/// anywhere, including after a drag off the key. The actions keep the order of the button
-/// events, so a release and the next press in the same frame stay in order. Every label
-/// comes from [`Key::labels`].
-pub fn show(ui: &mut Ui) -> Vec<KeyAction> {
-    let (area, _) = ui.allocate_exact_size(size(), Sense::hover());
+/// Draws the keyboard at `scale` and returns what the mouse and the fingers did to its
+/// keys this frame, as followed by `pointers`. Every label comes from [`Key::labels`].
+pub fn show(ui: &mut Ui, scale: Scale, pointers: &mut Pointers) -> Vec<KeyAction> {
+    let (area, _) = ui.allocate_exact_size(scale.apply(size()), Sense::hover());
     let painter = ui.painter_at(area.expand(2.0));
-    let mut hovered = None;
-    let label_font = FontId::proportional(PRIMARY_SIZE);
-    let small_font = FontId::proportional(SHIFTED_SIZE);
+    let label_font = FontId::proportional(PRIMARY_SIZE * scale.text());
+    let small_font = FontId::proportional(SHIFTED_SIZE * scale.text());
 
     for key in Key::ALL {
         let labels = key.labels();
-        let rect = key_rect(area.min, key.position());
+        let rect = key_rect(area.min, key.position(), scale);
         let response = ui.interact(
             rect,
             egui::Id::unique(("key", key.mnemonic())),
             Sense::CLICK,
         );
-        if response.hovered() {
-            hovered = Some(key);
-        }
-
         let (body, ink) = match key {
             Key::F => (GOLD, Color32::BLACK),
             Key::G => (Color32::from_rgb(80, 140, 200), Color32::BLACK),
@@ -261,7 +258,7 @@ pub fn show(ui: &mut Ui) -> Vec<KeyAction> {
             StrokeKind::Inside,
         );
 
-        let face_top = rect.bottom() - FACE_HEIGHT;
+        let face_top = rect.bottom() - FACE_HEIGHT * scale.y;
         let top_center = Pos2::new(rect.center().x, (rect.top() + face_top) / 2.0);
         if key.position().height > 1 {
             paint_vertical(&painter, top_center, labels.primary, &label_font, ink);
@@ -274,50 +271,108 @@ pub fn show(ui: &mut Ui) -> Vec<KeyAction> {
             paint_label(&painter, face.center(), blue, &small_font, BLUE);
         }
         if let Some(gold) = labels.gold {
-            let center = Pos2::new(rect.center().x, rect.top() - GOLD_BAND / 2.0);
+            let center = Pos2::new(rect.center().x, rect.top() - GOLD_BAND / 2.0 * scale.y);
             paint_label(&painter, center, gold, &small_font, GOLD);
         }
         if labels.bracket.is_some() {
-            draw_bracket(&painter, area.min, key);
+            draw_bracket(&painter, area.min, key, scale);
         }
     }
-    let buttons: Vec<bool> = ui.input(|i| primary_button_events(&i.events));
-    pointer_actions(&buttons, hovered)
+    // The key at a place, unless a window or the panel covers it there.
+    let key_at = |pos: Pos2| {
+        let covered = ui
+            .ctx()
+            .layer_id_at(pos)
+            .is_some_and(|top| top != ui.layer_id());
+        Key::ALL
+            .into_iter()
+            .filter(|_| !covered)
+            .find(|key| touch_rect(area.min, key.position(), scale).contains(pos))
+    };
+    let events = ui.input(|i| i.events.clone());
+    pointers.actions(&events, key_at)
 }
 
-/// For each primary-button event in `events`, in order, whether it is a press.
-fn primary_button_events(events: &[egui::Event]) -> Vec<bool> {
-    events
-        .iter()
-        .filter_map(|e| match e {
-            egui::Event::PointerButton {
-                button: egui::PointerButton::Primary,
-                pressed,
-                ..
-            } => Some(*pressed),
-            _ => None,
-        })
-        .collect()
+/// The place where a press counts for a key: its body and half of the gap around it.
+fn touch_rect(origin: Pos2, pos: KeyPosition, scale: Scale) -> Rect {
+    key_rect(origin, pos, scale).expand2(scale.apply(Vec2::splat(GAP / 2.0)))
 }
 
-/// The actions of the primary-button events `buttons` (`true` for a press), in order,
-/// with `hovered` the key under the pointer. A press away from every key does nothing.
-pub fn pointer_actions(buttons: &[bool], hovered: Option<Key>) -> Vec<KeyAction> {
-    buttons
-        .iter()
-        .filter_map(|&pressed| {
-            if pressed {
-                hovered.map(KeyAction::PointerDown)
-            } else {
-                Some(KeyAction::PointerUp)
+/// Follows the mouse and every finger, to tell which keys go down and come up.
+///
+/// For one tap on a touch screen a browser sends two kinds of events, and egui passes both
+/// on: a press and a release as if from a mouse, the press usually twice, and a
+/// [`egui::Event::Touch`] when the finger goes down and when it comes up. Only the first
+/// press of a tap counts here. While fingers are on the screen, the touch events alone
+/// decide, so that with two thumbs a key goes down although the key before it has not
+/// come up yet.
+#[derive(Debug, Default)]
+pub struct Pointers {
+    /// Whether the mouse button or a finger is down.
+    down: bool,
+    /// The fingers on the screen.
+    fingers: Vec<egui::TouchId>,
+    /// The finger on the key that went down last.
+    holding: Option<egui::TouchId>,
+}
+
+impl Pointers {
+    /// What `events` do to the keys, in order, with `key_at` giving the key at a place:
+    /// [`KeyAction::PointerDown`] for a press on a key and [`KeyAction::PointerUp`] when the
+    /// button comes up, or the finger that pressed the last key, wherever that is.
+    pub fn actions(
+        &mut self,
+        events: &[egui::Event],
+        key_at: impl Fn(Pos2) -> Option<Key>,
+    ) -> Vec<KeyAction> {
+        let mut actions = Vec::new();
+        for event in events {
+            match *event {
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    ..
+                } if self.fingers.is_empty() && pressed != self.down => {
+                    self.down = pressed;
+                    if pressed {
+                        actions.extend(key_at(pos).map(KeyAction::PointerDown));
+                    } else {
+                        actions.push(KeyAction::PointerUp);
+                    }
+                }
+                egui::Event::Touch { id, phase, pos, .. } => match phase {
+                    egui::TouchPhase::Start => {
+                        // The first finger's press has been seen already, as a mouse press.
+                        let seen = self.down && self.fingers.is_empty();
+                        self.down = true;
+                        self.fingers.push(id);
+                        let key = if seen { None } else { key_at(pos) };
+                        if seen || key.is_some() {
+                            self.holding = Some(id);
+                        }
+                        actions.extend(key.map(KeyAction::PointerDown));
+                    }
+                    egui::TouchPhase::End | egui::TouchPhase::Cancel => {
+                        self.fingers.retain(|finger| *finger != id);
+                        if self.holding == Some(id) {
+                            self.holding = None;
+                            actions.push(KeyAction::PointerUp);
+                        }
+                        self.down = !self.fingers.is_empty();
+                    }
+                    egui::TouchPhase::Move => {}
+                },
+                _ => {}
             }
-        })
-        .collect()
+        }
+        actions
+    }
 }
 
 /// Draws the bracket label (CLEAR) over the group of keys that carry it. The first key
 /// of the group draws the whole bracket, spanning the group; the others draw nothing.
-fn draw_bracket(painter: &egui::Painter, origin: Pos2, key: Key) {
+fn draw_bracket(painter: &egui::Painter, origin: Pos2, key: Key, scale: Scale) {
     let group: Vec<Key> = Key::ALL
         .into_iter()
         .filter(|k| k.labels().bracket.is_some())
@@ -330,19 +385,23 @@ fn draw_bracket(painter: &egui::Painter, origin: Pos2, key: Key) {
     }
     let text = first.labels().bracket.unwrap_or_default();
     let (left, right) = (
-        key_rect(origin, first.position()),
-        key_rect(origin, last.position()),
+        key_rect(origin, first.position(), scale),
+        key_rect(origin, last.position(), scale),
     );
-    let y = left.top() - GOLD_BAND - 5.0;
-    let (x0, x1) = (left.left() + 4.0, right.right() - 4.0);
+    let y = left.top() - (GOLD_BAND + 5.0) * scale.y;
+    let (x0, x1) = (left.left() + 4.0 * scale.x, right.right() - 4.0 * scale.x);
     let mid = (x0 + x1) / 2.0;
     let stroke = Stroke::new(1.0, GOLD);
-    let galley = painter.layout_no_wrap(text.to_owned(), FontId::proportional(SHIFTED_SIZE), GOLD);
-    let half = galley.size().x / 2.0 + 4.0;
+    let galley = painter.layout_no_wrap(
+        text.to_owned(),
+        FontId::proportional(SHIFTED_SIZE * scale.text()),
+        GOLD,
+    );
+    let half = galley.size().x / 2.0 + 4.0 * scale.x;
     painter.line_segment([Pos2::new(x0, y), Pos2::new(mid - half, y)], stroke);
     painter.line_segment([Pos2::new(mid + half, y), Pos2::new(x1, y)], stroke);
-    painter.line_segment([Pos2::new(x0, y), Pos2::new(x0, y + 5.0)], stroke);
-    painter.line_segment([Pos2::new(x1, y), Pos2::new(x1, y + 5.0)], stroke);
+    painter.line_segment([Pos2::new(x0, y), Pos2::new(x0, y + 5.0 * scale.y)], stroke);
+    painter.line_segment([Pos2::new(x1, y), Pos2::new(x1, y + 5.0 * scale.y)], stroke);
     let top_left = Pos2::new(mid - galley.size().x / 2.0, y - galley.size().y / 2.0);
     painter.galley(top_left, galley, GOLD);
 }
@@ -439,18 +498,141 @@ mod tests {
         );
     }
 
+    /// The key at a place for the tests of [`Pointers`]: 7 at the left of x = 100, 8 from
+    /// there to 200, and no key beyond.
+    fn key_at(pos: Pos2) -> Option<Key> {
+        match pos.x {
+            x if x < 100.0 => Some(Key::D7),
+            x if x < 200.0 => Some(Key::D8),
+            _ => None,
+        }
+    }
+
+    fn button(x: f32, pressed: bool) -> Event {
+        Event::PointerButton {
+            pos: Pos2::new(x, 0.0),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    fn touch(finger: u64, phase: egui::TouchPhase, x: f32) -> Event {
+        Event::Touch {
+            device_id: egui::TouchDeviceId(0),
+            id: egui::TouchId(finger),
+            phase,
+            pos: Pos2::new(x, 0.0),
+            force: None,
+        }
+    }
+
+    /// What the event handlers of a browser send for a finger going down at `x`, one list
+    /// per handler: `pointerdown`, then `touchstart`. The press that comes with
+    /// `touchstart` is at `first`, the place of the finger that has been down longest.
+    fn finger_down(finger: u64, x: f32, first: f32) -> [Vec<Event>; 2] {
+        [
+            vec![button(x, true)],
+            vec![
+                button(first, true),
+                touch(finger, egui::TouchPhase::Start, x),
+            ],
+        ]
+    }
+
+    /// The same for a finger coming up: `pointerup`, then `touchend`.
+    fn finger_up(finger: u64, x: f32, first: f32) -> [Vec<Event>; 2] {
+        [
+            vec![button(x, false)],
+            vec![
+                button(first, false),
+                Event::PointerGone,
+                touch(finger, egui::TouchPhase::End, x),
+            ],
+        ]
+    }
+
+    fn followed(steps: &[[Vec<Event>; 2]]) -> Vec<KeyAction> {
+        let mut pointers = Pointers::default();
+        steps
+            .iter()
+            .flatten()
+            .flat_map(|events| pointers.actions(events, key_at))
+            .collect()
+    }
+
+    const DOWN_7: KeyAction = KeyAction::PointerDown(Key::D7);
+    const DOWN_8: KeyAction = KeyAction::PointerDown(Key::D8);
+    const UP: KeyAction = KeyAction::PointerUp;
+
     #[test]
-    fn pointer_events_keep_their_order() {
+    fn mouse_clicks_keep_their_order() {
+        let mut pointers = Pointers::default();
+        assert_eq!(pointers.actions(&[button(50.0, true)], key_at), [DOWN_7]);
         // The release of one click and the press of the next in the same frame.
-        assert_eq!(
-            pointer_actions(&[false, true], Some(Key::D7)),
-            [KeyAction::PointerUp, KeyAction::PointerDown(Key::D7)]
-        );
-        assert_eq!(
-            pointer_actions(&[true, false], Some(Key::D7)),
-            [KeyAction::PointerDown(Key::D7), KeyAction::PointerUp]
-        );
-        assert_eq!(pointer_actions(&[true], None), []);
+        let events = [button(50.0, false), button(150.0, true)];
+        assert_eq!(pointers.actions(&events, key_at), [UP, DOWN_8]);
+        // The release counts away from the keys, and a press there does nothing.
+        let events = [button(250.0, false), button(250.0, true)];
+        assert_eq!(pointers.actions(&events, key_at), [UP]);
+    }
+
+    #[test]
+    fn one_tap_on_a_touch_screen_presses_once() {
+        let tap = [finger_down(1, 50.0, 50.0), finger_up(1, 50.0, 50.0)];
+        assert_eq!(followed(&tap), [DOWN_7, UP]);
+        let two = [tap.clone(), tap].concat();
+        assert_eq!(followed(&two), [DOWN_7, UP, DOWN_7, UP]);
+    }
+
+    #[test]
+    fn touch_events_alone_press_once() {
+        let mut pointers = Pointers::default();
+        let [_, start] = finger_down(1, 50.0, 50.0);
+        let [_, end] = finger_up(1, 50.0, 50.0);
+        assert_eq!(pointers.actions(&start, key_at), [DOWN_7]);
+        assert_eq!(pointers.actions(&end, key_at), [UP]);
+    }
+
+    #[test]
+    fn overlapping_taps_of_two_thumbs_press_both_keys() {
+        // 8 goes down before 7 comes up; the calculator lets go of 7 by itself then.
+        let steps = [
+            finger_down(1, 50.0, 50.0),
+            finger_down(2, 150.0, 50.0),
+            finger_up(1, 50.0, 50.0),
+            finger_up(2, 150.0, 150.0),
+        ];
+        assert_eq!(followed(&steps), [DOWN_7, DOWN_8, UP]);
+        // The second finger comes up first.
+        let steps = [
+            finger_down(1, 50.0, 50.0),
+            finger_down(2, 150.0, 50.0),
+            finger_up(2, 150.0, 50.0),
+            finger_up(1, 50.0, 50.0),
+        ];
+        assert_eq!(followed(&steps), [DOWN_7, DOWN_8, UP]);
+    }
+
+    #[test]
+    fn a_finger_beside_the_keys_does_not_release_a_held_key() {
+        let steps = [
+            finger_down(1, 50.0, 50.0),
+            finger_down(2, 250.0, 50.0),
+            finger_up(2, 250.0, 50.0),
+        ];
+        assert_eq!(followed(&steps), [DOWN_7]);
+    }
+
+    #[test]
+    fn a_cancelled_touch_releases_the_key() {
+        let mut pointers = Pointers::default();
+        for events in finger_down(1, 50.0, 50.0) {
+            pointers.actions(&events, key_at);
+        }
+        let cancel = [touch(1, egui::TouchPhase::Cancel, 50.0)];
+        assert_eq!(pointers.actions(&cancel, key_at), [UP]);
+        assert_eq!(pointers.actions(&[button(50.0, true)], key_at), [DOWN_7]);
     }
 
     #[test]

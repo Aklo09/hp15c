@@ -28,6 +28,8 @@ pub fn annunciator_slots(a: &Annunciators) -> [(&'static str, bool); 6] {
 const LCD_BACKGROUND: Color32 = Color32::from_rgb(160, 176, 150);
 const LCD_INK: Color32 = Color32::from_rgb(28, 34, 26);
 const CELL_SIZE: Vec2 = Vec2::new(28.0, 40.0);
+/// Space between the LCD's sides and the cells.
+const SIDE_MARGIN: f32 = 12.0;
 /// Space between the LCD's top edge and the digit cells.
 const TOP_MARGIN: f32 = 6.0;
 /// Height of the annunciator row, which sits right under the digit cells.
@@ -40,13 +42,20 @@ pub fn to_f32(n: usize) -> f32 {
     u16::try_from(n).map_or(0.0, f32::from)
 }
 
-/// Draws the LCD for `display`, using `time` (egui's clock, in seconds) for blinking.
-/// While the display blinks it asks `ui` for repaints.
-pub fn show(ui: &mut Ui, display: &Display, time: f64) {
-    let width = CELL_SIZE.x * to_f32(Display::CELLS) + 24.0;
-    let height = TOP_MARGIN + CELL_SIZE.y + ANNUNCIATOR_ROW + BOTTOM_MARGIN;
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+/// Size of the LCD in points, at scale 1.
+pub fn size() -> Vec2 {
+    Vec2::new(
+        CELL_SIZE.x * to_f32(Display::CELLS) + 2.0 * SIDE_MARGIN,
+        TOP_MARGIN + CELL_SIZE.y + ANNUNCIATOR_ROW + BOTTOM_MARGIN,
+    )
+}
+
+/// Draws the LCD for `display`, `scale` times its normal size, using `time` (egui's clock,
+/// in seconds) for blinking. While the display blinks it asks `ui` for repaints.
+pub fn show(ui: &mut Ui, display: &Display, time: f64, scale: f32) {
+    let (rect, _) = ui.allocate_exact_size(size() * scale, Sense::hover());
     let painter = ui.painter_at(rect);
+    let cell_size = CELL_SIZE * scale;
     painter.rect_filled(rect, CornerRadius::same(6), LCD_BACKGROUND);
     painter.rect_stroke(
         rect,
@@ -60,12 +69,12 @@ pub fn show(ui: &mut Ui, display: &Display, time: f64) {
             .request_repaint_after(std::time::Duration::from_millis(125));
     }
     if digits_lit(display.blinking, time) {
-        let digit_font = FontId::monospace(36.0);
-        let mark_font = FontId::monospace(24.0);
-        let origin = rect.min + Vec2::new(12.0, TOP_MARGIN);
+        let digit_font = FontId::monospace(36.0 * scale);
+        let mark_font = FontId::monospace(24.0 * scale);
+        let origin = rect.min + Vec2::new(SIDE_MARGIN, TOP_MARGIN) * scale;
         for (i, cell) in display.cells().iter().enumerate() {
             let cell_rect =
-                Rect::from_min_size(origin + Vec2::new(CELL_SIZE.x * to_f32(i), 0.0), CELL_SIZE);
+                Rect::from_min_size(origin + Vec2::new(cell_size.x * to_f32(i), 0.0), cell_size);
             painter.text(
                 cell_rect.center(),
                 Align2::CENTER_CENTER,
@@ -75,7 +84,7 @@ pub fn show(ui: &mut Ui, display: &Display, time: f64) {
             );
             if let Some(mark) = cell.mark {
                 painter.text(
-                    cell_rect.right_bottom() + Vec2::new(0.0, -2.0),
+                    cell_rect.right_bottom() + Vec2::new(0.0, -2.0 * scale),
                     Align2::CENTER_BOTTOM,
                     mark,
                     mark_font.clone(),
@@ -86,15 +95,16 @@ pub fn show(ui: &mut Ui, display: &Display, time: f64) {
     }
 
     let slots = annunciator_slots(&display.annunciators);
-    let slot_width = (rect.width() - 24.0) / to_f32(slots.len());
-    let y = rect.top() + TOP_MARGIN + CELL_SIZE.y + ANNUNCIATOR_ROW / 2.0;
+    let margin = SIDE_MARGIN * scale;
+    let slot_width = (rect.width() - 2.0 * margin) / to_f32(slots.len());
+    let y = rect.top() + (TOP_MARGIN + CELL_SIZE.y + ANNUNCIATOR_ROW / 2.0) * scale;
     for (i, (label, on)) in slots.into_iter().enumerate() {
         if on {
             painter.text(
-                egui::pos2(rect.left() + 12.0 + slot_width * (to_f32(i) + 0.5), y),
+                egui::pos2(rect.left() + margin + slot_width * (to_f32(i) + 0.5), y),
                 Align2::CENTER_CENTER,
                 label,
-                FontId::monospace(12.0),
+                FontId::monospace(12.0 * scale),
                 LCD_INK,
             );
         }
