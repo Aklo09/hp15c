@@ -75,9 +75,12 @@ assert_eq!(op.to_string(), "LBL .2");
 assert_eq!(op.key_labels(), ["f", "LBL", ".", "2"]);
 ```
 
-- `Key::labels()` gives the labels printed on a key (`primary`, `gold`, `blue`, and the shared gold `bracket` over the four CLEAR keys), so a front end can draw the keyboard.
+- `Key::labels()` gives the labels printed on a key (`primary`, `gold`, `blue`, and the shared gold `bracket` over the four CLEAR keys), and `Key::position()` gives its row, column and height, so a front end can draw the keyboard.
+- `Display::cells()` splits the display into its 11 LCD cells (the sign and ten digits), each a character with the `.` or `,` that follows it.
 - `Calculator::pending()` gives the instruction waiting for its argument, which the real calculator shows nowhere. Its `to_string()` writes it like an instruction's name, such as `STO + .` or `GTO CHS 01`.
 - `Calculator::hold(key)` and `release()` let a key go down and up at different times. While it is held the display shows what an HP-15C shows then: the 10 mantissa digits for `f CLEAR PREFIX`, the memory status for MEM, the program line for SST. A front end that keeps a key held for about 3 seconds calls `hold_timeout()`. `press` is a whole keystroke.
+- `Driver` does the timing for a front end, which only passes in the time: press keys through `Driver::press`, `hold` and `release` instead of the `Calculator` methods, and call `Driver::tick` once per frame. It runs a program a few hundred lines at a time, waits one second at a PSE and calls `hold_timeout()` after 3 seconds. The `Wake` it returns says when to call again.
+- `Reg::indirect_name(n)` names the register that `register_value_by_number(n)` reads: `R3`, `R.3` or `R20`.
 - `Calculator::flag(digit)` tells whether flag 0 to 9 is set. The calculator shows only flags 8 and 9 (the C annunciator and the blinking display); 0 to 7 are visible only to a program's `F?`.
 - `Calculator::internal_errors()` counts the emulator's own invariant failures in a release build, so a front end can offer a bug report.
 

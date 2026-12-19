@@ -5,61 +5,6 @@ use eframe::egui::{
 };
 use hp15c_core::{Annunciators, Display};
 
-/// Number of character cells the LCD has: a sign position and ten digits.
-const CELLS: usize = 11;
-
-/// One cell of the LCD: a character and the radix mark (`.` or `,`) drawn at its
-/// lower right, if any.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Cell {
-    /// The character in the cell; a space for a blank cell.
-    pub ch: char,
-    /// The `.` or `,` that belongs to this cell.
-    pub mark: Option<char>,
-}
-
-/// Splits the display text into LCD cells.
-///
-/// Every character other than `.` and `,` is one cell. A `.` or `,` belongs to the cell
-/// before it, which may be a blank, as in `001-  44 .3`. A mark with no free cell before
-/// it (at the start, or after another mark) gets a blank cell of its own.
-pub fn cells(text: &str) -> Vec<Cell> {
-    let mut out: Vec<Cell> = Vec::new();
-    for c in text.chars() {
-        if c == '.' || c == ',' {
-            match out.last_mut() {
-                Some(cell) if cell.mark.is_none() => cell.mark = Some(c),
-                _ => out.push(Cell {
-                    ch: ' ',
-                    mark: Some(c),
-                }),
-            }
-        } else {
-            out.push(Cell { ch: c, mark: None });
-        }
-    }
-    out
-}
-
-/// The cells to draw for the display text: [`cells`] with the sign cell in front.
-///
-/// The core's text has no leading blank for a positive number, but the LCD always has a
-/// sign position before its ten digits. When the text does not start with `-`, a blank
-/// cell is put in front, so a positive and a negative number line up.
-pub fn lcd_cells(text: &str) -> Vec<Cell> {
-    let mut out = cells(text);
-    if out.first().is_none_or(|c| c.ch != '-') {
-        out.insert(
-            0,
-            Cell {
-                ch: ' ',
-                mark: None,
-            },
-        );
-    }
-    out
-}
-
 /// Whether blinking digits are lit at `time` (seconds): they toggle every 0.25 s, so
 /// they blink at 2 Hz. Steady digits are always lit.
 pub fn digits_lit(blinking: bool, time: f64) -> bool {
@@ -98,7 +43,7 @@ pub fn to_f32(n: usize) -> f32 {
 /// Draws the LCD for `display`, using `time` (egui's clock, in seconds) for blinking.
 /// While the display blinks it asks `ui` for repaints.
 pub fn show(ui: &mut Ui, display: &Display, time: f64) {
-    let width = CELL_SIZE.x * to_f32(CELLS) + 24.0;
+    let width = CELL_SIZE.x * to_f32(Display::CELLS) + 24.0;
     let height = TOP_MARGIN + CELL_SIZE.y + ANNUNCIATOR_ROW + BOTTOM_MARGIN;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
     let painter = ui.painter_at(rect);
@@ -118,7 +63,7 @@ pub fn show(ui: &mut Ui, display: &Display, time: f64) {
         let digit_font = FontId::monospace(36.0);
         let mark_font = FontId::monospace(24.0);
         let origin = rect.min + Vec2::new(12.0, TOP_MARGIN);
-        for (i, cell) in lcd_cells(&display.text).iter().enumerate() {
+        for (i, cell) in display.cells().iter().enumerate() {
             let cell_rect =
                 Rect::from_min_size(origin + Vec2::new(CELL_SIZE.x * to_f32(i), 0.0), CELL_SIZE);
             painter.text(
@@ -159,90 +104,6 @@ pub fn show(ui: &mut Ui, display: &Display, time: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The characters of `cells` as a string, with each mark shown after its cell.
-    fn render(text: &str) -> String {
-        cells(text)
-            .iter()
-            .map(|c| match c.mark {
-                Some(m) => format!("{}{m}", c.ch),
-                None => c.ch.to_string(),
-            })
-            .collect::<Vec<_>>()
-            .join("|")
-    }
-
-    #[test]
-    fn marks_join_the_cell_before_them() {
-        assert_eq!(render("1,234.5678"), "1,|2|3|4.|5|6|7|8");
-        assert_eq!(cells("1,234.5678").len(), 8);
-    }
-
-    #[test]
-    fn mark_can_follow_a_blank_cell() {
-        let c = cells("001-  44 .3");
-        assert_eq!(c.len(), 10);
-        assert_eq!(
-            c[8],
-            Cell {
-                ch: ' ',
-                mark: Some('.')
-            }
-        );
-        assert_eq!(
-            c[9],
-            Cell {
-                ch: '3',
-                mark: None
-            }
-        );
-    }
-
-    #[test]
-    fn exponent_gap_is_blank_cells() {
-        let c = cells("1       00");
-        assert_eq!(c.len(), 10);
-        assert!(c[1..8].iter().all(|c| c.ch == ' ' && c.mark.is_none()));
-        assert_eq!(render("-1.2345  -06"), "-|1.|2|3|4|5| | |-|0|6");
-        assert_eq!(cells("-1.2345  -06").len(), 11);
-    }
-
-    #[test]
-    fn plain_text_is_one_cell_per_character() {
-        assert_eq!(cells(" Error  4").len(), 9);
-        assert!(cells(" Error  4").iter().all(|c| c.mark.is_none()));
-        assert_eq!(cells(" Error  4")[6].ch, ' ');
-    }
-
-    #[test]
-    fn sign_cell_is_reserved() {
-        let positive = lcd_cells("1.2345  -06");
-        let negative = lcd_cells("-1.2345   06");
-        assert_eq!(positive.len(), 11);
-        assert_eq!(negative.len(), 11);
-        assert_eq!(positive[0].ch, ' ');
-        assert_eq!(negative[0].ch, '-');
-        // The exponent digits (the last two cells) coincide.
-        assert_eq!(positive[9..], negative[9..]);
-        assert_eq!(lcd_cells("001-42,21,11").len(), 11);
-        assert_eq!(lcd_cells("-1,234,567,890").len(), 11);
-        assert_eq!(lcd_cells("A--   2  2").len(), 11);
-        assert_eq!(lcd_cells("C    23  2").len(), 11);
-    }
-
-    #[test]
-    fn stray_marks_get_a_blank_cell() {
-        assert_eq!(cells(".5").len(), 2);
-        assert_eq!(
-            cells(".5")[0],
-            Cell {
-                ch: ' ',
-                mark: Some('.')
-            }
-        );
-        assert_eq!(cells("1..").len(), 2);
-        assert!(cells("").is_empty());
-    }
 
     #[test]
     fn blinking_toggles_at_two_hertz() {

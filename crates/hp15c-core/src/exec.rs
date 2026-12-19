@@ -209,7 +209,8 @@ impl Calculator {
     ///
     /// Each line runs like the same key pressed on the keyboard. Pressing a key on the
     /// calculator while the program runs or is paused stops it. Bounding `max_ops` keeps
-    /// an endless loop from hanging the caller.
+    /// an endless loop from hanging the caller. [`Driver`](crate::Driver) calls `step` once
+    /// per frame, with 500 instructions, and times the `PSE` pause for a front end.
     ///
     /// # Examples
     ///

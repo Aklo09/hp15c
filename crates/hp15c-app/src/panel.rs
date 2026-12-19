@@ -1,7 +1,7 @@
 //! The side panel: stack, machine state, registers, flags and the program listing.
 
 use eframe::egui::{self, Align, Color32, RichText, ScrollArea, Ui};
-use hp15c_core::{Calculator, Digit, Op, Pending, Real, RunState, Value};
+use hp15c_core::{Calculator, Digit, Op, Pending, Real, Reg, RunState, Value};
 
 /// State the panel keeps between frames.
 #[derive(Debug, Default)]
@@ -43,16 +43,6 @@ pub fn stack_rows(calc: &Calculator) -> Vec<(&'static str, String)> {
         .collect()
 }
 
-/// The name of data register `n` as the calculator writes it: `R0` to `R9`, `R.0` to
-/// `R.9` for 10 to 19, and `R20` upwards for the registers a `DIM` adds.
-pub fn register_label(n: u8) -> String {
-    match n {
-        0..=9 => format!("R{n}"),
-        10..=19 => format!("R.{}", n - 10),
-        _ => format!("R{n}"),
-    }
-}
-
 /// The data registers up to the highest allocated one, then I, as `(name, text)` rows.
 /// A register that cannot be read is shown as `?`.
 pub fn register_rows(calc: &Calculator) -> Vec<(String, String)> {
@@ -61,10 +51,10 @@ pub fn register_rows(calc: &Calculator) -> Vec<(String, String)> {
             let text = calc
                 .register_value_by_number(n)
                 .map_or_else(|_| "?".to_owned(), |v| calc.format(v));
-            (register_label(n), text)
+            (Reg::indirect_name(n), text)
         })
         .collect();
-    rows.push(("I".to_owned(), calc.format(calc.index_value())));
+    rows.push((Reg::I.to_string(), calc.format(calc.index_value())));
     rows
 }
 
@@ -231,12 +221,11 @@ mod tests {
 
     #[test]
     fn register_labels_follow_the_calculator() {
-        assert_eq!(register_label(0), "R0");
-        assert_eq!(register_label(9), "R9");
-        assert_eq!(register_label(10), "R.0");
-        assert_eq!(register_label(19), "R.9");
-        assert_eq!(register_label(20), "R20");
         let rows = register_rows(&Calculator::new());
+        let names: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+        assert_eq!(&names[..3], ["R0", "R1", "R2"]);
+        assert_eq!(&names[9..12], ["R9", "R.0", "R.1"]);
+        assert_eq!(names[19], "R.9");
         assert_eq!(rows.len(), 21);
         assert_eq!(rows[20].0, "I");
     }
