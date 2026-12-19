@@ -148,7 +148,7 @@ use display::DigitCount;
 use entry::Entry;
 #[cfg(feature = "serde")]
 use exec::Return;
-use exec::{IntegratorRun, ReturnStack, SolverRun};
+use exec::{IntegratorRun, ReturnStack, Run, SolverRun};
 use flags::Flags;
 use invariant::Invariant;
 use math::integrate::{MAX_DIGITS, MIN_DIGITS};
@@ -206,24 +206,32 @@ pub struct Calculator {
     rng: Rng,
     program: Program,
     program_mode: bool,
-    show_memory: bool,
-    show_imaginary: bool,
-    show_mantissa: bool,
-    run: RunState,
+    overlay: Overlay,
+    run: Run,
     returns: ReturnStack,
     solver: Option<SolverRun>,
     integrator: Option<IntegratorRun>,
     digits: DigitCount,
-    end_after_pause: bool,
     /// The key held down by [`Calculator::hold`]. It is transient and not saved.
     #[cfg_attr(feature = "serde", serde(skip))]
     held: Option<Held>,
-    /// Whether the number being keyed in was started by a program line run with `SST`,
-    /// which the next `SST` continues if its line is another digit-entry line. Only set
-    /// while `entry` is.
-    program_entry: bool,
     #[cfg_attr(feature = "serde", serde(skip))]
     internal_errors: InternalErrors,
+}
+
+/// What the display shows in place of its usual content until the next key press.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+enum Overlay {
+    /// The usual display.
+    #[default]
+    None,
+    /// The memory allocation, after MEM.
+    Memory,
+    /// The imaginary part of X, after `f (i)`. Needs complex mode and Run mode.
+    Imaginary,
+    /// The mantissa digits of X, after `f CLEAR PREFIX`. Needs Run mode.
+    Mantissa,
 }
 
 /// A key held down by [`Calculator::hold`] and not yet released.
@@ -318,16 +326,12 @@ struct CalculatorRepr {
     rng: Rng,
     program: Program,
     program_mode: bool,
-    show_memory: bool,
-    show_imaginary: bool,
-    show_mantissa: bool,
-    run: RunState,
+    overlay: Overlay,
+    run: Run,
     returns: ReturnStack,
     solver: Option<SolverRun>,
     integrator: Option<IntegratorRun>,
     digits: DigitCount,
-    end_after_pause: bool,
-    program_entry: bool,
 }
 
 #[cfg(feature = "serde")]
@@ -343,16 +347,11 @@ impl TryFrom<CalculatorRepr> for Calculator {
                 if complex { "missing" } else { "present" }
             ));
         }
-        if v.show_imaginary && (!complex || v.program_mode || v.show_memory) {
-            return Err(
-                "the imaginary X display needs complex mode, Run mode and no MEM display"
-                    .to_string(),
-            );
+        if v.overlay == Overlay::Imaginary && (!complex || v.program_mode) {
+            return Err("the imaginary X display needs complex mode and Run mode".to_string());
         }
-        if v.show_mantissa && (v.program_mode || v.show_memory || v.show_imaginary) {
-            return Err(
-                "the mantissa display needs Run mode and no MEM or imaginary X display".to_string(),
-            );
+        if v.overlay == Overlay::Mantissa && v.program_mode {
+            return Err("the mantissa display needs Run mode".to_string());
         }
         let (dd, pp) = (v.memory.highest(), v.program.registers());
         let elements = v.matrices.count();
@@ -406,17 +405,11 @@ impl TryFrom<CalculatorRepr> for Calculator {
                 v.program.len()
             ));
         }
-        if v.run != RunState::Stopped && (v.program_mode || v.error.is_some()) {
+        if v.run != Run::Stopped && (v.program_mode || v.error.is_some()) {
             return Err(format!(
                 "a program cannot be {:?} in program mode or with an error showing",
-                v.run
+                v.run.state()
             ));
-        }
-        if v.program_entry && v.entry.is_none() {
-            return Err("program_entry is set but no number is being keyed in".to_string());
-        }
-        if v.end_after_pause && v.run != RunState::Paused {
-            return Err("end_after_pause is set but the program is not paused".to_string());
         }
         Ok(Calculator {
             stack: v.stack,
@@ -432,17 +425,13 @@ impl TryFrom<CalculatorRepr> for Calculator {
             rng: v.rng,
             program: v.program,
             program_mode: v.program_mode,
-            show_memory: v.show_memory,
-            show_imaginary: v.show_imaginary,
-            show_mantissa: v.show_mantissa,
+            overlay: v.overlay,
             run: v.run,
             returns: v.returns,
             solver: v.solver,
             integrator: v.integrator,
             digits: v.digits,
-            end_after_pause: v.end_after_pause,
             held: None,
-            program_entry: v.program_entry,
             internal_errors: InternalErrors::default(),
         })
     }
@@ -672,9 +661,7 @@ impl Calculator {
         let Some(held) = self.held.take() else {
             return;
         };
-        self.show_memory = false;
-        self.show_imaginary = false;
-        self.show_mantissa = false;
+        self.overlay = Overlay::None;
         if let Some(d) = held.deferred
             && !d.cancelled
             && let Err(e) = self.press_op(d.op)
@@ -686,7 +673,7 @@ impl Calculator {
     /// The key goes down. `hold` says whether it stays down, which defers an operation
     /// that acts on release.
     fn key_down(&mut self, key: Key, hold: bool) {
-        if self.run != RunState::Stopped {
+        if self.run != Run::Stopped {
             // A key halts a running or paused program and is otherwise ignored.
             self.stop();
             self.parser.reset();
@@ -698,9 +685,7 @@ impl Calculator {
                 shows_line: false,
             });
         }
-        self.show_memory = false;
-        self.show_imaginary = false;
-        self.show_mantissa = false;
+        self.overlay = Overlay::None;
         if key == Key::On {
             self.flags.set_overflow(false);
         }
@@ -866,7 +851,7 @@ impl Calculator {
         let mark = self.radix_mark;
         let text = if let Some(e) = self.error {
             format!(" Error {:>2}", e.number())
-        } else if self.run == RunState::Running {
+        } else if self.run_state() == RunState::Running {
             "running".to_string()
         } else if let Some(d) = self.held.as_ref().and_then(|h| h.deferred.as_ref()) {
             if d.cancelled {
@@ -877,11 +862,15 @@ impl Calculator {
         } else if self.held.as_ref().is_some_and(|h| h.shows_line) {
             let line = self.program.current();
             mark.apply(display::program_line_text(line, self.program.current_op()))
-        } else if self.show_memory {
+        } else if self.overlay == Overlay::Memory {
             self.memory_status_impl().to_string()
-        } else if let Some(i) = self.stack.imaginary().filter(|_| self.show_imaginary) {
+        } else if let Some(i) = self
+            .stack
+            .imaginary()
+            .filter(|_| self.overlay == Overlay::Imaginary)
+        {
             self.format_impl(Value::Number(i.x()))
-        } else if self.show_mantissa {
+        } else if self.overlay == Overlay::Mantissa {
             self.mantissa_digits_impl()
         } else if self.program_mode {
             let line = self.program.current();
@@ -973,13 +962,7 @@ impl Calculator {
     /// assert_eq!(calc.display().text, "A     2  3");
     /// ```
     pub fn stack(&self, register: StackRegister) -> Value {
-        match register {
-            StackRegister::X => self.stack.x_value(),
-            StackRegister::Y => self.stack.y_value(),
-            StackRegister::Z => self.stack.z_value(),
-            StackRegister::T => self.stack.t_value(),
-            StackRegister::LastX => self.stack.last_x_value(),
-        }
+        self.stack.value(register)
     }
 
     /// The matrix `name`: its dimensions, elements and LU flag.
@@ -1200,8 +1183,10 @@ impl Calculator {
         let lines = program_text::load(text, pool)?;
         self.program.replace_lines(lines);
         self.clear_returns();
-        self.program_entry = false;
-        if self.run != RunState::Stopped {
+        if let Some(entry) = &mut self.entry {
+            entry.set_from_program(false);
+        }
+        if self.run != Run::Stopped {
             self.stop();
         }
         Ok(())
@@ -1404,7 +1389,6 @@ impl Calculator {
 
     /// Ends the number being keyed in, setting flag 9 if it overflowed.
     fn end_entry(&mut self) {
-        self.program_entry = false;
         if let Some(entry) = self.entry.take()
             && entry.value_checked().overflow
         {
@@ -1444,7 +1428,11 @@ impl Calculator {
                 }
                 None => self.stack.clear_x(),
             },
-            Op::ClearPrefix => self.show_mantissa = !self.program_mode,
+            Op::ClearPrefix => {
+                if !self.program_mode {
+                    self.overlay = Overlay::Mantissa;
+                }
+            }
             Op::Enter => self.stack.enter(),
             Op::Arith(a)
                 if self.stack.y_value().as_matrix().is_some()
@@ -1614,7 +1602,7 @@ impl Calculator {
             }
             Op::ProgramMode => self.program_mode = !self.program_mode,
             Op::BackStep => self.program.step_back(),
-            Op::MemoryStatus => self.show_memory = true,
+            Op::MemoryStatus => self.overlay = Overlay::Memory,
             Op::ClearProgram => {
                 self.program.rewind();
                 self.clear_returns();
@@ -1635,7 +1623,7 @@ impl Calculator {
                 if !self.flags.complex() {
                     return Err(Error::ImproperRegister);
                 }
-                self.show_imaginary = true;
+                self.overlay = Overlay::Imaginary;
             }
             // Branching, stopping and pausing are done by `press_op` and the executor.
             Op::Label(_)
@@ -1763,7 +1751,7 @@ impl Calculator {
                 self.program.clear();
                 self.clear_returns();
             }
-            Op::MemoryStatus => self.show_memory = true,
+            Op::MemoryStatus => self.overlay = Overlay::Memory,
             Op::UserMode => self.parser.toggle_user(),
             op if op.is_programmable() => {
                 // The edit drops a SOLVE or ∫ in progress, so its registers do not count.
@@ -2621,9 +2609,10 @@ mod tests {
         let c = Calculator::new();
         let json = serde_json::to_string(&c).unwrap();
         assert!(serde_json::from_str::<Calculator>(&json).is_ok());
-        let bad = json.replace("\"highest\":19", "\"highest\":40");
-        assert_ne!(bad, json);
-        assert!(serde_json::from_str::<Calculator>(&bad).is_err());
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let registers = value["memory"]["registers"].as_array_mut().unwrap();
+        registers.resize(67, serde_json::to_value(Real::ZERO).unwrap());
+        assert!(serde_json::from_value::<Calculator>(value).is_err());
     }
 
     #[cfg(feature = "serde")]
@@ -2714,33 +2703,29 @@ mod tests {
         // Showing imaginary X outside complex mode.
         let plain = serde_json::to_value(Calculator::new()).unwrap();
         let mut value = plain.clone();
-        value["show_imaginary"] = serde_json::Value::Bool(true);
+        value["overlay"] = "Imaginary".into();
         assert!(serde_json::from_value::<Calculator>(value).is_err());
         assert!(serde_json::from_value::<Calculator>(plain.clone()).is_ok());
 
-        // Showing the mantissa together with program mode, the MEM display or imaginary X.
-        for field in ["program_mode", "show_memory", "show_imaginary"] {
-            let mut value = plain.clone();
-            value["show_mantissa"] = serde_json::Value::Bool(true);
-            assert!(serde_json::from_value::<Calculator>(value.clone()).is_ok());
-            value[field] = serde_json::Value::Bool(true);
-            assert!(
-                serde_json::from_value::<Calculator>(value).is_err(),
-                "{field}"
-            );
-        }
+        // Showing the mantissa together with program mode.
+        let mut value = plain.clone();
+        value["overlay"] = "Mantissa".into();
+        assert!(serde_json::from_value::<Calculator>(value.clone()).is_ok());
+        value["program_mode"] = true.into();
+        assert!(serde_json::from_value::<Calculator>(value).is_err());
 
-        // Showing imaginary X together with program mode or the MEM display.
-        for field in ["program_mode", "show_memory"] {
-            let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
-            value["show_imaginary"] = serde_json::Value::Bool(true);
-            assert!(serde_json::from_value::<Calculator>(value.clone()).is_ok());
-            value[field] = serde_json::Value::Bool(true);
-            assert!(
-                serde_json::from_value::<Calculator>(value).is_err(),
-                "{field}"
-            );
-        }
+        // Showing imaginary X together with program mode.
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        value["overlay"] = "Imaginary".into();
+        assert!(serde_json::from_value::<Calculator>(value.clone()).is_ok());
+        value["program_mode"] = true.into();
+        assert!(serde_json::from_value::<Calculator>(value).is_err());
+
+        // The MEM display is allowed in program mode.
+        let mut value = plain;
+        value["overlay"] = "Memory".into();
+        value["program_mode"] = true.into();
+        assert!(serde_json::from_value::<Calculator>(value).is_ok());
     }
 
     #[cfg(feature = "serde")]
@@ -2819,8 +2804,8 @@ mod tests {
             load(&|v| v["matrices"]["matrices"][0]["elements"] = serde_json::json!([])).is_err()
         );
         // A register or the stack can hold only the letters A to E.
-        assert!(load(&|v| v["stack"]["x"] = "E".into()).is_ok());
-        assert!(load(&|v| v["stack"]["x"] = "F".into()).is_err());
+        assert!(load(&|v| v["stack"]["regs"]["x"] = "E".into()).is_ok());
+        assert!(load(&|v| v["stack"]["regs"]["x"] = "F".into()).is_err());
         assert!(load(&|v| v["memory"]["registers"][5] = "B".into()).is_ok());
         // Matrix elements count in the pool: dd = 19 leaves 46 registers, so 6 + 40 fit
         // and 6 + 41 do not.
@@ -2846,26 +2831,14 @@ mod tests {
 
     #[cfg(feature = "serde")]
     #[test]
-    fn deserialize_rejects_an_sst_entry_flag_without_an_entry() {
-        let mut c = Calculator::new();
-        c.press_keys("5").unwrap();
-        let mut state = serde_json::to_value(&c).unwrap();
-        state["program_entry"] = true.into();
-        assert!(serde_json::from_value::<Calculator>(state.clone()).is_ok());
-        state["entry"] = serde_json::Value::Null;
-        assert!(serde_json::from_value::<Calculator>(state).is_err());
-    }
-
-    #[cfg(feature = "serde")]
-    #[test]
     fn lu_form_shows_two_dashes() {
         let mut c = Calculator::new();
         c.press_keys("2 ENTER 2 f SIN 10x RCL CHS 10x").unwrap();
         let mut state = serde_json::to_value(&c).unwrap();
-        // The flag needs a pivot record; without one the state is rejected.
-        state["matrices"]["matrices"][2]["lu"] = true.into();
+        // An LU form needs a valid pivot record; an empty one is rejected.
+        state["matrices"]["matrices"][2]["lu"] = serde_json::json!([]);
         assert!(serde_json::from_value::<Calculator>(state.clone()).is_err());
-        state["matrices"]["matrices"][2]["pivots"] = serde_json::json!([1, 1]);
+        state["matrices"]["matrices"][2]["lu"] = serde_json::json!([1, 1]);
         let c: Calculator = serde_json::from_value(state.clone()).unwrap();
         assert!(c.matrix(MatrixName::C).is_lu());
         assert_eq!(c.display().text, "C--   2  2");
@@ -2934,7 +2907,6 @@ mod tests {
         assert!(serde_json::from_str::<Calculator>(&json).is_ok());
         // One more data register no longer fits.
         let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
-        value["memory"]["highest"] = 61.into();
         let registers = value["memory"]["registers"].as_array_mut().unwrap();
         registers.push(serde_json::to_value(Real::ZERO).unwrap());
         assert!(serde_json::from_value::<Calculator>(value.clone()).is_err());
@@ -3026,7 +2998,7 @@ mod tests {
                 } else {
                     Key::ALL[rng.below(39)]
                 };
-                let checked = c.run == RunState::Stopped && c.error.is_none();
+                let checked = c.run == Run::Stopped && c.error.is_none();
                 let before = Kept::of(&c);
                 c.press(key);
                 if checked && c.error.is_some() {

@@ -32,6 +32,9 @@ pub(crate) struct Entry {
     /// Number of digits before the decimal point, once a point has been typed.
     point: Option<usize>,
     exponent: Option<ExponentEntry>,
+    /// Whether a program line run with `SST` started the number, so that the next `SST`
+    /// continues it if its line is another digit-entry line.
+    from_program: bool,
 }
 
 /// Unvalidated form of [`Entry`] read by serde, checked by `TryFrom`.
@@ -42,6 +45,7 @@ struct EntryRepr {
     digits: Vec<u8>,
     point: Option<usize>,
     exponent: Option<ExponentEntry>,
+    from_program: bool,
 }
 
 #[cfg(feature = "serde")]
@@ -59,6 +63,7 @@ impl TryFrom<EntryRepr> for Entry {
                 digits: r.digits,
                 point: r.point,
                 exponent: r.exponent,
+                from_program: r.from_program,
             })
         } else {
             Err("invalid Entry: at most 10 digits (0-9) and a 2-digit exponent".to_owned())
@@ -67,6 +72,16 @@ impl TryFrom<EntryRepr> for Entry {
 }
 
 impl Entry {
+    /// Whether a program line run with `SST` started the number.
+    pub fn started_by_program(&self) -> bool {
+        self.from_program
+    }
+
+    /// Sets whether a program line run with `SST` started the number.
+    pub fn set_from_program(&mut self, from_program: bool) {
+        self.from_program = from_program;
+    }
+
     /// Adds a digit to the mantissa, or to the exponent after EEX, where the last two
     /// digits typed are kept. Leading zeros are kept and count towards the 10 digits, so
     /// `0 5` reads `05` and `0 0 0 0 1 2 3 4 5 6 7` shows `0,000,123,456`; digits past

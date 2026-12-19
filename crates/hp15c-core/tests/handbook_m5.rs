@@ -476,7 +476,7 @@ fn recalling_and_storing_descriptors_leaves_lastx() {
 fn lstx_recalls_a_descriptor() {
     let calc = with_a(2, 2);
     let mut state = serde_json::to_value(&calc).unwrap();
-    state["stack"]["last_x"] = serde_json::json!("A");
+    state["stack"]["regs"]["last_x"] = serde_json::json!("A");
     let mut calc: Calculator = serde_json::from_value(state).unwrap();
     assert_eq!(calc.stack(LastX), A);
     assert_eq!(calc.stack(LastX).as_number(), None);
@@ -1131,7 +1131,7 @@ fn serde_round_trip_and_checks() {
     assert!(load(&|v| v["matrices"]["matrices"][0]["rows"] = 3.into()).is_err());
     assert!(load(&|v| v["matrices"]["matrices"][0]["elements"] = serde_json::json!([])).is_err());
     // Only the letters A to E are descriptors.
-    assert!(load(&|v| v["stack"]["x"] = "F".into()).is_err());
+    assert!(load(&|v| v["stack"]["regs"]["x"] = "F".into()).is_err());
     // Matrix elements count in the pool: 46 are free at dd = 19; A and B hold 8.
     let zero = serde_json::to_value(Real::ZERO).unwrap();
     let big_c = |len: usize| {
