@@ -1,7 +1,7 @@
 //! Tests that run the whole [`App`] without a window: they tap where a text is drawn and
 //! look at what the next frames draw.
 
-use crate::app::App;
+use crate::app::{App, restore};
 use crate::fonts;
 use eframe::App as _;
 use eframe::egui::{
@@ -32,11 +32,15 @@ struct Window {
 
 impl Window {
     fn new(size: Vec2, calc: Calculator) -> Window {
+        Window::with_app(size, App::with_calculator(calc))
+    }
+
+    fn with_app(size: Vec2, app: App) -> Window {
         let ctx = Context::default();
         fonts::install(&ctx);
         let mut window = Window {
             ctx,
-            app: App::with_calculator(calc),
+            app,
             frame: eframe::Frame::_new_kittest(),
             size,
             time: 0.0,
@@ -287,4 +291,23 @@ fn taps_on_the_program_text_window_press_no_key_under_it() {
     }
     assert!(window.find("Current program").is_some());
     assert_eq!(window.app.calculator(), &Calculator::new());
+}
+
+#[test]
+fn a_lost_state_is_explained_until_the_message_is_closed() {
+    for size in [SIDEWAYS, UPRIGHT, vec2(400.0, 260.0)] {
+        let restored = restore(Some("an old state"), Some("001- 36"));
+        let mut window = Window::with_app(size, App::restored(restored));
+        assert!(
+            window.find("Your program is still there").is_some(),
+            "{size}"
+        );
+        window.tap("OK");
+        assert!(
+            window.find("Your program is still there").is_none(),
+            "{size}"
+        );
+        window.tap("EEX");
+        assert_eq!(window.display(), "1       00", "{size}");
+    }
 }
