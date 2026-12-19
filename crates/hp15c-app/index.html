@@ -7,6 +7,22 @@
     <title>HP-15C</title>
     <base data-trunk-public-url>
     <link data-trunk rel="rust" data-bin="hp15c-app" data-wasm-opt="z">
+
+    <!-- The icon, and what makes it open without the browser's bars from a home screen. -->
+    <link rel="icon" href="icon-192.png">
+    <link rel="apple-touch-icon" href="icon-180.png">
+    <link rel="manifest" href="manifest.json">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black">
+    <meta name="apple-mobile-web-app-title" content="HP-15C">
+    <meta name="theme-color" content="#1b1b1b">
+    <link data-trunk rel="copy-file" href="web/icon-180.png">
+    <link data-trunk rel="copy-file" href="web/icon-192.png">
+    <link data-trunk rel="copy-file" href="web/icon-512.png">
+    <link data-trunk rel="copy-file" href="web/manifest.json">
+    <!-- The licence of the font inside the app. -->
+    <link data-trunk rel="copy-file" href="assets/DejaVu-LICENSE.txt">
     <style>
         html, body {
             height: 100%;
