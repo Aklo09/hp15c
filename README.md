@@ -31,7 +31,7 @@ cargo run -p hp15c-app --release
 
 **Programs as text:** the panel's "Program text…" button shows the current program, to copy, and loads one that you paste in.
 
-**Memory:** the app keeps its state when you close it, like the calculator's Continuous Memory. In a browser it is stored in that browser only. The panel's Reset button clears it.
+**Memory:** the app keeps its state when you close it, like the calculator's Continuous Memory. In a browser it is stored in that browser only. After an update that cannot read the old state, your program is still there and the rest starts afresh. The panel's Reset button clears it.
 
 ## How faithful it is
 

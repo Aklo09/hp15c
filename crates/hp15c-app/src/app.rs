@@ -9,6 +9,8 @@ use std::time::Duration;
 
 /// Key under which the calculator is stored in eframe's storage.
 const STORAGE_KEY: &str = "calculator";
+/// Key under which the program is stored as text, for when the calculator cannot be read.
+const PROGRAM_KEY: &str = "program";
 /// Space between the display and the keyboard, at scale 1.
 const DISPLAY_GAP: f32 = 12.0;
 /// Width and height of the button that opens and closes the panel, large enough for a
@@ -50,6 +52,8 @@ pub struct App {
     /// so turning a phone sideways does not cover the keys.
     over_open: bool,
     program_text: ProgramTextWindow,
+    /// The saved state that could not be read, until the user closes the message about it.
+    lost: Option<LostState>,
 }
 
 /// Size of the calculator, the display above the keyboard, at scale 1.
@@ -67,12 +71,45 @@ fn loaded_message(lines: usize) -> String {
     format!("Loaded {lines} {unit}")
 }
 
-/// The calculator saved in `stored`, or a Continuous Memory reset if there is none or it
-/// cannot be read.
-pub fn restore(stored: Option<&str>) -> Calculator {
-    stored
-        .and_then(|s| serde_json::from_str(s).ok())
-        .unwrap_or_default()
+/// What the app starts with: the calculator, and whether its saved state was lost.
+pub struct Restored {
+    pub calc: Calculator,
+    pub lost: Option<LostState>,
+}
+
+/// A saved state that could not be read, as after an update that changed its form.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LostState {
+    /// How many program lines were loaded from the program kept as text.
+    pub program_lines: usize,
+}
+
+/// The calculator saved in `state`, or a Continuous Memory reset if there is none or it
+/// cannot be read. In that case the program comes from `program`, its text saved beside the
+/// state, whose form does not change between versions.
+pub fn restore(state: Option<&str>, program: Option<&str>) -> Restored {
+    if let Some(calc) = state.and_then(|s| serde_json::from_str(s).ok()) {
+        return Restored { calc, lost: None };
+    }
+    let calc = program.and_then(with_program).unwrap_or_default();
+    let program_lines = calc.program_lines().len();
+    Restored {
+        calc,
+        lost: state.map(|_| LostState { program_lines }),
+    }
+}
+
+/// A calculator after a reset with `program` in its memory, or `None` if it cannot be
+/// loaded. A program too long for the memory left by the usual 20 data registers gets the
+/// room of all but two.
+fn with_program(program: &str) -> Option<Calculator> {
+    let mut calc = Calculator::new();
+    if calc.load_program(program).is_err() {
+        // 1 DIM (i), then CLx.
+        calc.press_keys("1 f SIN COS g BSP").ok()?;
+        calc.load_program(program).ok()?;
+    }
+    Some(calc)
 }
 
 impl App {
@@ -87,14 +124,26 @@ impl App {
             docked_open: true,
             over_open: false,
             program_text: ProgramTextWindow::default(),
+            lost: None,
         }
     }
 
     /// Creates the app, restoring the calculator from storage and installing the fonts.
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         crate::fonts::install(&cc.egui_ctx);
-        let stored = cc.storage.and_then(|s| s.get_string(STORAGE_KEY));
-        Self::with_calculator(restore(stored.as_deref()))
+        let stored = |key| cc.storage.and_then(|s| s.get_string(key));
+        Self::restored(restore(
+            stored(STORAGE_KEY).as_deref(),
+            stored(PROGRAM_KEY).as_deref(),
+        ))
+    }
+
+    /// Creates the app with what was restored, and tells the user if the state was lost.
+    pub fn restored(restored: Restored) -> Self {
+        Self {
+            lost: restored.lost,
+            ..Self::with_calculator(restored.calc)
+        }
     }
 
     /// The calculator.
@@ -257,6 +306,28 @@ impl App {
         }
     }
 
+    /// Says what was kept of a saved state that could not be read, until it is closed.
+    fn lost_state_message(&mut self, ctx: &Context) {
+        let Some(LostState { program_lines }) = self.lost else {
+            return;
+        };
+        let modal = egui::Modal::new(egui::Id::unique("lost state")).show(ctx, |ui| {
+            ui.set_max_width(280.0);
+            ui.heading("The calculator was updated");
+            ui.label("It cannot read the state that the earlier version saved.");
+            ui.label(if program_lines > 0 {
+                "Your program is still there. The stack, the registers, the matrices and the \
+                 settings start afresh."
+            } else {
+                "It starts afresh."
+            });
+            ui.button("OK").clicked()
+        });
+        if modal.inner || modal.should_close() {
+            self.lost = None;
+        }
+    }
+
     fn program_text_window(&mut self, ctx: &Context) {
         let mut open = self.program_text.open;
         egui::Window::new("Program text")
@@ -396,6 +467,7 @@ impl eframe::App for App {
             self.show_panel_over(&ctx, window);
         }
         self.program_text_window(&ctx);
+        self.lost_state_message(&ctx);
     }
 
     /// How often the state is saved while the app runs. It is also saved when the app
@@ -409,6 +481,7 @@ impl eframe::App for App {
         if let Ok(json) = serde_json::to_string(&self.calc) {
             storage.set_string(STORAGE_KEY, json);
         }
+        storage.set_string(PROGRAM_KEY, self.calc.save_program());
     }
 }
 
@@ -535,11 +608,85 @@ mod tests {
         let mut calc = Calculator::new();
         calc.press_keys("4 2").unwrap();
         let json = serde_json::to_string(&calc).unwrap();
-        assert_eq!(restore(Some(&json)).display().text, "42");
-        assert_eq!(restore(None).display(), Calculator::new().display());
+        let restored = restore(Some(&json), None);
+        assert_eq!(restored.calc, calc);
+        assert_eq!(restored.lost, None);
+        // The first start is not a loss.
+        let first = restore(None, None);
+        assert_eq!(first.calc, Calculator::new());
+        assert_eq!(first.lost, None);
+        let unreadable = restore(Some("not json"), None);
+        assert_eq!(unreadable.calc, Calculator::new());
+        assert_eq!(unreadable.lost, Some(LostState { program_lines: 0 }));
+    }
+
+    #[test]
+    fn the_program_survives_a_state_that_cannot_be_read() {
+        let mut calc = Calculator::new();
+        calc.press_keys("g R/S f SST sqrt g sqrt g GSB g R/S 5 STO 1")
+            .unwrap();
+        let program = calc.save_program();
+        let restored = restore(Some("an old state"), Some(&program));
+        assert_eq!(restored.lost, Some(LostState { program_lines: 3 }));
+        assert_eq!(restored.calc.program_lines(), calc.program_lines());
+        // The program was loaded and nothing else.
+        let mut expected = Calculator::new();
+        expected.load_program(&program).unwrap();
+        assert_eq!(restored.calc, expected);
+        // A state that can be read is used as it is, whatever the text says.
+        let json = serde_json::to_string(&calc).unwrap();
+        let restored = restore(Some(&json), Some("001- 1"));
+        assert_eq!(restored.calc, calc);
+    }
+
+    #[test]
+    fn the_longest_program_survives_too() {
+        // 448 bytes fill the memory, with only R0 and R1 left for data.
+        let program = "36\n".repeat(448);
+        let restored = restore(Some("an old state"), Some(&program));
+        assert_eq!(restored.lost, Some(LostState { program_lines: 448 }));
+        assert_eq!(restored.calc.display().text, "0.0000");
+        assert_eq!(restored.calc.highest_register(), 1);
+        // Text that is no program is ignored.
+        let restored = restore(Some("an old state"), Some("no program"));
+        assert_eq!(restored.calc, Calculator::new());
+    }
+
+    /// Storage in memory, as eframe's file or the browser's local storage.
+    #[derive(Default)]
+    struct Memory(std::collections::HashMap<String, String>);
+
+    impl eframe::Storage for Memory {
+        fn get_string(&self, key: &str) -> Option<String> {
+            self.0.get(key).cloned()
+        }
+
+        fn set_string(&mut self, key: &str, value: String) {
+            self.0.insert(key.to_owned(), value);
+        }
+
+        fn remove_string(&mut self, key: &str) {
+            self.0.remove(key);
+        }
+
+        fn flush(&mut self) {}
+    }
+
+    #[test]
+    fn saving_keeps_the_state_and_the_program() {
+        use eframe::{App as _, Storage as _};
+        let mut app = App::with_calculator(Calculator::new());
+        press_all(&mut app, "g R/S f SST sqrt 1 g R/S 4 2");
+        let mut storage = Memory::default();
+        app.save(&mut storage);
+        let state = storage.get_string(STORAGE_KEY);
+        let program = storage.get_string(PROGRAM_KEY);
+        let restored = restore(state.as_deref(), program.as_deref());
+        assert_eq!(&restored.calc, app.calculator());
+        let restored = restore(Some("an old state"), program.as_deref());
         assert_eq!(
-            restore(Some("not json")).display(),
-            Calculator::new().display()
+            restored.calc.program_lines(),
+            app.calculator().program_lines()
         );
     }
 }
