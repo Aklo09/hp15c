@@ -4,44 +4,7 @@ use crate::display::to_f32;
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
-use hp15c_core::Key;
-
-/// Number of columns of the keyboard.
-pub const COLUMNS: usize = 10;
-/// Number of rows of the keyboard.
-pub const ROWS: usize = 4;
-
-/// Where a key sits on the keyboard.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct KeyPos {
-    /// Row of the key's top edge, 0 to 3 from the top.
-    pub row: usize,
-    /// Column, 0 to 9 from the left.
-    pub col: usize,
-    /// How many rows the key spans: 2 for ENTER, 1 for every other key.
-    pub height: usize,
-}
-
-/// The position of `key` on the keyboard.
-///
-/// `Key::ALL` lists the keys row by row. Rows 0 to 2 hold ten keys each. ENTER is the
-/// sixth key of row 2 and also covers the sixth column of row 3, so row 3 holds nine
-/// keys and skips that column.
-pub fn position(key: Key) -> KeyPos {
-    let index = Key::ALL.iter().position(|&k| k == key).unwrap_or(0);
-    let (row, col) = (index / COLUMNS, index % COLUMNS);
-    let enter_col = 5;
-    let col = if row == 3 && col >= enter_col {
-        col + 1
-    } else {
-        col
-    };
-    KeyPos {
-        row,
-        col,
-        height: if key == Key::Enter { 2 } else { 1 },
-    }
-}
+use hp15c_core::{Key, KeyPosition};
 
 /// The calculator key for a character typed on the PC keyboard, if there is one.
 ///
@@ -241,13 +204,13 @@ const BLUE: Color32 = Color32::from_rgb(140, 196, 255);
 pub fn size() -> Vec2 {
     let pitch_y = GOLD_BAND + KEY_SIZE.y + GAP;
     Vec2::new(
-        to_f32(COLUMNS) * (KEY_SIZE.x + GAP) - GAP,
-        to_f32(ROWS) * pitch_y - GAP + BRACKET_BAND,
+        to_f32(Key::COLUMNS) * (KEY_SIZE.x + GAP) - GAP,
+        to_f32(Key::ROWS) * pitch_y - GAP + BRACKET_BAND,
     )
 }
 
 /// The rectangle of a key's body, relative to the keyboard's top left corner.
-fn key_rect(origin: Pos2, pos: KeyPos) -> Rect {
+fn key_rect(origin: Pos2, pos: KeyPosition) -> Rect {
     let pitch_y = GOLD_BAND + KEY_SIZE.y + GAP;
     let bracket = if pos.row >= 2 { BRACKET_BAND } else { 0.0 };
     let x = origin.x + to_f32(pos.col) * (KEY_SIZE.x + GAP);
@@ -270,7 +233,7 @@ pub fn show(ui: &mut Ui) -> Vec<KeyAction> {
 
     for key in Key::ALL {
         let labels = key.labels();
-        let rect = key_rect(area.min, position(key));
+        let rect = key_rect(area.min, key.position());
         let response = ui.interact(
             rect,
             egui::Id::unique(("key", key.mnemonic())),
@@ -303,7 +266,7 @@ pub fn show(ui: &mut Ui) -> Vec<KeyAction> {
 
         let face_top = rect.bottom() - FACE_HEIGHT;
         let top_center = Pos2::new(rect.center().x, (rect.top() + face_top) / 2.0);
-        if position(key).height > 1 {
+        if key.position().height > 1 {
             paint_vertical(&painter, top_center, labels.primary, &label_font, ink);
         } else {
             paint_label(&painter, top_center, labels.primary, &label_font, ink);
@@ -370,8 +333,8 @@ fn draw_bracket(painter: &egui::Painter, origin: Pos2, key: Key) {
     }
     let text = first.labels().bracket.unwrap_or_default();
     let (left, right) = (
-        key_rect(origin, position(first)),
-        key_rect(origin, position(last)),
+        key_rect(origin, first.position()),
+        key_rect(origin, last.position()),
     );
     let y = left.top() - GOLD_BAND - 5.0;
     let (x0, x1) = (left.left() + 4.0, right.right() - 4.0);
@@ -391,50 +354,6 @@ fn draw_bracket(painter: &egui::Painter, origin: Pos2, key: Key) {
 mod tests {
     use super::*;
     use egui::{Event, Modifiers};
-    use std::collections::HashSet;
-
-    #[test]
-    fn every_key_has_exactly_one_position() {
-        let mut cells = HashSet::new();
-        for key in Key::ALL {
-            let p = position(key);
-            for row in p.row..p.row + p.height {
-                assert!(row < ROWS && p.col < COLUMNS);
-                assert!(cells.insert((row, p.col)), "{key:?} overlaps another key");
-            }
-        }
-        assert_eq!(Key::ALL.len(), 39);
-        // 4 rows of 10 cells, all covered.
-        assert_eq!(cells.len(), ROWS * COLUMNS);
-    }
-
-    #[test]
-    fn enter_alone_is_two_rows_tall() {
-        for key in Key::ALL {
-            let expected = if key == Key::Enter { 2 } else { 1 };
-            assert_eq!(position(key).height, expected, "{key:?}");
-        }
-        let enter = position(Key::Enter);
-        assert_eq!((enter.row, enter.col), (2, 5));
-    }
-
-    #[test]
-    fn rows_have_ten_ten_ten_and_nine_keys() {
-        let mut counts = [0; ROWS];
-        for key in Key::ALL {
-            counts[position(key).row] += 1;
-        }
-        assert_eq!(counts, [10, 10, 10, 9]);
-        assert_eq!(
-            position(Key::On),
-            KeyPos {
-                row: 3,
-                col: 0,
-                height: 1
-            }
-        );
-        assert_eq!(position(Key::D0).col, 6);
-    }
 
     #[test]
     fn text_map_matches_the_table() {

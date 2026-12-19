@@ -3,81 +3,11 @@
 use crate::keyboard::KeyAction;
 use crate::{display, keyboard, panel};
 use eframe::egui::{self, Context, Ui};
-use hp15c_core::{Calculator, Key, RunState};
+use hp15c_core::{Calculator, Driver, Key, Wake};
 use std::time::Duration;
 
 /// Key under which the calculator is stored in eframe's storage.
 const STORAGE_KEY: &str = "calculator";
-/// Instructions run per frame while a program is running.
-const OPS_PER_FRAME: usize = 500;
-/// How long X stays shown after a `PSE`, in seconds.
-const PAUSE_SECS: f64 = 1.0;
-/// How long a key is held before the calculator is told with `hold_timeout`, in seconds.
-/// An HP-15C shows `null` for a held matrix element STO or RCL after about this long.
-const HOLD_TIMEOUT_SECS: f64 = 3.0;
-
-/// When the app wants to be called again after [`Runner::advance`].
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Wake {
-    /// Nothing is running; wait for input.
-    Idle,
-    /// A program is running; call again on the next frame.
-    NextFrame,
-    /// A program is paused; call again at this time (egui clock, seconds).
-    At(f64),
-}
-
-/// Drives a running program frame by frame and times the `PSE` pauses.
-///
-/// It reads time only from the `now` argument, so tests can supply a fake clock.
-#[derive(Debug, Default)]
-pub struct Runner {
-    /// When the current pause ends.
-    resume_at: Option<f64>,
-}
-
-impl Runner {
-    /// Forgets any pause deadline. Call it when a key stops or restarts the program.
-    pub fn reset(&mut self) {
-        self.resume_at = None;
-    }
-
-    /// Runs the program for one frame at time `now` (seconds).
-    ///
-    /// While the program runs, this executes up to 500 instructions. On a pause it
-    /// leaves the program alone until one second has passed since the pause began, then
-    /// continues it. Does nothing when no program runs.
-    pub fn advance(&mut self, calc: &mut Calculator, now: f64) -> Wake {
-        let mut state = calc.run_state();
-        if state == RunState::Paused {
-            match self.resume_at {
-                Some(t) if now < t => return Wake::At(t),
-                Some(_) => {}
-                None => {
-                    let t = now + PAUSE_SECS;
-                    self.resume_at = Some(t);
-                    return Wake::At(t);
-                }
-            }
-        }
-        if state != RunState::Stopped {
-            self.resume_at = None;
-            state = calc.step(OPS_PER_FRAME);
-        }
-        match state {
-            RunState::Stopped => {
-                self.resume_at = None;
-                Wake::Idle
-            }
-            RunState::Running => Wake::NextFrame,
-            RunState::Paused => {
-                let t = now + PAUSE_SECS;
-                self.resume_at = Some(t);
-                Wake::At(t)
-            }
-        }
-    }
-}
 
 /// The state of the Program text window.
 #[derive(Debug, Default)]
@@ -96,22 +26,13 @@ enum Source {
     Keyboard,
 }
 
-/// The key the calculator is holding, and since when.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct HeldKey {
-    key: Key,
-    source: Source,
-    /// When the key went down (egui clock, seconds).
-    since: f64,
-    /// Whether `hold_timeout` was already called for this hold.
-    timed_out: bool,
-}
-
 /// The calculator and everything the window needs around it.
 pub struct App {
     calc: Calculator,
-    runner: Runner,
-    held: Option<HeldKey>,
+    driver: Driver,
+    /// The key the calculator is holding and what put it down, so that a key coming up
+    /// ends only the hold it belongs to.
+    held: Option<(Key, Source)>,
     panel: panel::PanelState,
     program_text: ProgramTextWindow,
 }
@@ -135,7 +56,7 @@ impl App {
     pub fn with_calculator(calc: Calculator) -> Self {
         Self {
             calc,
-            runner: Runner::default(),
+            driver: Driver::default(),
             held: None,
             panel: panel::PanelState::default(),
             program_text: ProgramTextWindow::default(),
@@ -158,27 +79,19 @@ impl App {
     /// Presses `key` as a whole keystroke, such as a typed character. It ends any key
     /// that is held.
     pub fn press(&mut self, key: Key) {
-        self.calc.press(key);
-        self.runner.reset();
+        self.driver.press(&mut self.calc, key);
         self.held = None;
     }
 
     /// Puts `key` down at time `now` (seconds), held by `source`, until it comes up.
     fn hold(&mut self, key: Key, source: Source, now: f64) {
-        self.calc.hold(key);
-        self.runner.reset();
-        self.held = Some(HeldKey {
-            key,
-            source,
-            since: now,
-            timed_out: false,
-        });
+        self.driver.hold(&mut self.calc, key, now);
+        self.held = Some((key, source));
     }
 
     /// Lets go of the held key.
     fn release(&mut self) {
-        self.calc.release();
-        self.runner.reset();
+        self.driver.release(&mut self.calc);
         self.held = None;
     }
 
@@ -192,15 +105,15 @@ impl App {
             KeyAction::PointerDown(key) => self.hold(key, Source::Pointer, now),
             KeyAction::KeyDown(key) => self.hold(key, Source::Keyboard, now),
             KeyAction::PointerUp => {
-                if self.held.is_some_and(|h| h.source == Source::Pointer) {
+                if self
+                    .held
+                    .is_some_and(|(_, source)| source == Source::Pointer)
+                {
                     self.release();
                 }
             }
             KeyAction::KeyUp(key) => {
-                if self
-                    .held
-                    .is_some_and(|h| h.source == Source::Keyboard && h.key == key)
-                {
+                if self.held == Some((key, Source::Keyboard)) {
                     self.release();
                 }
             }
@@ -215,30 +128,11 @@ impl App {
         }
     }
 
-    /// Tells the calculator once that the held key has been down for 3 seconds.
-    ///
-    /// Returns how long to wait before calling again (0 right after the timeout fired,
-    /// so that the frame shows its effect), or `None` when no hold is waiting.
-    pub fn check_hold(&mut self, now: f64) -> Option<f64> {
-        let held = self.held.as_mut().filter(|h| !h.timed_out)?;
-        let remaining = held.since + HOLD_TIMEOUT_SECS - now;
-        if remaining > 0.0 {
-            return Some(remaining);
-        }
-        held.timed_out = true;
-        self.calc.hold_timeout();
-        Some(0.0)
-    }
-
-    /// Runs the program for one frame; see [`Runner::advance`].
-    pub fn advance(&mut self, now: f64) -> Wake {
-        self.runner.advance(&mut self.calc, now)
-    }
-
     /// Resets the calculator as a Continuous Memory reset does.
     fn reset(&mut self) {
         self.calc = Calculator::new();
-        self.runner.reset();
+        self.driver.reset();
+        self.held = None;
     }
 
     fn menu_bar(&mut self, ui: &mut Ui) {
@@ -289,7 +183,7 @@ impl App {
                         );
                     });
                 if ui.button("Load").clicked() {
-                    self.runner.reset();
+                    self.driver.reset();
                     self.program_text.result = Some(
                         self.calc
                             .load_program(&self.program_text.input)
@@ -332,7 +226,7 @@ impl eframe::App for App {
             }
         }
 
-        match self.advance(now) {
+        match self.driver.tick(&mut self.calc, now) {
             Wake::Idle => {}
             Wake::NextFrame => ctx.request_repaint(),
             Wake::At(t) => ctx.request_repaint_after(Duration::from_secs_f64((t - now).max(0.0))),
@@ -347,7 +241,12 @@ impl eframe::App for App {
                 ui.add_space(8.0);
                 display::show(ui, &self.calc.display(), now);
                 ui.add_space(12.0);
-                for action in keyboard::show(ui) {
+                let actions = keyboard::show(ui);
+                // The next frame ticks the driver, which schedules the 3-second hold deadline.
+                if !actions.is_empty() {
+                    ctx.request_repaint();
+                }
+                for action in actions {
                     self.apply(action, now);
                 }
                 ui.add_space(8.0);
@@ -355,10 +254,6 @@ impl eframe::App for App {
             });
         });
         self.program_text_window(&ctx);
-
-        if let Some(wait) = self.check_hold(now) {
-            ctx.request_repaint_after(Duration::from_secs_f64(wait));
-        }
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -415,7 +310,7 @@ mod tests {
         assert!(app.calculator().is_held());
         app.focus_lost();
         assert!(!app.calculator().is_held());
-        assert_eq!(app.check_hold(10.0), None);
+        assert_eq!(app.held, None);
     }
 
     #[test]
@@ -423,25 +318,9 @@ mod tests {
         let mut app = waiting_to_store();
         app.apply(KeyAction::PointerDown(Key::Sqrt), 1.0);
         assert_eq!(app.calculator().display().text, "A  1,1");
-        assert_eq!(app.check_hold(2.0), Some(2.0));
         app.apply(KeyAction::PointerUp, 2.5);
         assert!(!app.calculator().is_held());
         assert_eq!(app.calculator().display().text, "7.0000");
-        assert_eq!(app.check_hold(10.0), None);
-    }
-
-    #[test]
-    fn the_timeout_fires_once_after_three_seconds() {
-        let mut app = waiting_to_store();
-        app.apply(KeyAction::PointerDown(Key::Sqrt), 1.0);
-        let wait = app.check_hold(3.9).unwrap();
-        assert!((wait - 0.1).abs() < 1e-9, "{wait}");
-        assert_eq!(app.calculator().display().text, "A  1,1");
-        assert_eq!(app.check_hold(4.0), Some(0.0));
-        assert_eq!(app.calculator().display().text, "null");
-        assert_eq!(app.check_hold(5.0), None);
-        app.apply(KeyAction::PointerUp, 6.0);
-        assert_eq!(app.calculator().display().text, "7");
     }
 
     #[test]
@@ -464,7 +343,7 @@ mod tests {
         app.apply(KeyAction::KeyDown(Key::Backspace), 0.0);
         app.apply(KeyAction::Press(Key::D5), 0.1);
         assert!(!app.calculator().is_held());
-        assert_eq!(app.check_hold(9.0), None);
+        assert_eq!(app.held, None);
         // The pointer button coming up later does nothing.
         app.apply(KeyAction::PointerUp, 0.2);
     }
@@ -481,38 +360,17 @@ mod tests {
         assert!(!app.calculator().is_held());
     }
 
-    /// LBL A, 1, PSE, 2, RTN, started with f A.
-    fn pausing_program() -> App {
-        let mut app = App::with_calculator(Calculator::new());
-        press_all(&mut app, "g R/S f SST sqrt 1 f R/S 2 g GSB g R/S f sqrt");
-        app
-    }
-
     #[test]
-    fn program_runs_through_a_pause_on_a_fake_clock() {
-        let mut app = pausing_program();
-        assert_eq!(app.calculator().run_state(), RunState::Running);
-        // The first frame runs up to the PSE.
-        assert_eq!(app.advance(10.0), Wake::At(11.0));
-        assert_eq!(app.calculator().run_state(), RunState::Paused);
-        assert_eq!(app.calculator().display().text, "1.0000");
-        // Nothing happens until a second has passed.
-        assert_eq!(app.advance(10.5), Wake::At(11.0));
-        assert_eq!(app.calculator().run_state(), RunState::Paused);
-        // Then the program finishes.
-        assert_eq!(app.advance(11.0), Wake::Idle);
-        assert_eq!(app.calculator().run_state(), RunState::Stopped);
-        assert_eq!(app.calculator().display().text, "2.0000");
-        assert_eq!(app.advance(12.0), Wake::Idle);
-    }
-
-    #[test]
-    fn a_key_stops_a_paused_program() {
-        let mut app = pausing_program();
-        assert_eq!(app.advance(0.0), Wake::At(1.0));
-        app.press(Key::Add);
-        assert_eq!(app.calculator().run_state(), RunState::Stopped);
-        assert_eq!(app.advance(5.0), Wake::Idle);
+    fn reset_clears_the_held_key() {
+        let mut app = waiting_to_store();
+        app.apply(KeyAction::PointerDown(Key::Sqrt), 0.0);
+        assert!(app.calculator().is_held());
+        app.reset();
+        assert_eq!(app.held, None);
+        assert!(!app.calculator().is_held());
+        // The pointer button coming up later does nothing.
+        app.apply(KeyAction::PointerUp, 1.0);
+        assert_eq!(app.calculator().display(), Calculator::new().display());
     }
 
     #[test]

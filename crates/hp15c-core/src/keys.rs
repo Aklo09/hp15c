@@ -167,7 +167,55 @@ impl KeyLabels {
     }
 }
 
+/// Where a key sits on the keyboard. See [`Key::position`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyPosition {
+    /// Row of the key's top edge, 0 to 3 from the top.
+    pub row: usize,
+    /// Column, 0 to 9 from the left.
+    pub col: usize,
+    /// How many rows the key spans: 2 for ENTER, 1 for every other key.
+    pub height: usize,
+}
+
 impl Key {
+    /// Number of rows of the keyboard.
+    pub const ROWS: usize = 4;
+    /// Number of columns of the keyboard.
+    pub const COLUMNS: usize = 10;
+
+    /// The place of this key on the keyboard, for drawing it.
+    ///
+    /// [`Key::ALL`] lists the keys row by row. Rows 0 to 2 hold ten keys each. ENTER is
+    /// the sixth key of row 2 and also covers the sixth column of row 3, so row 3 holds
+    /// nine keys and skips that column.
+    ///
+    /// ```
+    /// use hp15c_core::Key;
+    ///
+    /// let enter = Key::Enter.position();
+    /// assert_eq!((enter.row, enter.col, enter.height), (2, 5, 2));
+    /// // Row 3 skips ENTER's column: ON is the first key, `0` the seventh.
+    /// assert_eq!(Key::On.position().col, 0);
+    /// assert_eq!(Key::D0.position().col, 6);
+    /// ```
+    pub fn position(self) -> KeyPosition {
+        // The variants are declared in the order of `Key::ALL`.
+        let index = self as usize;
+        let (row, col) = (index / Key::COLUMNS, index % Key::COLUMNS);
+        let enter_col = 5;
+        let col = if row == 3 && col >= enter_col {
+            col + 1
+        } else {
+            col
+        };
+        KeyPosition {
+            row,
+            col,
+            height: if self == Key::Enter { 2 } else { 1 },
+        }
+    }
+
     /// The labels printed on and around this key, for drawing the keyboard. See
     /// [`KeyLabels`] for what each field holds.
     ///
@@ -276,6 +324,7 @@ pub(crate) fn parse_sequence(s: &str) -> Result<Vec<Key>, ParseKeyError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     #[test]
     fn parse_sequence_reads_mnemonics_and_names_the_first_bad_one() {
@@ -329,6 +378,79 @@ mod tests {
             let l = k.labels();
             l.bracket.is_none() || l.bracket == Some("CLEAR")
         }));
+    }
+
+    #[test]
+    fn every_key_has_exactly_one_position() {
+        let mut cells = HashSet::new();
+        for key in Key::ALL {
+            let p = key.position();
+            for row in p.row..p.row + p.height {
+                assert!(row < Key::ROWS && p.col < Key::COLUMNS);
+                assert!(cells.insert((row, p.col)), "{key:?} overlaps another key");
+            }
+        }
+        assert_eq!(Key::ALL.len(), 39);
+        // 4 rows of 10 cells, all covered.
+        assert_eq!(cells.len(), Key::ROWS * Key::COLUMNS);
+    }
+
+    #[test]
+    fn enter_alone_is_two_rows_tall() {
+        for key in Key::ALL {
+            let expected = if key == Key::Enter { 2 } else { 1 };
+            assert_eq!(key.position().height, expected, "{key:?}");
+        }
+        let enter = Key::Enter.position();
+        assert_eq!((enter.row, enter.col), (2, 5));
+    }
+
+    #[test]
+    fn rows_have_ten_ten_ten_and_nine_keys() {
+        let mut counts = [0; Key::ROWS];
+        for key in Key::ALL {
+            counts[key.position().row] += 1;
+        }
+        assert_eq!(counts, [10, 10, 10, 9]);
+        assert_eq!(
+            Key::On.position(),
+            KeyPosition {
+                row: 3,
+                col: 0,
+                height: 1
+            }
+        );
+        assert_eq!(Key::D0.position().col, 6);
+    }
+
+    #[test]
+    fn positions_agree_with_the_keycodes_and_the_digit_block() {
+        // The keycode is row x 10 + column, counted from 1, with column 10 as 0.
+        for key in Key::ALL {
+            if key.keycode() < 10 {
+                continue; // digit keys use the digit as their code
+            }
+            let p = key.position();
+            let expected = (p.row + 1) * 10 + (p.col + 1) % 10;
+            assert_eq!(usize::from(key.keycode()), expected, "{key:?}");
+        }
+        // The digit keys, as (row, column).
+        let digits = [
+            (Key::D7, (0, 6)),
+            (Key::D8, (0, 7)),
+            (Key::D9, (0, 8)),
+            (Key::D4, (1, 6)),
+            (Key::D5, (1, 7)),
+            (Key::D6, (1, 8)),
+            (Key::D1, (2, 6)),
+            (Key::D2, (2, 7)),
+            (Key::D3, (2, 8)),
+            (Key::D0, (3, 6)),
+        ];
+        for (key, place) in digits {
+            let p = key.position();
+            assert_eq!((p.row, p.col), place, "{key:?}");
+        }
     }
 
     #[test]

@@ -46,6 +46,26 @@ impl Reg {
     /// The index register I.
     pub const I: Reg = Reg(INDEX_ID);
 
+    /// The name of data register `n` in indirect numbering, as the calculator writes it:
+    /// `R0` to `R9`, `R.0` to `R.9` for 10 to 19, and `R20` and up for the registers a
+    /// `DIM` adds. Use it to label what
+    /// [`Calculator::register_value_by_number`](crate::Calculator::register_value_by_number)
+    /// reads.
+    ///
+    /// It is an associated function because a `Reg` cannot hold R20 and up. A `Reg`'s
+    /// own text comes from its [`Display`](std::fmt::Display) implementation.
+    ///
+    /// ```
+    /// use hp15c_core::Reg;
+    ///
+    /// assert_eq!(Reg::indirect_name(3), "R3");
+    /// assert_eq!(Reg::indirect_name(13), "R.3");
+    /// assert_eq!(Reg::indirect_name(20), "R20");
+    /// ```
+    pub fn indirect_name(n: u8) -> String {
+        Slot::Number(n).to_string()
+    }
+
     /// Internal number: `n` for `Rn`, `10 + n` for `R.n`, which is also the register's
     /// number in indirect numbering. I is 20, which is the indirect number of R20, not
     /// of I, so use [`Calculator::register`](crate::Calculator::register) to read a register rather
@@ -73,15 +93,9 @@ pub(crate) enum RegKind {
 }
 
 impl fmt::Display for Reg {
-    /// Formats as `R3` or `R.3`.
+    /// Formats as `R3`, `R.3` or `I`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.0 == INDEX_ID {
-            write!(f, "I")
-        } else if self.0 >= 10 {
-            write!(f, "R.{}", self.0 - 10)
-        } else {
-            write!(f, "R{}", self.0)
-        }
+        fmt::Display::fmt(&Slot::from(*self), f)
     }
 }
 
@@ -94,6 +108,18 @@ pub(crate) enum Slot {
     Index,
     /// A data register by its indirect number. It may be above the highest allocated one.
     Number(u8),
+}
+
+impl fmt::Display for Slot {
+    /// Formats as the calculator names the register: `I`, `R0` to `R9`, `R.0` to `R.9`
+    /// for 10 to 19, and `R20` upwards.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Slot::Index => write!(f, "I"),
+            Slot::Number(n @ 10..=19) => write!(f, "R.{}", n - 10),
+            Slot::Number(n) => write!(f, "R{n}"),
+        }
+    }
 }
 
 impl From<Reg> for Slot {
@@ -413,6 +439,20 @@ impl Memory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn register_names_follow_the_calculator() {
+        assert_eq!(Reg::indirect_name(0), "R0");
+        assert_eq!(Reg::indirect_name(9), "R9");
+        assert_eq!(Reg::indirect_name(10), "R.0");
+        assert_eq!(Reg::indirect_name(19), "R.9");
+        assert_eq!(Reg::indirect_name(20), "R20");
+        assert_eq!(Reg::indirect_name(65), "R65");
+        assert_eq!(Reg::numbered(3).unwrap().to_string(), "R3");
+        assert_eq!(Reg::dotted(3).unwrap().to_string(), "R.3");
+        assert_eq!(Reg::I.to_string(), "I");
+        assert_eq!(Slot::Index.to_string(), "I");
+    }
 
     #[test]
     fn mem_text_right_aligns_the_program_registers() {

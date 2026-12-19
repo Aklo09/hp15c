@@ -122,7 +122,7 @@ Cargo.toml                    workspace; members = ["crates/hp15c-core", "crates
 crates/hp15c-core/src/
   lib.rs        Calculator: press(), press_keys(), display(), the executor
   number.rs     Real: 10-digit decimal (u64 mantissa, exponent −99..=99)
-  keys.rs       Key (39 keys, HP keycodes), key mnemonics and printed labels (KeyLabels)
+  keys.rs       Key (39 keys, HP keycodes), key mnemonics, printed labels (KeyLabels) and positions
   digit.rs      Digit: a value from 0 to 9 (digit keys, FIX/SCI/ENG, flag numbers)
   op.rs         Op: one decoded instruction, a plain Copy value
   parser.rs     Key presses → Op (f/g prefixes, pending STO/RCL/HYP arguments)
@@ -137,16 +137,17 @@ crates/hp15c-core/src/
   matrix_ops.rs the matrix operations: + − × ÷, 1/x, CHS, MATRIX 2–9, Py,x, Cy,x
   memory.rs     R0–R65 up to the highest allocated register (DIM (i)), and I; statistics registers R2–R7
   flags.rs      flags 0–9 (8 complex, 9 overflow)
-  display.rs    FIX/SCI/ENG text, annunciators, RND rounding, the digit separators
+  display.rs    FIX/SCI/ENG text, the LCD cells, annunciators, RND rounding, the digit separators
+  driver.rs     Driver: program frames, the PSE pause and the 3-second key hold, for front ends
   error.rs      HP errors 0–11
   math/         sci.rs, conv.rs, prob.rs: pure functions of Real (public);
                 complex.rs: the complex functions; linalg.rs: matrix arithmetic (public);
                 stats.rs, solve.rs (the SOLVE search), integrate.rs (the ∫ method): private
 crates/hp15c-app/src/         the prototype front end (eframe/egui; Milestone 8)
   main.rs       the native entry point
-  app.rs        App: the Calculator, stepping a running program, saved state, the menu
-  display.rs    the LCD: 11 cells (sign and 10 digits), the annunciators, blinking
-  keyboard.rs   the 39 keys from Key::ALL and Key::labels, the PC key map
+  app.rs        App: the Calculator and its Driver, which key is held by what, saved state, the menu
+  display.rs    draws the LCD: Display::cells, the annunciators, blinking
+  keyboard.rs   draws the 39 keys from Key::ALL, Key::labels and Key::position; the PC key map
   panel.rs      the side panel: stack, registers, pending instruction, program listing
   fonts.rs      DejaVu Sans (assets/) as a fallback for the label symbols
 crates/hp15c-core/tests/

@@ -50,7 +50,8 @@
 //! # Public API
 //!
 //! The types and functions re-exported at the crate root are the public API: the
-//! [`Calculator`] and the types its methods take and return. The functions and types in
+//! [`Calculator`], the types its methods take and return, and [`Driver`] (with [`Wake`]),
+//! the timing helper for front ends. The functions and types in
 //! [`math`] are public as well, for code that wants the calculator's arithmetic without a
 //! calculator. Every other module is private.
 //!
@@ -102,6 +103,7 @@
 
 mod digit;
 mod display;
+mod driver;
 mod entry;
 mod error;
 mod exec;
@@ -123,10 +125,11 @@ mod program_text;
 mod stack;
 
 pub use digit::Digit;
-pub use display::{Annunciators, Display, Notation, RadixMark};
+pub use display::{Annunciators, Display, DisplayCell, Notation, RadixMark};
+pub use driver::{Driver, Wake};
 pub use error::Error;
 pub use exec::RunState;
-pub use keys::{Key, KeyLabels, ParseKeyError};
+pub use keys::{Key, KeyLabels, KeyPosition, ParseKeyError};
 pub use listing::Listing;
 pub use matrix::{Matrix, MatrixName, Value};
 pub use memory::{MemoryStatus, Reg};
@@ -590,7 +593,7 @@ impl Calculator {
     /// does nothing more.
     ///
     /// The calculator has no clock. A front end that sees a key held for about 3 seconds
-    /// calls [`Calculator::hold_timeout`].
+    /// calls [`Calculator::hold_timeout`]; [`Driver`] does this.
     ///
     /// # Examples
     ///
@@ -638,7 +641,8 @@ impl Calculator {
     /// Nothing else changes: a held `SST` still runs on release, and MEM keeps showing
     /// the memory status. Does nothing when no key is held.
     ///
-    /// The calculator has no clock, so the front end measures the time.
+    /// The calculator has no clock, so the front end measures the time; [`Driver`] does
+    /// this for a front end, calling `hold_timeout` once after 3 seconds.
     pub fn hold_timeout(&mut self) {
         if let Some(Held {
             deferred: Some(d), ..
@@ -1141,7 +1145,7 @@ impl Calculator {
     }
 
     /// Like [`Calculator::register_by_number`], for a register that may hold a matrix
-    /// descriptor.
+    /// descriptor. [`Reg::indirect_name`] gives the register's name for `n`.
     ///
     /// # Errors
     ///

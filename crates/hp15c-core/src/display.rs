@@ -162,6 +162,87 @@ pub struct Display {
     pub annunciators: Annunciators,
 }
 
+/// One character cell of the LCD: a character and the radix mark drawn at its lower
+/// right, if any. See [`Display::cells`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DisplayCell {
+    /// The character in the cell; a space for a blank cell.
+    pub ch: char,
+    /// The `.` or `,` drawn at the lower right of this cell.
+    pub mark: Option<char>,
+}
+
+impl DisplayCell {
+    /// A cell with no character and no mark.
+    const BLANK: DisplayCell = DisplayCell {
+        ch: ' ',
+        mark: None,
+    };
+}
+
+impl Display {
+    /// Number of character cells the LCD has: a sign cell and ten digit cells.
+    pub const CELLS: usize = 11;
+
+    /// The LCD cells to draw for [`Display::text`]: the sign cell, then the ten digit
+    /// cells, with blank cells on the right to make [`Display::CELLS`].
+    ///
+    /// Every character of the text other than `.` and `,` is one cell. A `.` or `,`
+    /// belongs to the cell before it, which may be a blank, as in `001-  44 .3`. A mark
+    /// with no free cell before it (at the start, or after another mark) gets a blank
+    /// cell of its own. The text has no leading blank for a positive number, but the LCD
+    /// always has a sign position: when the first cell is not `-`, a blank sign cell is
+    /// put in front, so a positive and a negative number line up.
+    ///
+    /// The text of every display the calculator produces fits. A hand-built `text` that
+    /// needs more cells is cut: the cells past the eleventh are dropped.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Calculator, DisplayCell};
+    ///
+    /// let mut calc = Calculator::new();
+    /// calc.press_keys("1 2 CHS").unwrap();
+    /// let cells = calc.display().cells();
+    /// assert_eq!(cells[0], DisplayCell { ch: '-', mark: None });
+    /// assert_eq!(cells[1], DisplayCell { ch: '1', mark: None });
+    /// assert_eq!(cells[2], DisplayCell { ch: '2', mark: None });
+    /// assert_eq!(cells[10], DisplayCell { ch: ' ', mark: None });
+    /// ```
+    pub fn cells(&self) -> [DisplayCell; Display::CELLS] {
+        let all = self.all_cells();
+        std::array::from_fn(|i| all.get(i).copied().unwrap_or(DisplayCell::BLANK))
+    }
+
+    /// All the cells of the text, with the sign cell in front, even past
+    /// [`Display::CELLS`].
+    fn all_cells(&self) -> Vec<DisplayCell> {
+        let mut out = Vec::new();
+        if !self.text.starts_with('-') {
+            out.push(DisplayCell::BLANK);
+        }
+        // Whether the last cell came from a character and can still take a mark.
+        let mut open = false;
+        for c in self.text.chars() {
+            if c == '.' || c == ',' {
+                match out.last_mut() {
+                    Some(cell) if open => cell.mark = Some(c),
+                    _ => out.push(DisplayCell {
+                        ch: ' ',
+                        mark: Some(c),
+                    }),
+                }
+                open = false;
+            } else {
+                out.push(DisplayCell { ch: c, mark: None });
+                open = true;
+            }
+        }
+        out
+    }
+}
+
 /// Inserts a comma (the power-up group separator) every three digits of an unsigned integer string.
 pub(crate) fn group_thousands(int_digits: &str) -> String {
     let len = int_digits.chars().count();
@@ -392,6 +473,7 @@ pub(crate) fn program_line_text(line: usize, op: Option<Op>) -> String {
 mod tests {
     use super::*;
     use crate::Digit;
+    use std::collections::BTreeSet;
 
     #[test]
     fn group_thousands_puts_commas_between_groups() {
@@ -680,5 +762,229 @@ mod tests {
             program_line_text(1, Some(Op::Rcl(RegArg::Direct(Reg::dotted(1).unwrap())))),
             "001-  45 .1"
         );
+    }
+
+    /// The characters of `cells` as a string, with each mark shown after its cell.
+    fn render(cells: &[DisplayCell]) -> String {
+        cells
+            .iter()
+            .map(|c| match c.mark {
+                Some(m) => format!("{}{m}", c.ch),
+                None => c.ch.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join("|")
+    }
+
+    /// The untruncated cells for `text`.
+    fn all_cells(text: &str) -> Vec<DisplayCell> {
+        Display {
+            text: text.to_owned(),
+            ..Display::default()
+        }
+        .all_cells()
+    }
+
+    #[test]
+    fn marks_join_the_cell_before_them() {
+        assert_eq!(render(&all_cells("1,234.5678")), " |1,|2|3|4.|5|6|7|8");
+        assert_eq!(all_cells("1,234.5678").len(), 9);
+    }
+
+    #[test]
+    fn mark_can_follow_a_blank_cell() {
+        let c = all_cells("001-  44 .3");
+        assert_eq!(c.len(), 11);
+        assert_eq!(
+            c[9],
+            DisplayCell {
+                ch: ' ',
+                mark: Some('.')
+            }
+        );
+        assert_eq!(
+            c[10],
+            DisplayCell {
+                ch: '3',
+                mark: None
+            }
+        );
+    }
+
+    #[test]
+    fn exponent_gap_is_blank_cells() {
+        let c = all_cells("1       00");
+        assert_eq!(c.len(), 11);
+        assert!(c[2..9].iter().all(|c| c.ch == ' ' && c.mark.is_none()));
+        assert_eq!(render(&all_cells("-1.2345  -06")), "-|1.|2|3|4|5| | |-|0|6");
+        assert_eq!(all_cells("-1.2345  -06").len(), 11);
+    }
+
+    #[test]
+    fn plain_text_is_one_cell_per_character() {
+        let c = all_cells(" Error  4");
+        // The sign cell and the nine characters.
+        assert_eq!(c.len(), 10);
+        assert!(c.iter().all(|c| c.mark.is_none()));
+        assert_eq!(c[7].ch, ' ');
+    }
+
+    #[test]
+    fn sign_cell_is_reserved() {
+        let cells_of = |text: &str| {
+            Display {
+                text: text.to_owned(),
+                ..Display::default()
+            }
+            .cells()
+        };
+        let positive = cells_of("1.2345  -06");
+        let negative = cells_of("-1.2345   06");
+        assert_eq!(positive[0].ch, ' ');
+        assert_eq!(negative[0].ch, '-');
+        // The exponent digits (the last two cells) coincide.
+        assert_eq!(positive[9..], negative[9..]);
+        assert_eq!(all_cells("001-42,21,11").len(), 11);
+        assert_eq!(all_cells("-1,234,567,890").len(), 11);
+        assert_eq!(all_cells("A--   2  2").len(), 11);
+        assert_eq!(all_cells("C    23  2").len(), 11);
+    }
+
+    #[test]
+    fn stray_marks_get_a_blank_cell() {
+        // The sign cell, then a blank cell for the mark, then the 5.
+        assert_eq!(all_cells(".5").len(), 3);
+        assert_eq!(
+            all_cells(".5")[1],
+            DisplayCell {
+                ch: ' ',
+                mark: Some('.')
+            }
+        );
+        assert_eq!(all_cells("1..").len(), 3);
+        assert_eq!(all_cells("").len(), 1);
+    }
+
+    #[test]
+    fn cells_are_padded_and_cut_to_eleven() {
+        let short = Display {
+            text: "-1".to_owned(),
+            ..Display::default()
+        }
+        .cells();
+        assert_eq!(short[0].ch, '-');
+        assert_eq!(short[1].ch, '1');
+        assert!(short[2..].iter().all(|c| *c == DisplayCell::BLANK));
+        let long = Display {
+            text: "0123456789ABCDEF".to_owned(),
+            ..Display::default()
+        }
+        .cells();
+        assert_eq!(long.len(), Display::CELLS);
+        assert_eq!(long[0], DisplayCell::BLANK);
+        assert_eq!(long[10].ch, '9');
+        assert_eq!(Display::default().cells(), [DisplayCell::BLANK; 11]);
+    }
+
+    /// Checks that the display fits in the cells and records its text in `seen`.
+    fn check_fits(calc: &crate::Calculator, context: &str, seen: &mut BTreeSet<String>) {
+        let display = calc.display();
+        let n = display.all_cells().len();
+        assert!(
+            n <= Display::CELLS,
+            "{context}: {:?} needs {n} cells",
+            display.text
+        );
+        seen.insert(display.text);
+    }
+
+    #[test]
+    fn every_display_the_calculator_produces_fits() {
+        use crate::{Calculator, Key};
+
+        // Starting states: digit entry, FIX, SCI and ENG numbers, negative values, Program
+        // mode, matrices (A is 2 x 2, with its row and column in R0 and R1 for USER mode)
+        // and a program that runs for ever.
+        let setups = [
+            "",
+            "1 2 3 4 5 6 7 8 9 0 CHS",
+            "1 . 5 CHS EEX CHS 9 9",
+            "1 2 3 4 5 6 . 7 8 9 1 CHS ENTER",
+            "f 7 9 1 2 3 . 4 5 CHS ENTER",
+            "f 8 9 1 . 5 CHS EEX CHS 5 ENTER",
+            "f 9 9 1 . 5 CHS EEX CHS 5 ENTER",
+            "f 9 9 1 2 3 4 CHS EEX CHS 9 ENTER",
+            "0 1/x",
+            "g EEX CHS",
+            "g R/S",
+            "g R/S f SST sqrt 1 STO . 3 STO + 1 RCL - . 4 GTO . 5 f CHS 1",
+            "2 ENTER 2 f SIN sqrt",
+            "2 ENTER 2 f SIN sqrt 1 STO 0 1 STO 1 f RCL 7",
+            "2 ENTER 2 f SIN sqrt RCL CHS sqrt",
+            "2 ENTER 2 f SIN sqrt f CHS 1 1 STO sqrt 2 STO 1 1 STO sqrt 2 STO 0 1 STO sqrt 1 STO 1 \
+             1 STO sqrt RCL CHS sqrt f CHS 9",
+            "2 ENTER 2 f SIN sqrt f RCL g R/S",
+            "f RCL g R/S",
+            "g R/S f SST sqrt GTO sqrt g R/S f sqrt",
+        ];
+        let suffixes = [
+            "", "1", ". 2", "sqrt", "+ 1", "+ . 3", "TAN", "COS", "CHS sqrt", "sqrt 1",
+        ];
+        let mut seen = BTreeSet::new();
+        for setup in setups {
+            for swapped in [false, true] {
+                for prefix in ["", "f ", "g ", "STO ", "RCL "] {
+                    for key in Key::ALL {
+                        for suffix in suffixes {
+                            let mut calc = Calculator::new();
+                            calc.press_keys(setup).unwrap();
+                            if swapped {
+                                calc.swap_digit_separators();
+                            }
+                            let keys = format!("{prefix}{} {suffix}", key.mnemonic());
+                            let keys = crate::keys::parse_sequence(&keys).unwrap();
+                            let context = format!("{setup:?}, swapped {swapped}, then {keys:?}");
+                            let Some((last, first)) = keys.split_last() else {
+                                continue;
+                            };
+                            for &k in first {
+                                calc.press(k);
+                                check_fits(&calc, &context, &mut seen);
+                            }
+                            // The last key is held, then times out, then comes up.
+                            calc.hold(*last);
+                            check_fits(&calc, &context, &mut seen);
+                            calc.hold_timeout();
+                            check_fits(&calc, &context, &mut seen);
+                            calc.release();
+                            check_fits(&calc, &context, &mut seen);
+                        }
+                    }
+                }
+            }
+        }
+        // The sweep reached each kind of display.
+        for expected in [
+            "running",
+            "null",
+            "A  1,1",
+            "A--   2  2",
+            "A     2  2",
+            " Error  0",
+            "001-42,21,11",
+            "-1.5     -99",
+            "-1,234,567,890",
+        ] {
+            assert!(seen.contains(expected), "no display {expected:?}");
+        }
+        assert!(
+            seen.iter().any(|t| t.ends_with("  44 .1")),
+            "no two-field line with a point"
+        );
+        assert!(
+            seen.iter().any(|t| t.starts_with("001u")),
+            "no `u` program line"
+        );
+        assert!(seen.iter().any(|t| t == "19 46  0-0"), "no MEM display");
     }
 }
