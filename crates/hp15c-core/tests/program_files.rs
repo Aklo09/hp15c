@@ -4,9 +4,9 @@ mod common;
 
 use common::{assert_display, key_in_program, run_to_stop};
 use hp15c_core::{
-    ArithOp, Calculator, Digit, DyadicFn, FlagArg, FormatKind, Key, Label, MatrixFn, MatrixName,
-    MonadicFn, Op, ProgramTextError, ProgramTextErrorKind as Kind, Reg, RegArg, RunState, StatFn,
-    Target, Test,
+    ArithOp, Calculator, Digit, DimArg, DyadicFn, FlagArg, FormatArg, FormatKind, Key, Label,
+    MatrixFn, MatrixName, MonadicFn, Op, ProgramTextError, ProgramTextErrorKind as Kind, Reg,
+    RegArg, RunState, StatFn, Target, Test,
 };
 
 fn r(n: u8) -> RegArg {
@@ -107,13 +107,13 @@ fn matrix_instructions() -> Vec<(Op, String, String, u8)> {
             all.push((op, listing, mnemonic, bytes));
         };
         add(
-            Op::DimMatrix(name),
+            Op::Dim(DimArg::Matrix(name)),
             format!("42,23,{code}"),
             format!("DIM {letter}"),
             1,
         );
         add(
-            Op::RclDimMatrix(name),
+            Op::RclDim(DimArg::Matrix(name)),
             format!("45,23,{code}"),
             format!("RCL DIM {letter}"),
             1,
@@ -247,8 +247,8 @@ fn mnemonics_use_key_labels() {
         Op::Dse(ri()),
         Op::SetFlag(flag(0)),
         Op::TestFlag(FlagArg::Indirect),
-        Op::Fix(Digit::D2),
-        Op::IndirectFormat(FormatKind::Sci),
+        Op::Format(FormatKind::Fix, FormatArg::Number(Digit::D2)),
+        Op::Format(FormatKind::Sci, FormatArg::Indirect),
         Op::Monadic(MonadicFn::Sqrt),
         Op::Monadic(MonadicFn::Square),
         Op::Dyadic(DyadicFn::Power),
@@ -267,12 +267,12 @@ fn mnemonics_use_key_labels() {
         Op::Rtn,
         Op::RunStop,
         Op::Pause,
-        Op::DimRegisters,
-        Op::RclDim,
+        Op::Dim(DimArg::Registers),
+        Op::RclDim(DimArg::Registers),
         Op::ClearReg,
         Op::Stat(StatFn::Clear),
         Op::Stat(StatFn::Recall),
-        Op::DimMatrix(MatrixName::A),
+        Op::Dim(DimArg::Matrix(MatrixName::A)),
         Op::RclMatrix(MatrixName::B),
         Op::Matrix(MatrixFn::ResetIndices),
     ];

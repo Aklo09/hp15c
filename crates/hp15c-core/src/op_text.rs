@@ -7,8 +7,8 @@ use crate::keys::Key;
 use crate::matrix::MatrixName;
 use crate::memory::RegKind;
 use crate::op::{
-    AngleMode, ArithOp, DyadicFn, ElementArg, FlagArg, FormatKind, Label, MatrixFn, MonadicFn, Op,
-    RegArg, StatFn, Target, Test,
+    AngleMode, ArithOp, DimArg, DyadicFn, ElementArg, FlagArg, FormatArg, FormatKind, Label,
+    MatrixFn, MonadicFn, Op, RegArg, StatFn, Target, Test,
 };
 use crate::pending::Pending;
 use std::fmt;
@@ -80,9 +80,7 @@ fn name(op: Op) -> String {
         Op::Stat(StatFn::Recall) => "RCL Σ+".into(),
         Op::ClearReg => "CLEAR REG".into(),
         Op::ClearPrefix => "CLEAR PREFIX".into(),
-        Op::Fix(n) => format!("FIX {n}"),
-        Op::Sci(n) => format!("SCI {n}"),
-        Op::Eng(n) => format!("ENG {n}"),
+        Op::Format(kind, arg) => format!("{kind} {arg}"),
         Op::SetAngle(AngleMode::Deg) => "DEG".into(),
         Op::SetAngle(AngleMode::Rad) => "RAD".into(),
         Op::SetAngle(AngleMode::Grad) => "GRD".into(),
@@ -101,19 +99,14 @@ fn name(op: Op) -> String {
         Op::Exchange(r) => format!("x⇄ {r}"),
         Op::Dse(r) => format!("DSE {r}"),
         Op::Isg(r) => format!("ISG {r}"),
-        Op::DimRegisters => "DIM (i)".into(),
-        Op::RclDim => "RCL DIM (i)".into(),
-        Op::DimIndex => "DIM I".into(),
-        Op::RclDimIndex => "RCL DIM I".into(),
-        Op::DimMatrix(m) => format!("DIM {m}"),
-        Op::RclDimMatrix(m) => format!("RCL DIM {m}"),
+        Op::Dim(a) => format!("DIM {a}"),
+        Op::RclDim(a) => format!("RCL DIM {a}"),
         Op::RclMatrix(m) => format!("RCL MATRIX {m}"),
         Op::StoMatrix(m) => format!("STO MATRIX {m}"),
         Op::SetResult(m) => format!("RESULT {m}"),
         Op::StoResult => "STO RESULT".into(),
         Op::RclResult => "RCL RESULT".into(),
         Op::Matrix(f) => format!("MATRIX {}", f.digit()),
-        Op::IndirectFormat(kind) => format!("{kind} I"),
         Op::GotoLine(n) => format!("GTO CHS {:03}", n % 1000),
         Op::ProgramMode => "P/R".into(),
         Op::SingleStep => "SST".into(),
@@ -414,6 +407,42 @@ impl fmt::Display for FlagArg {
     }
 }
 
+impl fmt::Display for FormatArg {
+    /// Writes the digit-count operand as it is keyed: the digit, or `I`.
+    ///
+    /// ```
+    /// use hp15c_core::{Digit, FormatArg};
+    ///
+    /// assert_eq!(FormatArg::Number(Digit::D4).to_string(), "4");
+    /// assert_eq!(FormatArg::Indirect.to_string(), "I");
+    /// ```
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            FormatArg::Number(n) => f.pad(&n.to_string()),
+            FormatArg::Indirect => f.pad("I"),
+        }
+    }
+}
+
+impl fmt::Display for DimArg {
+    /// Writes the `DIM` operand as it is keyed: `(i)`, `I` or the matrix letter.
+    ///
+    /// ```
+    /// use hp15c_core::{DimArg, MatrixName};
+    ///
+    /// assert_eq!(DimArg::Registers.to_string(), "(i)");
+    /// assert_eq!(DimArg::Indirect.to_string(), "I");
+    /// assert_eq!(DimArg::Matrix(MatrixName::A).to_string(), "A");
+    /// ```
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DimArg::Registers => f.pad("(i)"),
+            DimArg::Indirect => f.pad("I"),
+            DimArg::Matrix(m) => f.pad(&m.to_string()),
+        }
+    }
+}
+
 impl Op {
     /// The physical keys that key in this instruction, in the order they are pressed.
     ///
@@ -611,11 +640,35 @@ impl Steps {
         }
     }
 
+    fn format_arg(self, arg: FormatArg) -> Steps {
+        match arg {
+            FormatArg::Number(n) => self.digit(n),
+            FormatArg::Indirect => self.named(Key::Tan, "I"),
+        }
+    }
+
+    fn dim_arg(self, arg: DimArg) -> Steps {
+        match arg {
+            DimArg::Registers => self.named(Key::Cos, "(i)"),
+            DimArg::Indirect => self.named(Key::Tan, "I"),
+            DimArg::Matrix(m) => self.matrix(m),
+        }
+    }
+
     fn flag(self, flag: FlagArg) -> Steps {
         match flag {
             FlagArg::Number(n) => self.digit(n),
             FlagArg::Indirect => self.named(Key::Tan, "I"),
         }
+    }
+}
+
+/// The digit key that selects `FIX`, `SCI` or `ENG` after `f`.
+fn format_key(kind: FormatKind) -> Key {
+    match kind {
+        FormatKind::Fix => Key::D7,
+        FormatKind::Sci => Key::D8,
+        FormatKind::Eng => Key::D9,
     }
 }
 
@@ -675,17 +728,7 @@ fn steps(op: Op) -> Vec<Step> {
         Op::Stat(StatFn::Recall) => s.key(Key::Rcl).key(Key::SigmaPlus),
         Op::ClearReg => s.gold(Key::SwapXY),
         Op::ClearPrefix => s.gold(Key::Backspace),
-        Op::Fix(n) => s.gold(Key::D7).digit(n),
-        Op::Sci(n) => s.gold(Key::D8).digit(n),
-        Op::Eng(n) => s.gold(Key::D9).digit(n),
-        Op::IndirectFormat(kind) => {
-            let key = match kind {
-                FormatKind::Fix => Key::D7,
-                FormatKind::Sci => Key::D8,
-                FormatKind::Eng => Key::D9,
-            };
-            s.gold(key).named(Key::Tan, "I")
-        }
+        Op::Format(kind, arg) => s.gold(format_key(kind)).format_arg(arg),
         Op::SetAngle(AngleMode::Deg) => s.blue(Key::D7),
         Op::SetAngle(AngleMode::Rad) => s.blue(Key::D8),
         Op::SetAngle(AngleMode::Grad) => s.blue(Key::D9),
@@ -708,15 +751,8 @@ fn steps(op: Op) -> Vec<Step> {
         Op::Exchange(r) => s.gold(Key::D4).reg(r),
         Op::Dse(r) => s.gold(Key::D5).reg(r),
         Op::Isg(r) => s.gold(Key::D6).reg(r),
-        Op::DimRegisters => s.gold(Key::Sin).named(Key::Cos, "(i)"),
-        Op::DimIndex => s.gold(Key::Sin).named(Key::Tan, "I"),
-        Op::DimMatrix(m) => s.gold(Key::Sin).matrix(m),
-        Op::RclDim => s
-            .key(Key::Rcl)
-            .named(Key::Sin, "DIM")
-            .named(Key::Cos, "(i)"),
-        Op::RclDimIndex => s.key(Key::Rcl).named(Key::Sin, "DIM").named(Key::Tan, "I"),
-        Op::RclDimMatrix(m) => s.key(Key::Rcl).named(Key::Sin, "DIM").matrix(m),
+        Op::Dim(a) => s.gold(Key::Sin).dim_arg(a),
+        Op::RclDim(a) => s.key(Key::Rcl).named(Key::Sin, "DIM").dim_arg(a),
         Op::RclMatrix(m) => s.key(Key::Rcl).named(Key::Chs, "MATRIX").matrix(m),
         Op::StoMatrix(m) => s.key(Key::Sto).named(Key::Chs, "MATRIX").matrix(m),
         Op::SetResult(m) => s.gold(Key::Eex).matrix(m),
@@ -858,6 +894,11 @@ mod tests {
         assert_eq!(ElementArg::Indirect.to_string(), "(i)");
         assert_eq!(FlagArg::Number(Digit::D3).to_string(), "3");
         assert_eq!(FlagArg::Indirect.to_string(), "I");
+        assert_eq!(FormatArg::Number(Digit::D4).to_string(), "4");
+        assert_eq!(FormatArg::Indirect.to_string(), "I");
+        assert_eq!(DimArg::Registers.to_string(), "(i)");
+        assert_eq!(DimArg::Indirect.to_string(), "I");
+        assert_eq!(DimArg::Matrix(MatrixName::A).to_string(), "A");
     }
 
     #[test]
@@ -916,6 +957,11 @@ mod tests {
         assert_eq!(format!("[{:>3}]", ElementArg::Indirect), "[(i)]");
         assert_eq!(format!("[{:>3}]", FlagArg::Number(Digit::D8)), "[  8]");
         assert_eq!(format!("[{:>3}]", FlagArg::Indirect), "[  I]");
+        assert_eq!(format!("[{:>3}]", FormatArg::Number(Digit::D8)), "[  8]");
+        assert_eq!(format!("[{:>3}]", FormatArg::Indirect), "[  I]");
+        assert_eq!(format!("[{:<3}]", DimArg::Registers), "[(i)]");
+        assert_eq!(format!("[{:>3}]", DimArg::Indirect), "[  I]");
+        assert_eq!(format!("[{:>3}]", DimArg::Matrix(MatrixName::C)), "[  C]");
     }
 
     #[test]
@@ -1183,10 +1229,13 @@ mod tests {
             "GTO CHS 001",
             &["GTO", "CHS", "0", "0", "1"],
         );
-        check(Op::DimRegisters, "DIM (i)", &["f", "DIM", "(i)"]);
+        check(Op::Dim(DimArg::Registers), "DIM (i)", &["f", "DIM", "(i)"]);
         check(Op::Sto(ri()), "STO I", &["STO", "I"]);
         assert_eq!(Op::Sto(ri()).keys(), [Key::Sto, Key::Tan]);
-        assert_eq!(Op::DimRegisters.keys(), [Key::F, Key::Sin, Key::Cos]);
+        assert_eq!(
+            Op::Dim(DimArg::Registers).keys(),
+            [Key::F, Key::Sin, Key::Cos]
+        );
         assert_eq!(
             Op::Label(lbld(2)).keys(),
             [Key::F, Key::Sst, Key::Dot, Key::D2]
@@ -1213,11 +1262,23 @@ mod tests {
         check(Op::Integrate(lbld(1)), "∫ .1", &["f", "∫ˣᵧ", ".", "1"]);
         check(Op::Sto(RegArg::Matrix(b)), "STO B", &["STO", "B"]);
         check(Op::Rcl(RegArg::Matrix(b)), "RCL B", &["RCL", "B"]);
-        check(Op::DimMatrix(b), "DIM B", &["f", "DIM", "B"]);
-        check(Op::RclDimMatrix(b), "RCL DIM B", &["RCL", "DIM", "B"]);
-        check(Op::DimIndex, "DIM I", &["f", "DIM", "I"]);
-        check(Op::RclDim, "RCL DIM (i)", &["RCL", "DIM", "(i)"]);
-        check(Op::RclDimIndex, "RCL DIM I", &["RCL", "DIM", "I"]);
+        check(Op::Dim(DimArg::Matrix(b)), "DIM B", &["f", "DIM", "B"]);
+        check(
+            Op::RclDim(DimArg::Matrix(b)),
+            "RCL DIM B",
+            &["RCL", "DIM", "B"],
+        );
+        check(Op::Dim(DimArg::Indirect), "DIM I", &["f", "DIM", "I"]);
+        check(
+            Op::RclDim(DimArg::Registers),
+            "RCL DIM (i)",
+            &["RCL", "DIM", "(i)"],
+        );
+        check(
+            Op::RclDim(DimArg::Indirect),
+            "RCL DIM I",
+            &["RCL", "DIM", "I"],
+        );
         check(Op::StoMatrix(b), "STO MATRIX B", &["STO", "MATRIX", "B"]);
         check(Op::SetResult(b), "RESULT B", &["f", "RESULT", "B"]);
         check(Op::StoResult, "STO RESULT", &["STO", "RESULT"]);
@@ -1264,10 +1325,18 @@ mod tests {
         check(Op::SetFlag(flag(3)), "SF 3", &["g", "SF", "3"]);
         check(Op::ClearFlag(FlagArg::Indirect), "CF I", &["g", "CF", "I"]);
         check(Op::TestFlag(flag(9)), "F? 9", &["g", "F?", "9"]);
-        check(Op::Fix(d(4)), "FIX 4", &["f", "FIX", "4"]);
-        check(Op::Sci(d(0)), "SCI 0", &["f", "SCI", "0"]);
         check(
-            Op::IndirectFormat(FormatKind::Eng),
+            Op::Format(FormatKind::Fix, FormatArg::Number(d(4))),
+            "FIX 4",
+            &["f", "FIX", "4"],
+        );
+        check(
+            Op::Format(FormatKind::Sci, FormatArg::Number(d(0))),
+            "SCI 0",
+            &["f", "SCI", "0"],
+        );
+        check(
+            Op::Format(FormatKind::Eng, FormatArg::Indirect),
             "ENG I",
             &["f", "ENG", "I"],
         );

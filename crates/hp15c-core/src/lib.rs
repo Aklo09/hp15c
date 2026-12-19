@@ -135,8 +135,8 @@ pub use matrix::{Matrix, MatrixName, Value};
 pub use memory::{MemoryStatus, Reg};
 pub use number::{Arith, ParseRealError, Real};
 pub use op::{
-    AngleMode, ArithOp, DyadicFn, ElementArg, FlagArg, FormatKind, Label, LiftEffect, MatrixFn,
-    MonadicFn, Op, RegArg, StatFn, Target, Test,
+    AngleMode, ArithOp, DimArg, DyadicFn, ElementArg, FlagArg, FormatArg, FormatKind, Label,
+    LiftEffect, MatrixFn, MonadicFn, Op, RegArg, StatFn, Target, Test,
 };
 pub use pending::Pending;
 pub use program_text::{ProgramTextError, ProgramTextErrorKind};
@@ -381,9 +381,10 @@ impl TryFrom<CalculatorRepr> for Calculator {
         )?;
         if !v.digits.matches(v.notation) {
             return Err(format!(
-                "the integration digit count {} does not match the display format {:?}",
+                "the integration digit count {} does not match the display format {} {}",
                 v.digits.get(),
-                v.notation
+                v.notation.kind,
+                v.notation.digits
             ));
         }
         let last_return = v.program.len() + 1;
@@ -1444,8 +1445,7 @@ impl Calculator {
     /// Selects FIX, SCI or ENG with the digit count `notation` holds, which ∫ then uses
     /// as its digit count too.
     fn set_notation(&mut self, notation: Notation) {
-        let (Notation::Fix(n) | Notation::Sci(n) | Notation::Eng(n)) = notation;
-        self.digits = DigitCount::new(i8::from(n));
+        self.digits = DigitCount::new(i8::from(notation.digits));
         self.notation = notation;
     }
 
@@ -1596,7 +1596,7 @@ impl Calculator {
             }
             Op::TestFlag(flag) => skip = !self.flag_is_set(flag)?,
             Op::Test(test) => skip = !self.test_holds(test)?,
-            Op::DimRegisters => {
+            Op::Dim(DimArg::Registers) => {
                 let x = self.stack.number_x()?.trunc();
                 let dd = if x.is_negative() || x.is_zero() {
                     1
@@ -1611,17 +1611,17 @@ impl Calculator {
                 }
                 self.memory.resize(dd)?;
             }
-            Op::RclDim => {
+            Op::RclDim(DimArg::Registers) => {
                 let dd = Real::from(self.memory.highest());
                 self.stack.push(dd);
             }
-            Op::DimMatrix(name) => self.dimension_matrix(name)?,
-            Op::DimIndex => {
+            Op::Dim(DimArg::Matrix(name)) => self.dimension_matrix(name)?,
+            Op::Dim(DimArg::Indirect) => {
                 let name = self.index_matrix()?;
                 self.dimension_matrix(name)?;
             }
-            Op::RclDimMatrix(name) => self.recall_dimensions(name),
-            Op::RclDimIndex => {
+            Op::RclDim(DimArg::Matrix(name)) => self.recall_dimensions(name),
+            Op::RclDim(DimArg::Indirect) => {
                 let name = self.index_matrix()?;
                 self.recall_dimensions(name);
             }
@@ -1651,7 +1651,7 @@ impl Calculator {
             }
             // MATRIX 2 to 9 are in `matrix_ops`.
             Op::Matrix(f) => skip = self.matrix_function(f)?,
-            Op::IndirectFormat(kind) => {
+            Op::Format(kind, FormatArg::Indirect) => {
                 let i = self.memory.index_value().number()?.trunc();
                 // Below 0 the display shows 0 digits, but ∫ counts down to -6 (p. 247).
                 let signed = if i.is_negative() {
@@ -1665,11 +1665,7 @@ impl Calculator {
                 };
                 self.digits = DigitCount::new(signed);
                 let digits = Digit::saturating(u8::try_from(signed).unwrap_or(0));
-                self.notation = match kind {
-                    FormatKind::Fix => Notation::Fix(digits),
-                    FormatKind::Sci => Notation::Sci(digits),
-                    FormatKind::Eng => Notation::Eng(digits),
-                };
+                self.notation = Notation { kind, digits };
             }
             Op::GotoLine(n) => {
                 self.program.go_to(usize::from(n))?;
@@ -1713,9 +1709,9 @@ impl Calculator {
             Op::ClearReg => {
                 self.memory.clear();
             }
-            Op::Fix(n) => self.set_notation(Notation::Fix(n)),
-            Op::Sci(n) => self.set_notation(Notation::Sci(n)),
-            Op::Eng(n) => self.set_notation(Notation::Eng(n)),
+            Op::Format(kind, FormatArg::Number(digits)) => {
+                self.set_notation(Notation { kind, digits });
+            }
             Op::SetAngle(mode) => self.angle = mode,
             Op::Monadic(MonadicFn::Reciprocal) if self.stack.x_value().as_matrix().is_some() => {
                 self.matrix_reciprocal()?;
@@ -2735,7 +2731,11 @@ mod tests {
         assert!(serde_json::from_str::<Calculator>(&too_big).is_err());
         // A line that is not programmable, a field out of range, a current line past
         // the end, and more than 448 bytes.
-        for bad in ["\"Backspace\"", "{\"Digit\":12}", "{\"Fix\":10}"] {
+        for bad in [
+            "\"Backspace\"",
+            "{\"Digit\":12}",
+            "{\"Format\":[\"Fix\",{\"Number\":10}]}",
+        ] {
             let json = json.replace(line, bad);
             assert!(serde_json::from_str::<Calculator>(&json).is_err(), "{bad}");
         }
@@ -2845,14 +2845,15 @@ mod tests {
             serde_json::from_value::<Calculator>(value)
         };
         let notation = |v: &mut serde_json::Value, n: serde_json::Value| v["notation"] = n;
-        assert!(load(&|v| notation(v, serde_json::json!({"Fix": 4}))).is_ok());
-        let err = load(&|v| notation(v, serde_json::json!({"Fix": 200}))).unwrap_err();
+        assert!(load(&|v| notation(v, serde_json::json!({"kind": "Fix", "digits": 4}))).is_ok());
+        let err =
+            load(&|v| notation(v, serde_json::json!({"kind": "Fix", "digits": 200}))).unwrap_err();
         assert!(err.to_string().contains("invalid digit 200"), "{err}");
-        assert!(load(&|v| notation(v, serde_json::json!({"Sci": 10}))).is_err());
-        assert!(load(&|v| notation(v, serde_json::json!({"Eng": 10}))).is_err());
+        assert!(load(&|v| notation(v, serde_json::json!({"kind": "Sci", "digits": 10}))).is_err());
+        assert!(load(&|v| notation(v, serde_json::json!({"kind": "Eng", "digits": 10}))).is_err());
         for line in [
             serde_json::json!({"Digit": 10}),
-            serde_json::json!({"Fix": 10}),
+            serde_json::json!({"Format": ["Fix", {"Number": 10}]}),
             serde_json::json!({"TestFlag": {"Number": 10}}),
         ] {
             let with = |v: &mut serde_json::Value| {

@@ -5,8 +5,8 @@ use crate::keys::Key;
 use crate::matrix::MatrixName;
 use crate::memory::Reg;
 use crate::op::{
-    AngleMode, ArithOp, DyadicFn, ElementArg, FlagArg, FormatKind, Label, MatrixFn, MonadicFn, Op,
-    RegArg, StatFn, Target, Test,
+    AngleMode, ArithOp, DimArg, DyadicFn, ElementArg, FlagArg, FormatArg, FormatKind, Label,
+    MatrixFn, MonadicFn, Op, RegArg, StatFn, Target, Test,
 };
 use crate::pending::Pending as PublicPending;
 
@@ -376,15 +376,12 @@ impl Parser {
     fn feed_pending(&mut self, pending: Pending, key: Key) -> Option<Op> {
         match pending {
             Pending::Notation(kind) => {
-                if key == Key::Tan {
-                    return Some(Op::IndirectFormat(kind));
-                }
-                let n = key.digit()?;
-                Some(match kind {
-                    FormatKind::Fix => Op::Fix(n),
-                    FormatKind::Sci => Op::Sci(n),
-                    FormatKind::Eng => Op::Eng(n),
-                })
+                let arg = if key == Key::Tan {
+                    FormatArg::Indirect
+                } else {
+                    FormatArg::Number(key.digit()?)
+                };
+                Some(Op::Format(kind, arg))
             }
             Pending::Hyp { inverse } => {
                 let f = match (inverse, key) {
@@ -460,12 +457,8 @@ impl Parser {
                     Op::StoRowCol(arg)
                 })
             }
-            Pending::RclDim if key == Key::Cos => Some(Op::RclDim),
-            Pending::RclDim if key == Key::Tan => Some(Op::RclDimIndex),
-            Pending::RclDim => matrix_of(key).map(Op::RclDimMatrix),
-            Pending::Dim if key == Key::Cos => Some(Op::DimRegisters),
-            Pending::Dim if key == Key::Tan => Some(Op::DimIndex),
-            Pending::Dim => matrix_of(key).map(Op::DimMatrix),
+            Pending::RclDim => dim_arg(key).map(Op::RclDim),
+            Pending::Dim => dim_arg(key).map(Op::Dim),
             Pending::MatrixOf { recall } => matrix_of(key).map(|name| {
                 if recall {
                     Op::RclMatrix(name)
@@ -788,6 +781,15 @@ fn matrix_of(key: Key) -> Option<MatrixName> {
     }
 }
 
+/// The operand of `DIM` selected by COS, TAN or one of the matrix keys A to E.
+fn dim_arg(key: Key) -> Option<DimArg> {
+    match key {
+        Key::Cos => Some(DimArg::Registers),
+        Key::Tan => Some(DimArg::Indirect),
+        _ => matrix_of(key).map(DimArg::Matrix),
+    }
+}
+
 /// The test selected by `TEST n`.
 fn test_of(n: Digit) -> Test {
     match n.get() {
@@ -879,7 +881,7 @@ mod tests {
         assert_eq!(run(&[Key::F, Key::G, Key::Enter]), vec![Op::LastX]);
         assert_eq!(
             run(&[Key::G, Key::F, Key::D7, Key::D2]),
-            vec![Op::Fix(Digit::D2)]
+            vec![Op::Format(FormatKind::Fix, FormatArg::Number(Digit::D2))]
         );
         // ON ends the prefix without doing anything.
         assert_eq!(run(&[Key::F, Key::On, Key::Enter]), vec![Op::Enter]);
@@ -934,7 +936,7 @@ mod tests {
         assert_eq!(run(&[Key::Gto, Key::F, Key::Sin]), vec![]);
         assert_eq!(
             run(&[Key::Gto, Key::F, Key::Sin, Key::Sqrt]),
-            vec![Op::DimMatrix(MatrixName::A)]
+            vec![Op::Dim(DimArg::Matrix(MatrixName::A))]
         );
         // A fresh f or g starts its prefix, and the cancelling key keeps no prefix.
         assert_eq!(
@@ -943,7 +945,7 @@ mod tests {
         );
         assert_eq!(
             run(&[Key::Gto, Key::F, Key::F, Key::D7, Key::D2]),
-            vec![Op::Fix(Digit::D2)]
+            vec![Op::Format(FormatKind::Fix, FormatArg::Number(Digit::D2))]
         );
         // ← only cancels, also after the f inside the instruction; ON resets.
         assert_eq!(
@@ -1090,7 +1092,7 @@ mod tests {
             // docs/checks-round3.md, measured for GTO; GSB is *unverified*).
             assert_eq!(
                 run(&[head, Key::F, Key::Sin, Key::Sqrt]),
-                vec![Op::DimMatrix(MatrixName::A)]
+                vec![Op::Dim(DimArg::Matrix(MatrixName::A))]
             );
             assert_eq!(run(&[head, Key::Sin]), vec![Op::Monadic(MonadicFn::Sin)]);
         }
@@ -1314,37 +1316,46 @@ mod tests {
 
     #[test]
     fn dim_and_recall_dim() {
-        assert_eq!(run(&[Key::F, Key::Sin, Key::Cos]), vec![Op::DimRegisters]);
+        assert_eq!(
+            run(&[Key::F, Key::Sin, Key::Cos]),
+            vec![Op::Dim(DimArg::Registers)]
+        );
         assert_eq!(
             run(&[Key::F, Key::Sin, Key::F, Key::Cos]),
-            vec![Op::DimRegisters]
+            vec![Op::Dim(DimArg::Registers)]
         );
         assert_eq!(
             run(&[Key::F, Key::Sin, Key::D1, Key::D2]),
             vec![Op::Digit(Digit::D1), Op::Digit(Digit::D2)]
         );
         assert_eq!(run(&[Key::F, Key::Sin, Key::Eex]), vec![Op::Eex]);
-        assert_eq!(run(&[Key::Rcl, Key::Sin, Key::Cos]), vec![Op::RclDim]);
+        assert_eq!(
+            run(&[Key::Rcl, Key::Sin, Key::Cos]),
+            vec![Op::RclDim(DimArg::Registers)]
+        );
         assert_eq!(
             run(&[Key::Rcl, Key::F, Key::Sin, Key::Cos]),
-            vec![Op::RclDim]
+            vec![Op::RclDim(DimArg::Registers)]
         );
         assert_eq!(
             run(&[Key::Rcl, Key::Sin, Key::F, Key::Cos]),
-            vec![Op::RclDim]
+            vec![Op::RclDim(DimArg::Registers)]
         );
         assert_eq!(
             run(&[Key::Rcl, Key::Sin, Key::Tan, Key::D1]),
-            vec![Op::RclDimIndex, Op::Digit(Digit::D1)]
+            vec![Op::RclDim(DimArg::Indirect), Op::Digit(Digit::D1)]
         );
-        assert_eq!(run(&[Key::F, Key::Sin, Key::Tan]), vec![Op::DimIndex]);
+        assert_eq!(
+            run(&[Key::F, Key::Sin, Key::Tan]),
+            vec![Op::Dim(DimArg::Indirect)]
+        );
         assert_eq!(
             run(&[Key::F, Key::Sin, Key::F, Key::Tan]),
-            vec![Op::DimIndex]
+            vec![Op::Dim(DimArg::Indirect)]
         );
         assert_eq!(
             run(&[Key::Rcl, Key::F, Key::Sin, Key::F, Key::Tan]),
-            vec![Op::RclDimIndex]
+            vec![Op::RclDim(DimArg::Indirect)]
         );
         // Not with an operator, a dot or STO.
         assert_eq!(
@@ -1413,18 +1424,21 @@ mod tests {
         ];
         for (key, name) in letters {
             // f DIM, RCL DIM, RCL MATRIX, STO MATRIX and f RESULT, with and without f.
-            assert_eq!(run(&[Key::F, Key::Sin, key]), vec![Op::DimMatrix(name)]);
+            assert_eq!(
+                run(&[Key::F, Key::Sin, key]),
+                vec![Op::Dim(DimArg::Matrix(name))]
+            );
             assert_eq!(
                 run(&[Key::F, Key::Sin, Key::F, key]),
-                vec![Op::DimMatrix(name)]
+                vec![Op::Dim(DimArg::Matrix(name))]
             );
             assert_eq!(
                 run(&[Key::Rcl, Key::Sin, key]),
-                vec![Op::RclDimMatrix(name)]
+                vec![Op::RclDim(DimArg::Matrix(name))]
             );
             assert_eq!(
                 run(&[Key::Rcl, Key::F, Key::Sin, key]),
-                vec![Op::RclDimMatrix(name)]
+                vec![Op::RclDim(DimArg::Matrix(name))]
             );
             assert_eq!(run(&[Key::Rcl, Key::Chs, key]), vec![Op::RclMatrix(name)]);
             assert_eq!(
@@ -1611,15 +1625,15 @@ mod tests {
     fn indirect_formats() {
         assert_eq!(
             run(&[Key::F, Key::D7, Key::Tan]),
-            vec![Op::IndirectFormat(FormatKind::Fix)]
+            vec![Op::Format(FormatKind::Fix, FormatArg::Indirect)]
         );
         assert_eq!(
             run(&[Key::F, Key::D8, Key::Tan]),
-            vec![Op::IndirectFormat(FormatKind::Sci)]
+            vec![Op::Format(FormatKind::Sci, FormatArg::Indirect)]
         );
         assert_eq!(
             run(&[Key::F, Key::D9, Key::F, Key::Tan]),
-            vec![Op::IndirectFormat(FormatKind::Eng)]
+            vec![Op::Format(FormatKind::Eng, FormatArg::Indirect)]
         );
         assert_eq!(
             run(&[Key::F, Key::D7, Key::Cos, Key::D1]),
