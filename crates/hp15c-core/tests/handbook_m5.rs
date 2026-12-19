@@ -27,7 +27,7 @@ fn num(v: f64) -> Value {
 }
 
 fn seven() -> Real {
-    Real::from_scaled(false, 7, 0)
+    Real::from(7_u8)
 }
 
 /// X, Y, Z and T.
@@ -267,10 +267,7 @@ fn redimension_diagrams_with_distinct_values() {
     let mut calc = with_values(&start);
     calc.press_keys(&dim_keys(3, 2, "sqrt")).unwrap();
     assert_eq!(values(&calc), [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
-    assert_eq!(
-        calc.matrix(MatrixName::A).get(2, 1),
-        Some(Real::from_scaled(false, 3, 0))
-    );
+    assert_eq!(calc.matrix(MatrixName::A).get(2, 1), Some(Real::from(3_u8)));
 }
 
 /// DIM takes the integer part of |Y| and |X|, and either value 0 gives 0×0.
@@ -348,7 +345,7 @@ fn copy_and_fill() {
     calc.press_keys("1 ENTER 2 ENTER 5").unwrap();
     assert_display(&mut calc, "STO CHS sqrt", "5.0000");
     assert_stack(&calc, [5.0, 2.0, 1.0, 3.0]);
-    let five = Real::from_scaled(false, 5, 0);
+    let five = Real::from(5_u8);
     assert_eq!(calc.matrix(MatrixName::A).elements(), [five; 6]);
     // The copy of a filled matrix has the same values and need not be dimensioned.
     calc.press_keys("RCL CHS sqrt STO CHS 10x").unwrap();
@@ -1131,10 +1128,7 @@ fn serde_round_trip_and_checks() {
     assert_eq!(back.index_value(), B);
     assert_eq!(back.register_value(Reg::numbered(4).unwrap()), Ok(B));
     assert_eq!(back.result_matrix(), MatrixName::C);
-    assert_eq!(
-        back.matrix(MatrixName::A).elements(),
-        [Real::from_scaled(false, 5, 0); 6]
-    );
+    assert_eq!(back.matrix(MatrixName::A).elements(), [Real::from(5_u8); 6]);
     assert_eq!(back.display().text, "A     2  3");
     assert_eq!(back.memory_status(), calc.memory_status());
 
@@ -3028,7 +3022,7 @@ fn stack_and_lastx_effects() {
             }
             // Stack lift stays enabled: the next number goes above the result.
             calc.press_keys("6").unwrap();
-            assert_eq!(calc.x(), Real::from_scaled(false, 6, 0), "{context}");
+            assert_eq!(calc.x(), Real::from(6_u8), "{context}");
             assert_eq!(calc.y_value(), after[0], "{context}");
         }
     }

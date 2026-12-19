@@ -1,6 +1,7 @@
 //! The readable forms of an [`Op`]: its name, the keys that type it and their labels.
 //! Also the name of a [`Pending`] instruction, from the same tables.
 
+use crate::digit::Digit;
 use crate::invariant::Invariant;
 use crate::keys::Key;
 use crate::matrix::MatrixName;
@@ -45,24 +46,22 @@ fn name(op: Op) -> String {
         Op::Chs => "CHS".into(),
         Op::Backspace => "←".into(),
         Op::Enter => "ENTER".into(),
-        Op::Arith(a) => arith(a).into(),
+        Op::Arith(a) => a.to_string(),
         Op::SwapXY => "x⇄y".into(),
         Op::RollDown => "R↓".into(),
         Op::RollUp => "R↑".into(),
         Op::ClearX => "CLx".into(),
         Op::LastX => "LSTx".into(),
-        Op::Sto(r) => format!("STO {}", reg(r)),
-        Op::StoArith(a, r) => format!("STO {} {}", arith(a), reg(r)),
-        Op::Rcl(r) => format!("RCL {}", reg(r)),
-        Op::StoUser(e) => format!("USER STO {}", reg(e.into())),
-        Op::RclUser(e) => format!("USER RCL {}", reg(e.into())),
-        Op::StoRowCol(e) => format!("STO g {}", reg(e.into())),
-        Op::RclRowCol(e) => format!("RCL g {}", reg(e.into())),
-        Op::RclArith(a, r) => format!("RCL {} {}", arith(a), reg(r)),
-        Op::Monadic(f) => monadic(f).into(),
-        Op::Dyadic(DyadicFn::Power) => "yˣ".into(),
-        Op::Dyadic(DyadicFn::Permutations) => "Py,x".into(),
-        Op::Dyadic(DyadicFn::Combinations) => "Cy,x".into(),
+        Op::Sto(r) => format!("STO {r}"),
+        Op::StoArith(a, r) => format!("STO {a} {r}"),
+        Op::Rcl(r) => format!("RCL {r}"),
+        Op::StoUser(e) => format!("USER STO {e}"),
+        Op::RclUser(e) => format!("USER RCL {e}"),
+        Op::StoRowCol(e) => format!("STO g {e}"),
+        Op::RclRowCol(e) => format!("RCL g {e}"),
+        Op::RclArith(a, r) => format!("RCL {a} {r}"),
+        Op::Monadic(f) => f.to_string(),
+        Op::Dyadic(f) => f.to_string(),
         Op::Percent => "%".into(),
         Op::DeltaPercent => "Δ%".into(),
         Op::ToPolar => "→P".into(),
@@ -87,21 +86,21 @@ fn name(op: Op) -> String {
         Op::SetAngle(AngleMode::Deg) => "DEG".into(),
         Op::SetAngle(AngleMode::Rad) => "RAD".into(),
         Op::SetAngle(AngleMode::Grad) => "GRD".into(),
-        Op::Label(l) => format!("LBL {}", label(l)),
-        Op::Gto(t) => format!("GTO {}", target(t)),
-        Op::Gsb(t) => format!("GSB {}", target(t)),
-        Op::Solve(l) => format!("SOLVE {}", label(l)),
-        Op::Integrate(l) => format!("∫ {}", label(l)),
+        Op::Label(l) => format!("LBL {l}"),
+        Op::Gto(t) => format!("GTO {t}"),
+        Op::Gsb(t) => format!("GSB {t}"),
+        Op::Solve(l) => format!("SOLVE {l}"),
+        Op::Integrate(l) => format!("∫ {l}"),
         Op::Rtn => "RTN".into(),
         Op::RunStop => "R/S".into(),
         Op::Pause => "PSE".into(),
-        Op::Test(t) => test(t),
-        Op::SetFlag(f) => format!("SF {}", flag(f)),
-        Op::ClearFlag(f) => format!("CF {}", flag(f)),
-        Op::TestFlag(f) => format!("F? {}", flag(f)),
-        Op::Exchange(r) => format!("x⇄ {}", reg(r)),
-        Op::Dse(r) => format!("DSE {}", reg(r)),
-        Op::Isg(r) => format!("ISG {}", reg(r)),
+        Op::Test(t) => t.to_string(),
+        Op::SetFlag(f) => format!("SF {f}"),
+        Op::ClearFlag(f) => format!("CF {f}"),
+        Op::TestFlag(f) => format!("F? {f}"),
+        Op::Exchange(r) => format!("x⇄ {r}"),
+        Op::Dse(r) => format!("DSE {r}"),
+        Op::Isg(r) => format!("ISG {r}"),
         Op::DimRegisters => "DIM (i)".into(),
         Op::RclDim => "RCL DIM (i)".into(),
         Op::DimIndex => "DIM I".into(),
@@ -114,7 +113,7 @@ fn name(op: Op) -> String {
         Op::StoResult => "STO RESULT".into(),
         Op::RclResult => "RCL RESULT".into(),
         Op::Matrix(f) => format!("MATRIX {}", f.digit()),
-        Op::IndirectFormat(kind) => format!("{} I", format_kind(kind)),
+        Op::IndirectFormat(kind) => format!("{kind} I"),
         Op::GotoLine(n) => format!("GTO CHS {:03}", n % 1000),
         Op::ProgramMode => "P/R".into(),
         Op::SingleStep => "SST".into(),
@@ -162,7 +161,7 @@ fn pending_name(p: Pending) -> String {
     /// `name`, then the operator typed, then ` .` when a `.` was typed.
     fn memory(name: &str, op: Option<ArithOp>, dot: bool) -> String {
         match op {
-            Some(a) => dotted(&format!("{name} {}", arith(a)), dot),
+            Some(a) => dotted(&format!("{name} {a}"), dot),
             None => dotted(name, dot),
         }
     }
@@ -179,7 +178,7 @@ fn pending_name(p: Pending) -> String {
         Pending::Result => "RESULT".into(),
         Pending::Hyp => "HYP".into(),
         Pending::HypInverse => "HYP⁻¹".into(),
-        Pending::Notation(kind) => format_kind(kind).into(),
+        Pending::Notation(kind) => kind.to_string(),
         Pending::Goto { dot } => dotted("GTO", dot),
         Pending::Gosub { dot } => dotted("GSB", dot),
         Pending::GotoLine { digits: 0, .. } => "GTO CHS".into(),
@@ -199,100 +198,219 @@ fn pending_name(p: Pending) -> String {
     }
 }
 
-fn arith(a: ArithOp) -> &'static str {
-    match a {
-        ArithOp::Add => "+",
-        ArithOp::Sub => "−",
-        ArithOp::Mul => "×",
-        ArithOp::Div => "÷",
+impl fmt::Display for ArithOp {
+    /// Writes the symbol on the key: `+`, `−`, `×` or `÷`.
+    ///
+    /// ```
+    /// use hp15c_core::ArithOp;
+    ///
+    /// assert_eq!(ArithOp::Div.to_string(), "÷");
+    /// ```
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(match self {
+            ArithOp::Add => "+",
+            ArithOp::Sub => "−",
+            ArithOp::Mul => "×",
+            ArithOp::Div => "÷",
+        })
     }
 }
 
-fn format_kind(kind: FormatKind) -> &'static str {
-    match kind {
-        FormatKind::Fix => "FIX",
-        FormatKind::Sci => "SCI",
-        FormatKind::Eng => "ENG",
+impl fmt::Display for FormatKind {
+    /// Writes `FIX`, `SCI` or `ENG`.
+    ///
+    /// ```
+    /// use hp15c_core::FormatKind;
+    ///
+    /// assert_eq!(FormatKind::Sci.to_string(), "SCI");
+    /// ```
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(match self {
+            FormatKind::Fix => "FIX",
+            FormatKind::Sci => "SCI",
+            FormatKind::Eng => "ENG",
+        })
     }
 }
 
-fn monadic(f: MonadicFn) -> &'static str {
-    match f {
-        MonadicFn::Sqrt => "√x",
-        MonadicFn::Square => "x²",
-        MonadicFn::Exp => "eˣ",
-        MonadicFn::Ln => "LN",
-        MonadicFn::Exp10 => "10ˣ",
-        MonadicFn::Log10 => "LOG",
-        MonadicFn::Reciprocal => "1/x",
-        MonadicFn::Abs => "ABS",
-        MonadicFn::Int => "INT",
-        MonadicFn::Frac => "FRAC",
-        MonadicFn::Round => "RND",
-        MonadicFn::Sin => "SIN",
-        MonadicFn::Cos => "COS",
-        MonadicFn::Tan => "TAN",
-        MonadicFn::Asin => "SIN⁻¹",
-        MonadicFn::Acos => "COS⁻¹",
-        MonadicFn::Atan => "TAN⁻¹",
-        MonadicFn::Sinh => "HYP SIN",
-        MonadicFn::Cosh => "HYP COS",
-        MonadicFn::Tanh => "HYP TAN",
-        MonadicFn::Asinh => "HYP⁻¹ SIN",
-        MonadicFn::Acosh => "HYP⁻¹ COS",
-        MonadicFn::Atanh => "HYP⁻¹ TAN",
-        MonadicFn::Factorial => "x!",
-        MonadicFn::ToHms => "→H.MS",
-        MonadicFn::ToHours => "→H",
-        MonadicFn::ToRad => "→RAD",
-        MonadicFn::ToDeg => "→DEG",
+impl fmt::Display for MonadicFn {
+    /// Writes the name of the function in the symbols printed on the keys, such as `√x`,
+    /// `1/x`, `SIN⁻¹` or `HYP⁻¹ SIN`.
+    ///
+    /// ```
+    /// use hp15c_core::MonadicFn;
+    ///
+    /// assert_eq!(MonadicFn::Square.to_string(), "x²");
+    /// assert_eq!(MonadicFn::Asinh.to_string(), "HYP⁻¹ SIN");
+    /// ```
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(match self {
+            MonadicFn::Sqrt => "√x",
+            MonadicFn::Square => "x²",
+            MonadicFn::Exp => "eˣ",
+            MonadicFn::Ln => "LN",
+            MonadicFn::Exp10 => "10ˣ",
+            MonadicFn::Log10 => "LOG",
+            MonadicFn::Reciprocal => "1/x",
+            MonadicFn::Abs => "ABS",
+            MonadicFn::Int => "INT",
+            MonadicFn::Frac => "FRAC",
+            MonadicFn::Round => "RND",
+            MonadicFn::Sin => "SIN",
+            MonadicFn::Cos => "COS",
+            MonadicFn::Tan => "TAN",
+            MonadicFn::Asin => "SIN⁻¹",
+            MonadicFn::Acos => "COS⁻¹",
+            MonadicFn::Atan => "TAN⁻¹",
+            MonadicFn::Sinh => "HYP SIN",
+            MonadicFn::Cosh => "HYP COS",
+            MonadicFn::Tanh => "HYP TAN",
+            MonadicFn::Asinh => "HYP⁻¹ SIN",
+            MonadicFn::Acosh => "HYP⁻¹ COS",
+            MonadicFn::Atanh => "HYP⁻¹ TAN",
+            MonadicFn::Factorial => "x!",
+            MonadicFn::ToHms => "→H.MS",
+            MonadicFn::ToHours => "→H",
+            MonadicFn::ToRad => "→RAD",
+            MonadicFn::ToDeg => "→DEG",
+        })
     }
 }
 
-/// `x≤y` and `x=0` have their own keys; the other tests are named by their TEST digit.
-fn test(t: Test) -> String {
-    match t {
-        Test::XLeY => "x≤y".into(),
-        Test::XEqZero => "x=0".into(),
-        other => format!("TEST {}", test_digit(other)),
+impl fmt::Display for DyadicFn {
+    /// Writes `yˣ`, `Py,x` or `Cy,x`.
+    ///
+    /// ```
+    /// use hp15c_core::DyadicFn;
+    ///
+    /// assert_eq!(DyadicFn::Permutations.to_string(), "Py,x");
+    /// ```
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(match self {
+            DyadicFn::Power => "yˣ",
+            DyadicFn::Permutations => "Py,x",
+            DyadicFn::Combinations => "Cy,x",
+        })
     }
 }
 
-fn label(l: Label) -> String {
-    match l.index() {
-        n @ 0..=9 => n.to_string(),
-        n @ 10..=19 => format!(".{}", n - 10),
-        n => "ABCDE"
-            .chars()
-            .nth(usize::from(n - 20))
-            .or_invariant('A')
-            .to_string(),
+impl fmt::Display for Test {
+    /// Writes the name of the comparison. `x≤y` and `x=0` have their own keys; the
+    /// others are named by their TEST digit, as in `TEST 3`.
+    ///
+    /// ```
+    /// use hp15c_core::Test;
+    ///
+    /// assert_eq!(Test::XLeY.to_string(), "x≤y");
+    /// assert_eq!(Test::XGtZero.to_string(), "TEST 1");
+    /// ```
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Test::XLeY => f.pad("x≤y"),
+            Test::XEqZero => f.pad("x=0"),
+            other => f.pad(&format!("TEST {}", test_digit(*other))),
+        }
     }
 }
 
-fn target(t: Target) -> String {
-    match t {
-        Target::Label(l) => label(l),
-        Target::Indirect => "I".into(),
+impl fmt::Display for Label {
+    /// Writes the label as keyed: `0` to `9`, `.0` to `.9`, or `A` to `E`.
+    ///
+    /// ```
+    /// use hp15c_core::Label;
+    ///
+    /// assert_eq!(Label::numbered(4).unwrap().to_string(), "4");
+    /// assert_eq!(Label::dotted(2).unwrap().to_string(), ".2");
+    /// assert_eq!(Label::letter(1).unwrap().to_string(), "B");
+    /// ```
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.index() {
+            n @ 0..=9 => f.pad(&n.to_string()),
+            n @ 10..=19 => f.pad(&format!(".{}", n - 10)),
+            n => f.pad(
+                &"ABCDE"
+                    .chars()
+                    .nth(usize::from(n - 20))
+                    .or_invariant('A')
+                    .to_string(),
+            ),
+        }
     }
 }
 
-fn reg(r: RegArg) -> String {
-    match r {
-        RegArg::Direct(reg) => match reg.kind() {
-            RegKind::Numbered(n) => n.to_string(),
-            RegKind::Dotted(n) => format!(".{n}"),
-            RegKind::Index => "I".into(),
-        },
-        RegArg::Indirect => "(i)".into(),
-        RegArg::Matrix(name) => name.to_string(),
+impl fmt::Display for Target {
+    /// Writes the operand of `GTO` and `GSB`: the label as keyed, or `I`.
+    ///
+    /// ```
+    /// use hp15c_core::{Label, Target};
+    ///
+    /// assert_eq!(Target::Label(Label::dotted(2).unwrap()).to_string(), ".2");
+    /// assert_eq!(Target::Indirect.to_string(), "I");
+    /// ```
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Target::Label(l) => fmt::Display::fmt(l, f),
+            Target::Indirect => f.pad("I"),
+        }
     }
 }
 
-fn flag(f: FlagArg) -> String {
-    match f {
-        FlagArg::Number(n) => n.to_string(),
-        FlagArg::Indirect => "I".into(),
+impl fmt::Display for RegArg {
+    /// Writes the register operand as it is keyed: `3` for R3, `.3` for R.3, `I`, `(i)`
+    /// for the register I points to, or the matrix letter `A`. [`Reg`](crate::Reg)'s own
+    /// `Display` writes `R3` instead.
+    ///
+    /// ```
+    /// use hp15c_core::{MatrixName, Reg, RegArg};
+    ///
+    /// assert_eq!(RegArg::Direct(Reg::numbered(3).unwrap()).to_string(), "3");
+    /// assert_eq!(RegArg::Direct(Reg::dotted(3).unwrap()).to_string(), ".3");
+    /// assert_eq!(RegArg::Direct(Reg::I).to_string(), "I");
+    /// assert_eq!(RegArg::Indirect.to_string(), "(i)");
+    /// assert_eq!(RegArg::Matrix(MatrixName::A).to_string(), "A");
+    /// ```
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RegArg::Direct(reg) => match reg.kind() {
+                RegKind::Numbered(n) => f.pad(&n.to_string()),
+                RegKind::Dotted(n) => f.pad(&format!(".{n}")),
+                RegKind::Index => f.pad("I"),
+            },
+            RegArg::Indirect => f.pad("(i)"),
+            RegArg::Matrix(name) => f.pad(&name.to_string()),
+        }
+    }
+}
+
+impl fmt::Display for ElementArg {
+    /// Writes the matrix operand as it is keyed, the same way as [`RegArg`]: `A` to
+    /// `E`, or `(i)`.
+    ///
+    /// ```
+    /// use hp15c_core::{ElementArg, MatrixName};
+    ///
+    /// assert_eq!(ElementArg::Matrix(MatrixName::C).to_string(), "C");
+    /// assert_eq!(ElementArg::Indirect.to_string(), "(i)");
+    /// ```
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&RegArg::from(*self), f)
+    }
+}
+
+impl fmt::Display for FlagArg {
+    /// Writes the flag operand as it is keyed: the flag number, or `I`.
+    ///
+    /// ```
+    /// use hp15c_core::{Digit, FlagArg};
+    ///
+    /// assert_eq!(FlagArg::Number(Digit::D3).to_string(), "3");
+    /// assert_eq!(FlagArg::Indirect.to_string(), "I");
+    /// ```
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            FlagArg::Number(n) => f.pad(&n.to_string()),
+            FlagArg::Indirect => f.pad("I"),
+        }
     }
 }
 
@@ -357,23 +475,6 @@ impl Op {
 
 /// A key and the label it reads in its position.
 type Step = (Key, &'static str);
-
-/// The keys of the digits, indexed by digit.
-const DIGIT_KEYS: [Key; 10] = [
-    Key::D0,
-    Key::D1,
-    Key::D2,
-    Key::D3,
-    Key::D4,
-    Key::D5,
-    Key::D6,
-    Key::D7,
-    Key::D8,
-    Key::D9,
-];
-
-/// The labels of the digit keys, indexed by digit.
-const DIGIT_LABELS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
 /// The keys that name matrix A to E, and the labels they read as an argument.
 const LETTERS: [Step; 5] = [
@@ -452,10 +553,8 @@ impl Steps {
 
     /// A digit key, read as its digit.
     fn digit(mut self, n: u8) -> Steps {
-        let i = usize::from(n);
-        let key = DIGIT_KEYS.get(i).copied().or_invariant(Key::D0);
-        let label = DIGIT_LABELS.get(i).copied().or_invariant("0");
-        self.0.push((key, label));
+        let key = Key::from_digit(Digit::try_from(n).or_invariant(Digit::D0));
+        self.0.push((key, primary(key)));
         self
     }
 
@@ -698,9 +797,121 @@ fn test_digit(t: Test) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::digit::Digit;
     use crate::memory::Reg;
     use crate::parser::Parser;
+
+    #[test]
+    fn operand_types_write_their_names() {
+        let names = |items: &[String]| items.join(" ");
+        assert_eq!(
+            names(&[
+                ArithOp::Add.to_string(),
+                ArithOp::Sub.to_string(),
+                ArithOp::Mul.to_string(),
+                ArithOp::Div.to_string(),
+            ]),
+            "+ − × ÷"
+        );
+        assert_eq!(
+            names(&[
+                FormatKind::Fix.to_string(),
+                FormatKind::Sci.to_string(),
+                FormatKind::Eng.to_string(),
+            ]),
+            "FIX SCI ENG"
+        );
+        assert_eq!(
+            names(&[
+                DyadicFn::Power.to_string(),
+                DyadicFn::Permutations.to_string(),
+                DyadicFn::Combinations.to_string(),
+            ]),
+            "yˣ Py,x Cy,x"
+        );
+        assert_eq!(Test::XLeY.to_string(), "x≤y");
+        assert_eq!(Test::XEqZero.to_string(), "x=0");
+        assert_eq!(Test::XNeZero.to_string(), "TEST 0");
+        assert_eq!(Test::XGtZero.to_string(), "TEST 1");
+        assert_eq!(Test::XLtY.to_string(), "TEST 8");
+        assert_eq!(Test::XEqY.to_string(), "TEST 5");
+        let labels: Vec<String> = (0..25)
+            .map(|n| Label::from_index(n).unwrap().to_string())
+            .collect();
+        assert_eq!(
+            labels.join(" "),
+            "0 1 2 3 4 5 6 7 8 9 .0 .1 .2 .3 .4 .5 .6 .7 .8 .9 A B C D E"
+        );
+        assert_eq!(Target::Label(Label::dotted(7).unwrap()).to_string(), ".7");
+        assert_eq!(Target::Indirect.to_string(), "I");
+        let reg = |r: Reg| RegArg::Direct(r).to_string();
+        assert_eq!(reg(Reg::numbered(3).unwrap()), "3");
+        assert_eq!(reg(Reg::dotted(3).unwrap()), ".3");
+        assert_eq!(reg(Reg::I), "I");
+        assert_eq!(RegArg::Indirect.to_string(), "(i)");
+        assert_eq!(RegArg::Matrix(MatrixName::A).to_string(), "A");
+        assert_eq!(ElementArg::Matrix(MatrixName::E).to_string(), "E");
+        assert_eq!(ElementArg::Indirect.to_string(), "(i)");
+        assert_eq!(FlagArg::Number(Digit::D3).to_string(), "3");
+        assert_eq!(FlagArg::Indirect.to_string(), "I");
+    }
+
+    #[test]
+    fn monadic_names_use_the_key_symbols() {
+        use MonadicFn::*;
+        let all = [
+            (Sqrt, "√x"),
+            (Square, "x²"),
+            (Exp, "eˣ"),
+            (Ln, "LN"),
+            (Exp10, "10ˣ"),
+            (Log10, "LOG"),
+            (Reciprocal, "1/x"),
+            (Abs, "ABS"),
+            (Int, "INT"),
+            (Frac, "FRAC"),
+            (Round, "RND"),
+            (Sin, "SIN"),
+            (Cos, "COS"),
+            (Tan, "TAN"),
+            (Asin, "SIN⁻¹"),
+            (Acos, "COS⁻¹"),
+            (Atan, "TAN⁻¹"),
+            (Sinh, "HYP SIN"),
+            (Cosh, "HYP COS"),
+            (Tanh, "HYP TAN"),
+            (Asinh, "HYP⁻¹ SIN"),
+            (Acosh, "HYP⁻¹ COS"),
+            (Atanh, "HYP⁻¹ TAN"),
+            (Factorial, "x!"),
+            (ToHms, "→H.MS"),
+            (ToHours, "→H"),
+            (ToRad, "→RAD"),
+            (ToDeg, "→DEG"),
+        ];
+        for (f, name) in all {
+            assert_eq!(f.to_string(), name);
+        }
+    }
+
+    #[test]
+    fn fixed_names_honor_width_and_alignment() {
+        assert_eq!(format!("[{:>3}]", ArithOp::Mul), "[  ×]");
+        assert_eq!(format!("[{:<4}]", FormatKind::Sci), "[SCI ]");
+        assert_eq!(format!("[{:^7}]", DyadicFn::Power), "[  yˣ   ]");
+        assert_eq!(format!("[{:6}]", MonadicFn::Ln), "[LN    ]");
+        assert_eq!(format!("[{:>8}]", Test::XGeZero), "[  TEST 3]");
+        assert_eq!(format!("[{:>3}]", Label::dotted(1).unwrap()), "[ .1]");
+        assert_eq!(format!("[{:>3}]", Target::Indirect), "[  I]");
+        assert_eq!(format!("[{:>4}]", RegArg::Indirect), "[ (i)]");
+        assert_eq!(
+            format!("[{:>3}]", RegArg::Direct(Reg::dotted(3).unwrap())),
+            "[ .3]"
+        );
+        assert_eq!(format!("[{:>3}]", RegArg::Matrix(MatrixName::B)), "[  B]");
+        assert_eq!(format!("[{:>3}]", ElementArg::Indirect), "[(i)]");
+        assert_eq!(format!("[{:>3}]", FlagArg::Number(Digit::D8)), "[  8]");
+        assert_eq!(format!("[{:>3}]", FlagArg::Indirect), "[  I]");
+    }
 
     #[test]
     fn clear_names_match_the_key_labels() {
@@ -866,7 +1077,7 @@ mod tests {
         for (keys, name) in table {
             let mut parser = Parser::default();
             for key in keys.split_whitespace() {
-                parser.feed_checked(Key::from_mnemonic(key).unwrap());
+                parser.feed_checked(key.parse().unwrap());
             }
             let pending = parser.pending().unwrap();
             assert_eq!(pending.to_string(), name, "{keys}");

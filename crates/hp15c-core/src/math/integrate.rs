@@ -620,7 +620,7 @@ mod tests {
     fn integrates_a_closure() {
         // The integral of x² from 0 to 3 is 9.
         let f = |x: Real| Real::from_f64(x.to_f64() * x.to_f64()).unwrap().value;
-        let three = Real::from_scaled(false, 3, 0);
+        let three = Real::from(3_u8);
         let mut integrator = Integrator::new(Real::ZERO, three, Digits::Fixed(4));
         let integral = loop {
             match integrator.status() {
@@ -790,7 +790,7 @@ mod tests {
     #[test]
     fn narrow_intervals_sample_at_the_limits() {
         // Two neighbouring 10-digit numbers: every node rounds to one of them.
-        let a = Real::from_scaled(false, 1_000_000_000, 0);
+        let a = Real::from(1_000_000_000_u32);
         let b = a.next_up().unwrap();
         let mut integrator = Integrator::new(a, b, Digits::Fixed(4));
         let mut at_a = 0;

@@ -482,7 +482,7 @@ mod tests {
 
     #[test]
     fn format_real_in_each_notation() {
-        let x = Real::from_scaled(false, 123456, 0);
+        let x = Real::from(123456_u32);
         assert_eq!(format_real(x, Notation::Fix(Digit::D4)), "123,456.0000");
         assert_eq!(format_real(x, Notation::Sci(Digit::D4)), "1.2346   05");
         assert_eq!(format_real(x, Notation::Eng(Digit::D2)), "123.     03");

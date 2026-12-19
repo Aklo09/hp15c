@@ -344,8 +344,8 @@ mod tests {
         // forms and the kept minus sign are *unverified*.
         assert_eq!(typed("0e5").text(), "1       05");
         assert_eq!(typed("0.0e5").text(), "1       05");
-        assert_eq!(typed("0.0e5").value(), Real::from_scaled(false, 100_000, 0));
-        assert_eq!(typed("0e5").value(), Real::from_scaled(false, 100_000, 0));
+        assert_eq!(typed("0.0e5").value(), Real::from(100_000_u32));
+        assert_eq!(typed("0e5").value(), Real::from(100_000_u32));
         for script in ["00e", ".e", "0.0e"] {
             assert_eq!(typed(script).text(), "1       00", "{script}");
         }
@@ -360,9 +360,9 @@ mod tests {
         // (2026-12-13): `0 CHS 5` shows `05`; `0 CHS EEX 5` shows `1       05`.
         assert_eq!(typed("0~").text(), "0");
         assert_eq!(typed("0~5").text(), "05");
-        assert_eq!(typed("0~5").value(), Real::from_scaled(false, 5, 0));
+        assert_eq!(typed("0~5").value(), Real::from(5_u8));
         assert_eq!(typed("0~e5").text(), "1       05");
-        assert_eq!(typed("0~e5").value(), Real::from_scaled(false, 100_000, 0));
+        assert_eq!(typed("0~e5").value(), Real::from(100_000_u32));
         assert_eq!(typed("0.0~").text(), "0.0");
         // After EEX the exponent takes the sign; a nonzero mantissa still toggles.
         assert_eq!(typed("0e~5").text(), "1      -05");
@@ -402,10 +402,7 @@ mod tests {
         );
         assert_eq!(typed("00001234567").text(), "0,000,123,456");
         assert_eq!(typed("05").text(), "05");
-        assert_eq!(
-            typed("00001234567").value(),
-            Real::from_scaled(false, 123_456, 0)
-        );
+        assert_eq!(typed("00001234567").value(), Real::from(123_456_u32));
         assert_eq!(typed("1e.2").text(), "1       02");
     }
 
@@ -436,7 +433,7 @@ mod tests {
 
     #[test]
     fn values() {
-        assert_eq!(typed("1.5e3").value(), Real::from_scaled(false, 1500, 0));
+        assert_eq!(typed("1.5e3").value(), Real::from(1500_u16));
         assert_eq!(typed("25e2~").value(), Real::from_scaled(false, 25, -2));
         assert_eq!(typed("5~").value(), Real::from_scaled(true, 5, 0));
         assert_eq!(typed("0~").value(), Real::ZERO);

@@ -127,13 +127,13 @@ mod stack;
 pub use digit::Digit;
 pub use display::{Annunciators, Display, DisplayCell, Notation, RadixMark};
 pub use driver::{Driver, Wake};
-pub use error::Error;
+pub use error::{Error, OutOfRange};
 pub use exec::RunState;
 pub use keys::{Key, KeyLabels, KeyPosition, ParseKeyError};
 pub use listing::Listing;
 pub use matrix::{Matrix, MatrixName, Value};
 pub use memory::{MemoryStatus, Reg};
-pub use number::{Arith, Real};
+pub use number::{Arith, ParseRealError, Real};
 pub use op::{
     AngleMode, ArithOp, DyadicFn, ElementArg, FlagArg, FormatKind, Label, LiftEffect, MatrixFn,
     MonadicFn, Op, RegArg, StatFn, Target, Test,
@@ -1489,7 +1489,7 @@ impl Calculator {
                     self.entry = Some(entry);
                 }
                 None => match self.stack.x_value() {
-                    Value::Number(x) => self.stack.set_x(x.negated()),
+                    Value::Number(x) => self.stack.set_x(-x),
                     Value::Matrix(_) => self.matrix_negate()?,
                 },
             },
@@ -1612,7 +1612,7 @@ impl Calculator {
                 self.memory.resize(dd)?;
             }
             Op::RclDim => {
-                let dd = Real::from_scaled(false, u64::from(self.memory.highest()), 0);
+                let dd = Real::from(self.memory.highest());
                 self.stack.push(dd);
             }
             Op::DimMatrix(name) => self.dimension_matrix(name)?,
@@ -1655,8 +1655,7 @@ impl Calculator {
                 let i = self.memory.index_value().number()?.trunc();
                 // Below 0 the display shows 0 digits, but ∫ counts down to -6 (p. 247).
                 let signed = if i.is_negative() {
-                    i.negated()
-                        .to_integer()
+                    (-i).to_integer()
                         .and_then(|n| i8::try_from(n.min(6)).ok())
                         .map_or(MIN_DIGITS, |n| -n)
                 } else {
@@ -2046,7 +2045,7 @@ impl Calculator {
     /// `x` with its magnitude raised by 1 and its sign and fraction kept: 1.5 gives 2.5
     /// and -1.5 gives -2.5.
     fn step_away_from_zero(x: Real) -> Real {
-        let one = count_to_real(1);
+        let one = Real::ONE;
         if x.is_negative() {
             x.minus(one).value
         } else {
@@ -2057,14 +2056,14 @@ impl Calculator {
     /// `x` with its integer part replaced by 1 and its fraction kept: 3.5 gives 1.5 and
     /// -3.5 gives -1.5. A whole number gives +1, even a negative one.
     fn restart_count(x: Real) -> Real {
-        let one = count_to_real(1);
+        let one = Real::ONE;
         let fraction = x.abs().fract();
         if fraction.is_zero() {
             return one;
         }
         let restarted = one.plus(fraction).value;
         if x.is_negative() {
-            restarted.negated()
+            -restarted
         } else {
             restarted
         }
@@ -2166,7 +2165,7 @@ impl Calculator {
         // digits are kept in the register but do not affect the limit or the step. The
         // fraction is below 1 and the product is exact, so `to_integer` cannot fail.
         let digits = fraction
-            .times(Real::from_scaled(false, 100_000, 0))
+            .times(Real::from(100_000_u32))
             .value
             .trunc()
             .to_integer()
@@ -2381,8 +2380,8 @@ mod tests {
     use super::*;
     use crate::Digit;
 
-    fn real(n: u64) -> Real {
-        Real::from_scaled(false, n, 0)
+    fn real(n: u32) -> Real {
+        Real::from(n)
     }
 
     fn slot(n: u8) -> RegArg {

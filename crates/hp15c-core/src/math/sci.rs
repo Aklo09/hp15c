@@ -179,7 +179,7 @@ pub fn percent_change(y: Real, x: Real) -> Result<Arith, Error> {
     } else {
         diff.value.divided_by(y)?
     };
-    let scaled = q.value.times(Real::from_scaled(false, 100, 0));
+    let scaled = q.value.times(Real::from(100_u8));
     Ok(Arith {
         value: scaled.value,
         overflow: q.overflow || scaled.overflow,
@@ -664,12 +664,12 @@ mod tests {
         );
         assert_eq!(atanh(below_one).unwrap().value.to_string(), "1.185949906E1");
         assert_eq!(
-            atanh(below_one.negated()).unwrap().value.to_string(),
+            atanh(-below_one).unwrap().value.to_string(),
             "-1.185949906E1"
         );
         assert_eq!(acosh(near_one).unwrap().value.to_string(), "4.472135955E-5");
         assert_eq!(
-            acos(below_one.negated(), rad).unwrap().value.to_string(),
+            acos(-below_one, rad).unwrap().value.to_string(),
             "3.141578511E0"
         );
     }
@@ -691,7 +691,7 @@ mod tests {
             "9.352262359E-1"
         );
         assert_eq!(
-            sin(inside.negated(), rad).unwrap().value.to_string(),
+            sin(-inside, rad).unwrap().value.to_string(),
             "-9.352262359E-1"
         );
         assert_eq!(

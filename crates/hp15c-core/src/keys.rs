@@ -1,6 +1,7 @@
 //! The 39 physical keys of the HP-15C and their text mnemonics.
 
 use crate::digit::Digit;
+use std::str::FromStr;
 use thiserror::Error;
 
 macro_rules! define_keys {
@@ -276,15 +277,28 @@ impl Key {
         }
     }
 
-    /// Looks a key up by its mnemonic. Matching is exact and case-sensitive.
+    /// The key that types the digit `d`; the inverse of [`Key::digit`].
     ///
     /// ```
-    /// use hp15c_core::Key;
-    /// assert_eq!(Key::from_mnemonic("x<>y"), Some(Key::SwapXY));
-    /// assert_eq!(Key::from_mnemonic("nope"), None);
+    /// use hp15c_core::{Digit, Key};
+    ///
+    /// assert_eq!(Key::from_digit(Digit::D7), Key::D7);
+    /// assert_eq!(Key::D7.digit(), Some(Digit::D7));
     /// ```
-    pub fn from_mnemonic(s: &str) -> Option<Key> {
-        Key::ALL.into_iter().find(|k| k.mnemonic() == s)
+    pub const fn from_digit(d: Digit) -> Key {
+        match d.get() {
+            0 => Key::D0,
+            1 => Key::D1,
+            2 => Key::D2,
+            3 => Key::D3,
+            4 => Key::D4,
+            5 => Key::D5,
+            6 => Key::D6,
+            7 => Key::D7,
+            8 => Key::D8,
+            // A `Digit` is at most 9.
+            _ => Key::D9,
+        }
     }
 
     /// The digit on a digit key (`D0` to `D9`), or `None` for any other key.
@@ -305,20 +319,43 @@ impl Key {
     }
 }
 
+impl FromStr for Key {
+    type Err = ParseKeyError;
+
+    /// Looks a key up by its mnemonic. Matching is exact and case-sensitive.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseKeyError`] naming `s` if no key has that mnemonic.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::Key;
+    ///
+    /// assert_eq!("x<>y".parse::<Key>(), Ok(Key::SwapXY));
+    /// assert!("nope".parse::<Key>().is_err());
+    /// ```
+    fn from_str(s: &str) -> Result<Key, ParseKeyError> {
+        Key::ALL
+            .into_iter()
+            .find(|k| k.mnemonic() == s)
+            .ok_or_else(|| ParseKeyError(s.to_owned()))
+    }
+}
+
 /// A mnemonic in a key sequence that names no key.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[error("unknown key mnemonic `{0}`")]
 pub struct ParseKeyError(pub String);
 
-/// Splits `s` on whitespace and converts each word with [`Key::from_mnemonic`].
+/// Splits `s` on whitespace and converts each word with [`Key::from_str`].
 ///
 /// # Errors
 ///
 /// Returns [`ParseKeyError`] naming the first unknown mnemonic.
 pub(crate) fn parse_sequence(s: &str) -> Result<Vec<Key>, ParseKeyError> {
-    s.split_whitespace()
-        .map(|w| Key::from_mnemonic(w).ok_or_else(|| ParseKeyError(w.to_owned())))
-        .collect()
+    s.split_whitespace().map(str::parse).collect()
 }
 
 #[cfg(test)]
@@ -336,10 +373,34 @@ mod tests {
     }
 
     #[test]
+    fn from_digit_inverts_digit() {
+        for n in 0..=9 {
+            let d = Digit::new(n).unwrap();
+            assert_eq!(Key::from_digit(d).digit(), Some(d));
+        }
+        for k in Key::ALL {
+            if let Some(d) = k.digit() {
+                assert_eq!(Key::from_digit(d), k);
+            }
+        }
+    }
+
+    #[test]
+    fn from_str_is_exact_and_names_the_bad_text() {
+        assert_eq!("ENTER".parse(), Ok(Key::Enter));
+        assert_eq!(
+            "enter".parse::<Key>(),
+            Err(ParseKeyError("enter".to_owned()))
+        );
+        assert!("".parse::<Key>().is_err());
+        assert!(" f".parse::<Key>().is_err());
+    }
+
+    #[test]
     fn mnemonics_round_trip_and_codes_are_unique() {
         let mut codes = Vec::new();
         for k in Key::ALL {
-            assert_eq!(Key::from_mnemonic(k.mnemonic()), Some(k));
+            assert_eq!(k.mnemonic().parse(), Ok(k));
             assert!(!codes.contains(&k.keycode()), "duplicate code {k:?}");
             codes.push(k.keycode());
         }

@@ -4,7 +4,7 @@ use crate::display::to_f32;
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
-use hp15c_core::{Key, KeyPosition};
+use hp15c_core::{Digit, Key, KeyPosition};
 
 /// The calculator key for a character typed on the PC keyboard, if there is one.
 ///
@@ -19,17 +19,14 @@ use hp15c_core::{Key, KeyPosition};
 ///
 /// Enter and Backspace are named keys, not characters; see [`named_key`].
 pub fn text_key(c: char) -> Option<Key> {
+    let digit = c
+        .to_digit(10)
+        .and_then(|d| u8::try_from(d).ok())
+        .and_then(Digit::new);
+    if let Some(d) = digit {
+        return Some(Key::from_digit(d));
+    }
     Some(match c {
-        '0' => Key::D0,
-        '1' => Key::D1,
-        '2' => Key::D2,
-        '3' => Key::D3,
-        '4' => Key::D4,
-        '5' => Key::D5,
-        '6' => Key::D6,
-        '7' => Key::D7,
-        '8' => Key::D8,
-        '9' => Key::D9,
         '.' => Key::Dot,
         '+' => Key::Add,
         '-' => Key::Subtract,

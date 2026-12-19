@@ -13,17 +13,24 @@ pub const STAT_COUNT: usize = 6;
 /// A register address: `R0` to `R9`, `R.0` to `R.9`, or the index register I.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(try_from = "u8"))]
+#[cfg_attr(feature = "serde", serde(try_from = "RegRepr"))]
 pub struct Reg(u8);
 
 /// Internal number of the index register I.
 const INDEX_ID: u8 = 20;
 
+/// The saved form of a [`Reg`], a plain number from 0 to 20 (20 is I), checked by
+/// `TryFrom`. `Reg` has no public conversion from a number because 20 means I here but
+/// R20 everywhere else.
 #[cfg(feature = "serde")]
-impl TryFrom<u8> for Reg {
+#[derive(serde::Deserialize)]
+struct RegRepr(u8);
+
+#[cfg(feature = "serde")]
+impl TryFrom<RegRepr> for Reg {
     type Error = String;
 
-    fn try_from(v: u8) -> Result<Self, String> {
+    fn try_from(RegRepr(v): RegRepr) -> Result<Self, String> {
         if v <= INDEX_ID {
             Ok(Reg(v))
         } else {
@@ -488,7 +495,7 @@ mod tests {
     fn set_get_clear() {
         let mut m = Memory::default();
         let reg = Reg::dotted(2).unwrap();
-        let v = Real::from_scaled(false, 7, 0);
+        let v = Real::from(7_u8);
         m.set(reg, v).unwrap();
         assert_eq!(m.get(reg).unwrap(), v);
         m.set(Reg::I, v).unwrap();

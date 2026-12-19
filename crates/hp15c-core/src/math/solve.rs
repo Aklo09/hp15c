@@ -821,18 +821,7 @@ mod tests {
 
     /// The number written like `-99.0000001` or `1.505960796E-25`.
     fn r(text: &str) -> Real {
-        let (mantissa, exponent) = text.split_once('E').unwrap_or((text, "0"));
-        let (negative, digits) = mantissa
-            .strip_prefix('-')
-            .map_or((false, mantissa), |rest| (true, rest));
-        let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
-        let magnitude: u64 = format!("{whole}{fraction}").parse().unwrap();
-        let places = i32::try_from(fraction.len()).unwrap();
-        Real::from_scaled(
-            negative,
-            magnitude,
-            exponent.parse::<i32>().unwrap() - places,
-        )
+        text.parse().unwrap()
     }
 
     fn pt(x: &str, f: &str) -> Point {

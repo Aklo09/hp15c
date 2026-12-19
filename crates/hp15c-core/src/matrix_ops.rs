@@ -417,7 +417,7 @@ impl Calculator {
     pub(crate) fn matrix_negate(&mut self) -> Result<(), Error> {
         let x = self.operand_x()?;
         let result = Arith {
-            value: x.elements.iter().map(|e| e.negated()).collect(),
+            value: x.elements.iter().map(|e| -*e).collect(),
             overflow: false,
         };
         self.commit(Outcome::store(

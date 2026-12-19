@@ -139,7 +139,7 @@ crates/hp15c-core/src/
   flags.rs      flags 0–9 (8 complex, 9 overflow)
   display.rs    FIX/SCI/ENG text, the LCD cells, annunciators, RND rounding, the digit separators
   driver.rs     Driver: program frames, the PSE pause and the 3-second key hold, for front ends
-  error.rs      HP errors 0–11
+  error.rs      HP errors 0–11, and OutOfRange for a number that does not fit a type
   math/         sci.rs, conv.rs, prob.rs: pure functions of Real (public);
                 complex.rs: the complex functions; linalg.rs: matrix arithmetic (public);
                 stats.rs, solve.rs (the SOLVE search), integrate.rs (the ∫ method): private

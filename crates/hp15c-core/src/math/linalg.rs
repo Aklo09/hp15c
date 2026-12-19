@@ -155,7 +155,7 @@ impl Accumulator {
 
     /// Subtracts `x`.
     pub fn sub_real(&mut self, x: Real) {
-        self.add_real(x.negated());
+        self.add_real(-x);
     }
 
     /// Adds the exact product `a·b`.
@@ -172,7 +172,7 @@ impl Accumulator {
 
     /// Subtracts the exact product `a·b`.
     pub fn sub_product(&mut self, a: Real, b: Real) {
-        self.add_product(a.negated(), b);
+        self.add_product(-a, b);
     }
 
     /// The sum as sign, a 27-digit integer in `10^26..10^27` and the exponent of its last
@@ -421,7 +421,7 @@ pub fn zp_to_tilde(a: &[Real], rows: usize, cols: usize) -> Vec<Real> {
         let (x, y) = (i, m + i);
         (0..cols)
             .map(move |j| g.at(x, j))
-            .chain((0..cols).map(move |j| g.at(y, j).negated()))
+            .chain((0..cols).map(move |j| -g.at(y, j)))
     };
     let below = |i: usize| {
         let (x, y) = (i, m + i);
@@ -819,7 +819,7 @@ mod tests {
         let mut sum = Accumulator::new();
         sum.sub_real(e(1, 0));
         sum.sub_real(e(5, -10));
-        assert_eq!(sum.round().value, e(1_000_000_001, -9).negated());
+        assert_eq!(sum.round().value, -e(1_000_000_001, -9));
         let mut sum = Accumulator::new();
         sum.add_product(e(5, 60), e(5, 60));
         let out = sum.round();
@@ -840,8 +840,8 @@ mod tests {
             e(3_333_333_333, -10)
         );
         assert_eq!(
-            sum.divided_by(e(3, 0).negated()).unwrap().value,
-            e(3_333_333_333, -10).negated()
+            sum.divided_by(-e(3, 0)).unwrap().value,
+            -e(3_333_333_333, -10)
         );
         assert_eq!(sum.divided_by(Real::ZERO), Err(Error::ImproperMath));
         let mut sum = Accumulator::new();
@@ -960,7 +960,7 @@ mod tests {
         assert_eq!(zero_pivot_replacement(e(2, 0)), e(1, -10));
         assert_eq!(zero_pivot_replacement(e(5, 1)), e(1, -9));
         assert_eq!(zero_pivot_replacement(e(9_999_999_999, -9)), e(1, -10));
-        assert_eq!(zero_pivot_replacement(e(5, 0).negated()), e(1, -10));
+        assert_eq!(zero_pivot_replacement(-e(5, 0)), e(1, -10));
         assert_eq!(zero_pivot_replacement(Real::ZERO), e(1, -99));
         assert_eq!(zero_pivot_replacement(e(1, -89)), e(1, -99));
         assert_eq!(zero_pivot_replacement(e(1, -90)), e(1, -99));

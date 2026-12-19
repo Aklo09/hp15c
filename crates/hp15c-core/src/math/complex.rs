@@ -184,7 +184,7 @@ pub fn sub(z: Complex, w: Complex) -> Arith<Complex> {
 /// `z × w`: `(ac − bd) + i(ad + bc)`, each part formed exactly and rounded once.
 pub fn mul(z: Complex, w: Complex) -> Arith<Complex> {
     pair(
-        Real::sum_of_products(z.re, w.re, z.im.negated(), w.im),
+        Real::sum_of_products(z.re, w.re, -z.im, w.im),
         Real::sum_of_products(z.re, w.im, z.im, w.re),
     )
 }
@@ -211,14 +211,14 @@ pub fn div(z: Complex, w: Complex) -> ComplexResult {
         return Ok(pair(
             z.im.divided_by(w.im)?,
             Arith {
-                value: im.value.negated(),
+                value: -im.value,
                 overflow: im.overflow,
             },
         ));
     }
     let den = Real::sum_of_products_f64(w.re, w.re, w.im, w.im);
     let re = Real::sum_of_products_f64(z.re, w.re, z.im, w.im);
-    let im = Real::sum_of_products_f64(z.im, w.re, z.re.negated(), w.im);
+    let im = Real::sum_of_products_f64(z.im, w.re, -z.re, w.im);
     finish(re / den, im / den)
 }
 
@@ -239,7 +239,7 @@ pub fn arith(op: ArithOp, y: Complex, x: Complex) -> ComplexResult {
 /// `z²`, each part exact and rounded once.
 pub fn square(z: Complex) -> Arith<Complex> {
     pair(
-        Real::sum_of_products(z.re, z.re, z.im.negated(), z.im),
+        Real::sum_of_products(z.re, z.re, -z.im, z.im),
         Real::sum_of_products(z.re, z.im, z.re, z.im),
     )
 }
@@ -279,7 +279,7 @@ pub fn reciprocal(z: Complex) -> ComplexResult {
                 overflow: false,
             },
             Arith {
-                value: q.value.negated(),
+                value: -q.value,
                 overflow: q.overflow,
             },
         ));
@@ -481,7 +481,7 @@ const HALF_PI_E36: u128 = 1_570_796_326_794_896_619_231_321_691_639_751_442;
 /// `f64`, which is accurate there (below 1) or as accurate as the angle can be (above 10⁸).
 fn sin_cos_ln10(y: Real) -> (f64, f64) {
     let a = y.abs();
-    let limit = Real::from_scaled(false, 100_000_000, 0);
+    let limit = Real::from(100_000_000_u32);
     let (s, c) = if a < Real::ONE || a >= limit {
         (a.to_f64() * LN_10).sin_cos()
     } else {
@@ -664,7 +664,7 @@ pub fn tanh(z: Complex) -> ComplexResult {
     if let Some(r) = real_answer(z, sci::tanh) {
         return Ok(r);
     }
-    let (re, im) = tan_parts(z.im.negated(), z.re).ok_or(Error::ImproperMath)?;
+    let (re, im) = tan_parts(-z.im, z.re).ok_or(Error::ImproperMath)?;
     finish(im, -re)
 }
 
@@ -811,9 +811,9 @@ pub fn asinh(z: Complex) -> ComplexResult {
     if let Some(r) = real_answer(z, sci::asinh) {
         return Ok(r);
     }
-    let w = asin(Complex::new(z.im.negated(), z.re))?;
+    let w = asin(Complex::new(-z.im, z.re))?;
     Ok(Arith {
-        value: Complex::new(w.value.im, w.value.re.negated()),
+        value: Complex::new(w.value.im, -w.value.re),
         overflow: w.overflow,
     })
 }
@@ -847,9 +847,9 @@ pub fn atanh(z: Complex) -> ComplexResult {
     if let Some(r) = real_answer(z, sci::atanh) {
         return Ok(r);
     }
-    let w = atan(Complex::new(z.im.negated(), z.re))?;
+    let w = atan(Complex::new(-z.im, z.re))?;
     Ok(Arith {
-        value: Complex::new(w.value.im, w.value.re.negated()),
+        value: Complex::new(w.value.im, -w.value.re),
         overflow: w.overflow,
     })
 }
@@ -928,8 +928,7 @@ mod tests {
 
     /// A number from decimal text, rounded to 10 digits like keyed-in input.
     fn r(text: &str) -> Real {
-        let value: f64 = text.parse().unwrap();
-        Real::from_f64(value).unwrap().value
+        text.parse().unwrap()
     }
 
     fn z(re: &str, im: &str) -> Complex {
@@ -1203,11 +1202,7 @@ mod tests {
         let w = z("1.234567891", "1.234567892");
         assert_value(Ok(mul(w, w)), "-2.469135783e-9", "3.048315757");
         assert_value(Ok(square(w)), "-2.469135783e-9", "3.048315757");
-        assert_value(
-            Ok(mul(w, Complex::new(w.re, w.im.negated()))),
-            "3.048315757",
-            "0",
-        );
+        assert_value(Ok(mul(w, Complex::new(w.re, -w.im))), "3.048315757", "0");
         // A component rounds once: 1.000000001 × 1.5 = 1.5000000015 rounds up.
         assert_value(
             Ok(mul(z("1.000000001", "0"), z("1.5", "1"))),
@@ -1528,14 +1523,14 @@ mod tests {
             ("-3", "0"),
         ] {
             let w = z(re, im);
-            let i_times = |c: Complex| Complex::new(c.im.negated(), c.re);
+            let i_times = |c: Complex| Complex::new(-c.im, c.re);
             // SINH⁻¹ z = −i SIN⁻¹(iz) and TANH⁻¹ z = −i TAN⁻¹(iz).
             let s = asin(i_times(w)).unwrap().value;
-            assert_eq!(asinh(w).unwrap().value, Complex::new(s.im, s.re.negated()));
+            assert_eq!(asinh(w).unwrap().value, Complex::new(s.im, -s.re));
             if let Ok(t) = atan(i_times(w)) {
                 assert_eq!(
                     atanh(w).unwrap().value,
-                    Complex::new(t.value.im, t.value.re.negated())
+                    Complex::new(t.value.im, -t.value.re)
                 );
             }
             // LOG z = LN z / LN 10 to within rounding.
