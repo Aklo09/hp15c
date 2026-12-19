@@ -9,6 +9,8 @@
 //! the stack, by the STO and RCL forms in [`Op`](crate::Op).
 
 use crate::error::Error;
+use crate::invariant::Invariant;
+use crate::keys::Key;
 #[cfg(feature = "serde")]
 use crate::memory::POOL_REGISTERS;
 use crate::number::Real;
@@ -45,6 +47,26 @@ impl MatrixName {
         MatrixName::D,
         MatrixName::E,
     ];
+
+    /// The keys that name the matrices as an argument, in the order of [`MatrixName::ALL`]:
+    /// `√x`, `eˣ`, `10ˣ`, `yˣ` and `1/x`.
+    const KEYS: [Key; 5] = [Key::Sqrt, Key::Ex, Key::TenX, Key::Yx, Key::Reciprocal];
+
+    /// The matrix named by one of the keys A to E, or `None` for any other key.
+    pub(crate) fn from_key(key: Key) -> Option<MatrixName> {
+        MatrixName::KEYS
+            .iter()
+            .zip(MatrixName::ALL)
+            .find_map(|(&k, name)| (k == key).then_some(name))
+    }
+
+    /// The key that names the matrix as an argument.
+    pub(crate) fn key(self) -> Key {
+        MatrixName::KEYS
+            .get(self.index())
+            .copied()
+            .or_invariant(Key::Sqrt)
+    }
 
     /// The position of the matrix: 0 for A to 4 for E.
     pub fn index(self) -> usize {
@@ -517,6 +539,18 @@ mod tests {
 
     fn n(v: u32) -> Real {
         Real::from(v)
+    }
+
+    #[test]
+    fn letter_keys_are_a_bijection() {
+        for name in MatrixName::ALL {
+            assert_eq!(MatrixName::from_key(name.key()), Some(name));
+        }
+        let named: Vec<MatrixName> = Key::ALL
+            .into_iter()
+            .filter_map(MatrixName::from_key)
+            .collect();
+        assert_eq!(named, MatrixName::ALL);
     }
 
     #[test]

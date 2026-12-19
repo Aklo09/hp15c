@@ -135,7 +135,7 @@ crates/hp15c-core/src/
   program.rs    program memory: the lines, the current line, editing, label search
   exec.rs       running programs: RunState, step(), the return stack, driving SOLVE and ∫
   program_text.rs  saving and loading programs as text
-  op_text.rs    an Op's name (Display), keys() and key_labels()
+  op_text.rs    an Op's name (Display), keys(), key_labels() and listing(), all from one table of keys
   matrix.rs     matrices A–E, descriptors and the Value type
   matrix_ops.rs the matrix operations: + − × ÷, 1/x, CHS, MATRIX 2–9, Py,x, Cy,x
   memory.rs     R0–R65 up to the highest allocated register (DIM (i)), and I; statistics registers R2–R7

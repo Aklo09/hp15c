@@ -1,9 +1,11 @@
-//! The readable forms of an [`Op`]: its name, the keys that type it and their labels.
+//! The readable forms of an [`Op`]: its name, the keys that type it, their labels and the
+//! keycodes of its program line.
 //! Also the name of a [`Pending`] instruction, from the same tables.
 
 use crate::digit::Digit;
 use crate::invariant::Invariant;
 use crate::keys::Key;
+use crate::listing::{Field, Listing};
 use crate::matrix::MatrixName;
 use crate::memory::RegKind;
 use crate::op::{
@@ -298,7 +300,7 @@ impl fmt::Display for Test {
     /// assert_eq!(Test::XGtZero.to_string(), "TEST 1");
     /// ```
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match test_digit(*self) {
+        match self.digit() {
             Some(d) => f.pad(&format!("TEST {d}")),
             None if *self == Test::XLeY => f.pad("x≤y"),
             None => f.pad("x=0"),
@@ -500,19 +502,47 @@ impl Op {
     pub fn key_labels(self) -> Vec<&'static str> {
         steps(self).into_iter().map(|(_, label)| label).collect()
     }
+
+    /// The keycodes of this instruction as a program line, or `None` if the
+    /// instruction cannot be stored in a program (see [`Op::is_programmable`]).
+    ///
+    /// The codes are those of the keys of [`Op::keys`]. A point followed by a digit key
+    /// is one dotted field, so `LBL .2` is `42,21,.2`.
+    ///
+    /// ```
+    /// use hp15c_core::{Label, Op};
+    /// let lbl_a = Op::Label(Label::A);
+    /// assert_eq!(lbl_a.listing().unwrap().to_string(), "42,21,11");
+    /// assert!(Op::ProgramMode.listing().is_none());
+    /// ```
+    pub fn listing(self) -> Option<Listing> {
+        if !self.is_programmable() {
+            return None;
+        }
+        let mut fields = Vec::new();
+        let mut keys = self.keys().into_iter().peekable();
+        while let Some(key) = keys.next() {
+            let dotted = match (key, keys.peek().and_then(|next| next.digit())) {
+                (Key::Dot, Some(n)) => Some(n),
+                _ => None,
+            };
+            fields.push(match dotted {
+                Some(n) => {
+                    keys.next();
+                    Field::Dotted(n.get())
+                }
+                None => Field::Code(key.keycode()),
+            });
+        }
+        Some(Listing::new(&fields))
+    }
 }
 
 /// A key and the label it reads in its position.
 type Step = (Key, &'static str);
 
-/// The keys that name matrix A to E, and the labels they read as an argument.
-const LETTERS: [Step; 5] = [
-    (Key::Sqrt, "A"),
-    (Key::Ex, "B"),
-    (Key::TenX, "C"),
-    (Key::Yx, "D"),
-    (Key::Reciprocal, "E"),
-];
+/// The labels of the letter keys as an argument, in the order of [`MatrixName::ALL`].
+const LETTERS: [&str; 5] = ["A", "B", "C", "D", "E"];
 
 /// The label of `key` with no prefix before it.
 fn primary(key: Key) -> &'static str {
@@ -587,19 +617,15 @@ impl Steps {
         self
     }
 
-    /// A matrix letter key, read as `A` to `E`.
-    fn letter(mut self, i: usize) -> Steps {
-        self.0
-            .push(LETTERS.get(i).copied().or_invariant(LETTERS[0]));
+    /// The letter key of a matrix, read as `A` to `E`.
+    fn matrix(mut self, name: MatrixName) -> Steps {
+        let label = LETTERS.get(name.index()).copied().or_invariant("A");
+        self.0.push((name.key(), label));
         self
     }
 
-    fn matrix(self, name: MatrixName) -> Steps {
-        self.letter(name.index())
-    }
-
     fn arith(self, a: ArithOp) -> Steps {
-        self.key(arith_key(a))
+        self.key(a.key())
     }
 
     /// The `n` of `.n`: the point, then the digit.
@@ -629,7 +655,9 @@ impl Steps {
         match label.index() {
             n @ 0..=9 => self.digit(Digit::new(n).or_invariant(Digit::D0)),
             n @ 10..=19 => self.dotted(Digit::new(n - 10).or_invariant(Digit::D0)),
-            n => self.letter(usize::from(n - 20)),
+            n => {
+                self.matrix(MatrixName::from_index(usize::from(n - 20)).or_invariant(MatrixName::A))
+            }
         }
     }
 
@@ -660,24 +688,6 @@ impl Steps {
             FlagArg::Number(n) => self.digit(n),
             FlagArg::Indirect => self.named(Key::Tan, "I"),
         }
-    }
-}
-
-/// The digit key that selects `FIX`, `SCI` or `ENG` after `f`.
-fn format_key(kind: FormatKind) -> Key {
-    match kind {
-        FormatKind::Fix => Key::D7,
-        FormatKind::Sci => Key::D8,
-        FormatKind::Eng => Key::D9,
-    }
-}
-
-fn arith_key(a: ArithOp) -> Key {
-    match a {
-        ArithOp::Add => Key::Add,
-        ArithOp::Sub => Key::Subtract,
-        ArithOp::Mul => Key::Multiply,
-        ArithOp::Div => Key::Divide,
     }
 }
 
@@ -728,7 +738,7 @@ fn steps(op: Op) -> Vec<Step> {
         Op::Stat(StatFn::Recall) => s.key(Key::Rcl).key(Key::SigmaPlus),
         Op::ClearReg => s.gold(Key::SwapXY),
         Op::ClearPrefix => s.gold(Key::Backspace),
-        Op::Format(kind, arg) => s.gold(format_key(kind)).format_arg(arg),
+        Op::Format(kind, arg) => s.gold(kind.key()).format_arg(arg),
         Op::SetAngle(AngleMode::Deg) => s.blue(Key::D7),
         Op::SetAngle(AngleMode::Rad) => s.blue(Key::D8),
         Op::SetAngle(AngleMode::Grad) => s.blue(Key::D9),
@@ -740,7 +750,7 @@ fn steps(op: Op) -> Vec<Step> {
         Op::Rtn => s.blue(Key::Gsb),
         Op::RunStop => s.key(Key::RunStop),
         Op::Pause => s.gold(Key::RunStop),
-        Op::Test(t) => match test_digit(t) {
+        Op::Test(t) => match t.digit() {
             Some(d) => s.blue(Key::Subtract).digit(d),
             None if t == Test::XLeY => s.blue(Key::Divide),
             None => s.blue(Key::Multiply),
@@ -815,24 +825,6 @@ fn monadic_steps(s: Steps, f: MonadicFn) -> Steps {
         MonadicFn::ToRad => s.gold(Key::D3),
         MonadicFn::ToDeg => s.blue(Key::D3),
     }
-}
-
-/// The digit after `g TEST` that selects a test, or `None` for `x≤y` and `x=0`, which
-/// have their own keys.
-fn test_digit(t: Test) -> Option<Digit> {
-    Some(match t {
-        Test::XNeZero => Digit::D0,
-        Test::XGtZero => Digit::D1,
-        Test::XLtZero => Digit::D2,
-        Test::XGeZero => Digit::D3,
-        Test::XLeZero => Digit::D4,
-        Test::XEqY => Digit::D5,
-        Test::XNeY => Digit::D6,
-        Test::XGtY => Digit::D7,
-        Test::XLtY => Digit::D8,
-        Test::XGeY => Digit::D9,
-        Test::XLeY | Test::XEqZero => return None,
-    })
 }
 
 #[cfg(test)]
@@ -1146,6 +1138,13 @@ mod tests {
             assert_eq!(read, [op], "{op} typed as {:?}", op.key_labels());
             assert!(clean, "{op} typed as {:?}", op.key_labels());
             assert_eq!(op.key_labels().len(), keys.len(), "{op}");
+        }
+    }
+
+    #[test]
+    fn programmable_ops_are_the_ones_with_a_listing() {
+        for op in all_ops() {
+            assert_eq!(op.is_programmable(), op.listing().is_some(), "{op:?}");
         }
     }
 

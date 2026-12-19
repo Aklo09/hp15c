@@ -189,9 +189,7 @@ fn decode(fields_text: &str, user: bool) -> Result<Op, ProgramTextErrorKind> {
                 (Some(n), None) => n,
                 _ => return Err(unknown()),
             };
-            let key = Key::ALL
-                .into_iter()
-                .find(|k| k.digit().map(Digit::get) == Some(n));
+            let key = Digit::new(n).map(Key::from_digit);
             keys.extend([Key::Dot].into_iter().chain(key));
             fields.push(Field::Dotted(n));
         } else {

@@ -2,9 +2,10 @@
 
 use crate::digit::Digit;
 use crate::error::OutOfRange;
-use crate::listing::{Field, Listing};
+use crate::invariant::Invariant;
+use crate::keys::Key;
 use crate::matrix::MatrixName;
-use crate::memory::{Reg, RegKind};
+use crate::memory::Reg;
 use crate::number::Real;
 use std::cmp::Ordering;
 
@@ -20,6 +21,31 @@ pub enum ArithOp {
     Mul,
     /// `÷`
     Div,
+}
+
+impl ArithOp {
+    /// Each operator with the key that types it.
+    const KEYS: [(ArithOp, Key); 4] = [
+        (ArithOp::Add, Key::Add),
+        (ArithOp::Sub, Key::Subtract),
+        (ArithOp::Mul, Key::Multiply),
+        (ArithOp::Div, Key::Divide),
+    ];
+
+    /// The operator a key types, or `None` for any other key.
+    pub(crate) fn from_key(key: Key) -> Option<ArithOp> {
+        ArithOp::KEYS
+            .iter()
+            .find_map(|&(op, k)| (k == key).then_some(op))
+    }
+
+    /// The key that types the operator.
+    pub(crate) fn key(self) -> Key {
+        ArithOp::KEYS
+            .iter()
+            .find_map(|&(op, k)| (op == self).then_some(k))
+            .or_invariant(Key::Add)
+    }
 }
 
 /// The trigonometric angle mode.
@@ -169,37 +195,34 @@ pub enum MatrixFn {
 }
 
 impl MatrixFn {
+    /// Each function with the digit of `MATRIX n` that selects it.
+    const DIGITS: [(MatrixFn, Digit); 10] = [
+        (MatrixFn::ClearAll, Digit::D0),
+        (MatrixFn::ResetIndices, Digit::D1),
+        (MatrixFn::PartitionedToTilde, Digit::D2),
+        (MatrixFn::TildeToPartitioned, Digit::D3),
+        (MatrixFn::Transpose, Digit::D4),
+        (MatrixFn::TransposeMultiply, Digit::D5),
+        (MatrixFn::Residual, Digit::D6),
+        (MatrixFn::RowNorm, Digit::D7),
+        (MatrixFn::FrobeniusNorm, Digit::D8),
+        (MatrixFn::Determinant, Digit::D9),
+    ];
+
     /// The function selected by the digit of `MATRIX n`.
-    pub const fn from_digit(d: Digit) -> MatrixFn {
-        match d.get() {
-            0 => MatrixFn::ClearAll,
-            1 => MatrixFn::ResetIndices,
-            2 => MatrixFn::PartitionedToTilde,
-            3 => MatrixFn::TildeToPartitioned,
-            4 => MatrixFn::Transpose,
-            5 => MatrixFn::TransposeMultiply,
-            6 => MatrixFn::Residual,
-            7 => MatrixFn::RowNorm,
-            8 => MatrixFn::FrobeniusNorm,
-            // A `Digit` is at most 9.
-            _ => MatrixFn::Determinant,
-        }
+    pub fn from_digit(d: Digit) -> MatrixFn {
+        MatrixFn::DIGITS
+            .iter()
+            .find_map(|&(f, digit)| (digit == d).then_some(f))
+            .or_invariant(MatrixFn::Determinant)
     }
 
     /// The digit `n` of `MATRIX n`.
-    pub const fn digit(self) -> Digit {
-        match self {
-            MatrixFn::ClearAll => Digit::D0,
-            MatrixFn::ResetIndices => Digit::D1,
-            MatrixFn::PartitionedToTilde => Digit::D2,
-            MatrixFn::TildeToPartitioned => Digit::D3,
-            MatrixFn::Transpose => Digit::D4,
-            MatrixFn::TransposeMultiply => Digit::D5,
-            MatrixFn::Residual => Digit::D6,
-            MatrixFn::RowNorm => Digit::D7,
-            MatrixFn::FrobeniusNorm => Digit::D8,
-            MatrixFn::Determinant => Digit::D9,
-        }
+    pub fn digit(self) -> Digit {
+        MatrixFn::DIGITS
+            .iter()
+            .find_map(|&(f, digit)| (f == self).then_some(digit))
+            .or_invariant(Digit::D0)
     }
 }
 
@@ -643,13 +666,21 @@ impl Label {
     pub fn is_dotted(self) -> bool {
         (10..20).contains(&self.0)
     }
+}
 
-    fn field(self) -> Field {
-        match self.0 {
-            0..=9 => Field::Code(self.0),
-            10..=19 => Field::Dotted(self.0 - 10),
-            n => Field::Code(n - 9),
-        }
+impl From<MatrixName> for Label {
+    /// The label with the same letter: A for matrix A, up to E for matrix E.
+    ///
+    /// ```
+    /// use hp15c_core::{Label, MatrixName};
+    ///
+    /// assert_eq!(Label::from(MatrixName::C), Label::C);
+    /// ```
+    fn from(name: MatrixName) -> Label {
+        [Label::A, Label::B, Label::C, Label::D, Label::E]
+            .get(name.index())
+            .copied()
+            .or_invariant(Label::A)
     }
 }
 
@@ -671,15 +702,6 @@ pub enum FlagArg {
     Number(Digit),
     /// `I` (the TAN key): the flag whose number is in register I.
     Indirect,
-}
-
-impl FlagArg {
-    fn code(self) -> u8 {
-        match self {
-            FlagArg::Number(n) => n.get(),
-            FlagArg::Indirect => 25,
-        }
-    }
 }
 
 /// The 12 conditional tests. A program runs the line after a test only if it holds.
@@ -713,6 +735,35 @@ pub enum Test {
 }
 
 impl Test {
+    /// Each test selected by a digit after `g TEST`. `x≤y` and `x=0` have their own keys.
+    const DIGITS: [(Test, Digit); 10] = [
+        (Test::XNeZero, Digit::D0),
+        (Test::XGtZero, Digit::D1),
+        (Test::XLtZero, Digit::D2),
+        (Test::XGeZero, Digit::D3),
+        (Test::XLeZero, Digit::D4),
+        (Test::XEqY, Digit::D5),
+        (Test::XNeY, Digit::D6),
+        (Test::XGtY, Digit::D7),
+        (Test::XLtY, Digit::D8),
+        (Test::XGeY, Digit::D9),
+    ];
+
+    /// The test selected by the digit after `g TEST`.
+    pub(crate) fn from_digit(d: Digit) -> Test {
+        Test::DIGITS
+            .iter()
+            .find_map(|&(t, digit)| (digit == d).then_some(t))
+            .or_invariant(Test::XGeY)
+    }
+
+    /// The digit after `g TEST` that selects the test, or `None` for `x≤y` and `x=0`.
+    pub(crate) fn digit(self) -> Option<Digit> {
+        Test::DIGITS
+            .iter()
+            .find_map(|&(t, digit)| (t == self).then_some(digit))
+    }
+
     /// Whether the test holds for the values in X and Y.
     ///
     /// Values compare by numeric value, so +0 and −0 are equal.
@@ -749,13 +800,26 @@ pub enum FormatKind {
 }
 
 impl FormatKind {
-    /// The keycode of the digit key that selects the notation: 7, 8 or 9.
-    fn code(self) -> u8 {
-        match self {
-            FormatKind::Fix => 7,
-            FormatKind::Sci => 8,
-            FormatKind::Eng => 9,
-        }
+    /// Each notation with the digit key that selects it after `f`.
+    const KEYS: [(FormatKind, Key); 3] = [
+        (FormatKind::Fix, Key::D7),
+        (FormatKind::Sci, Key::D8),
+        (FormatKind::Eng, Key::D9),
+    ];
+
+    /// The notation a digit key selects after `f`, or `None` for any other key.
+    pub(crate) fn from_key(key: Key) -> Option<FormatKind> {
+        FormatKind::KEYS
+            .iter()
+            .find_map(|&(kind, k)| (k == key).then_some(kind))
+    }
+
+    /// The digit key that selects the notation after `f`: 7, 8 or 9.
+    pub(crate) fn key(self) -> Key {
+        FormatKind::KEYS
+            .iter()
+            .find_map(|&(kind, k)| (kind == self).then_some(k))
+            .or_invariant(Key::D7)
     }
 }
 
@@ -767,15 +831,6 @@ pub enum FormatArg {
     Number(Digit),
     /// `I` (the TAN key): the digit count is taken from register I.
     Indirect,
-}
-
-impl FormatArg {
-    fn code(self) -> u8 {
-        match self {
-            FormatArg::Number(n) => n.get(),
-            FormatArg::Indirect => 25,
-        }
-    }
 }
 
 /// The operand of `DIM` and `RCL DIM`: the data registers or a matrix.
@@ -801,218 +856,24 @@ pub enum DimArg {
     Matrix(MatrixName),
 }
 
-/// The keycode of an arithmetic operator key.
-fn arith_code(a: ArithOp) -> u8 {
-    match a {
-        ArithOp::Add => 40,
-        ArithOp::Sub => 30,
-        ArithOp::Mul => 20,
-        ArithOp::Div => 10,
-    }
-}
-
-/// The keycodes of a function of X, from the first prefix key on.
-fn monadic_codes(f: MonadicFn) -> &'static [u8] {
-    match f {
-        MonadicFn::Sqrt => &[11],
-        MonadicFn::Square => &[43, 11],
-        MonadicFn::Exp => &[12],
-        MonadicFn::Ln => &[43, 12],
-        MonadicFn::Exp10 => &[13],
-        MonadicFn::Log10 => &[43, 13],
-        MonadicFn::Reciprocal => &[15],
-        MonadicFn::Abs => &[43, 16],
-        MonadicFn::Int => &[43, 44],
-        MonadicFn::Frac => &[42, 44],
-        MonadicFn::Round => &[43, 34],
-        MonadicFn::Sin => &[23],
-        MonadicFn::Cos => &[24],
-        MonadicFn::Tan => &[25],
-        MonadicFn::Asin => &[43, 23],
-        MonadicFn::Acos => &[43, 24],
-        MonadicFn::Atan => &[43, 25],
-        MonadicFn::Sinh => &[42, 22, 23],
-        MonadicFn::Cosh => &[42, 22, 24],
-        MonadicFn::Tanh => &[42, 22, 25],
-        MonadicFn::Asinh => &[43, 22, 23],
-        MonadicFn::Acosh => &[43, 22, 24],
-        MonadicFn::Atanh => &[43, 22, 25],
-        MonadicFn::Factorial => &[42, 0],
-        MonadicFn::ToHms => &[42, 2],
-        MonadicFn::ToHours => &[43, 2],
-        MonadicFn::ToRad => &[42, 3],
-        MonadicFn::ToDeg => &[43, 3],
-    }
-}
-
-/// The keycodes of a conditional test.
-fn test_codes(t: Test) -> &'static [u8] {
-    match t {
-        Test::XLeY => &[43, 10],
-        Test::XEqZero => &[43, 20],
-        Test::XNeZero => &[43, 30, 0],
-        Test::XGtZero => &[43, 30, 1],
-        Test::XLtZero => &[43, 30, 2],
-        Test::XGeZero => &[43, 30, 3],
-        Test::XLeZero => &[43, 30, 4],
-        Test::XEqY => &[43, 30, 5],
-        Test::XNeY => &[43, 30, 6],
-        Test::XGtY => &[43, 30, 7],
-        Test::XLtY => &[43, 30, 8],
-        Test::XGeY => &[43, 30, 9],
-    }
-}
-
-fn reg_field(arg: RegArg) -> Field {
-    match arg {
-        RegArg::Direct(reg) => match reg.kind() {
-            RegKind::Numbered(n) => Field::Code(n.get()),
-            RegKind::Dotted(n) => Field::Dotted(n.get()),
-            RegKind::Index => Field::Code(25),
-        },
-        RegArg::Indirect => Field::Code(24),
-        RegArg::Matrix(name) => matrix_field(name),
-    }
-}
-
-fn element_field(arg: ElementArg) -> Field {
-    reg_field(arg.into())
-}
-
-/// The keycode of the letter key that names a matrix: 11 for A to 15 for E.
-fn matrix_field(name: MatrixName) -> Field {
-    Field::Code(match name {
-        MatrixName::A => 11,
-        MatrixName::B => 12,
-        MatrixName::C => 13,
-        MatrixName::D => 14,
-        MatrixName::E => 15,
-    })
-}
-
-fn dim_field(arg: DimArg) -> Field {
-    match arg {
-        DimArg::Registers => Field::Code(24),
-        DimArg::Indirect => Field::Code(25),
-        DimArg::Matrix(name) => matrix_field(name),
-    }
-}
-
-fn target_field(target: Target) -> Field {
-    match target {
-        Target::Label(label) => label.field(),
-        Target::Indirect => Field::Code(25),
-    }
-}
-
-fn list(fields: &[Field]) -> Option<Listing> {
-    Some(Listing::new(fields))
-}
-
-fn codes(codes: &[u8]) -> Option<Listing> {
-    Some(Listing::from_codes(codes))
-}
-
 impl Op {
-    /// The keycodes of this instruction as a program line, or `None` if the
-    /// instruction cannot be stored in a program (see [`Op::is_programmable`]).
-    ///
-    /// ```
-    /// use hp15c_core::{Label, Op};
-    /// let lbl_a = Op::Label(Label::A);
-    /// assert_eq!(lbl_a.listing().unwrap().to_string(), "42,21,11");
-    /// assert!(Op::ProgramMode.listing().is_none());
-    /// ```
-    pub fn listing(self) -> Option<Listing> {
-        use Field::Code as C;
-        match self {
-            Op::Digit(d) => codes(&[d.get()]),
-            Op::DecimalPoint => codes(&[48]),
-            Op::Eex => codes(&[26]),
-            Op::Chs => codes(&[16]),
-            Op::Enter => codes(&[36]),
-            Op::Arith(a) => codes(&[arith_code(a)]),
-            Op::SwapXY => codes(&[34]),
-            Op::RollDown => codes(&[33]),
-            Op::RollUp => codes(&[43, 33]),
-            Op::ClearX => codes(&[43, 35]),
-            Op::LastX => codes(&[43, 36]),
-            Op::Sto(r) => list(&[C(44), reg_field(r)]),
-            Op::StoArith(a, r) => list(&[C(44), C(arith_code(a)), reg_field(r)]),
-            Op::Rcl(r) => list(&[C(45), reg_field(r)]),
-            Op::StoUser(e) => list(&[C(44), element_field(e)]),
-            Op::RclUser(e) => list(&[C(45), element_field(e)]),
-            Op::StoRowCol(e) => list(&[C(44), C(43), element_field(e)]),
-            Op::RclRowCol(e) => list(&[C(45), C(43), element_field(e)]),
-            Op::RclArith(a, r) => list(&[C(45), C(arith_code(a)), reg_field(r)]),
-            Op::Monadic(f) => codes(monadic_codes(f)),
-            Op::Dyadic(DyadicFn::Power) => codes(&[14]),
-            Op::Dyadic(DyadicFn::Permutations) => codes(&[42, 40]),
-            Op::Dyadic(DyadicFn::Combinations) => codes(&[43, 40]),
-            Op::Percent => codes(&[43, 14]),
-            Op::DeltaPercent => codes(&[43, 15]),
-            Op::ToPolar => codes(&[43, 1]),
-            Op::ToRect => codes(&[42, 1]),
-            Op::Pi => codes(&[43, 26]),
-            Op::Random => codes(&[42, 36]),
-            Op::StoRandom => codes(&[44, 36]),
-            Op::RclRandom => codes(&[45, 36]),
-            Op::Stat(StatFn::Add) => codes(&[49]),
-            Op::Stat(StatFn::Remove) => codes(&[43, 49]),
-            Op::Stat(StatFn::Clear) => codes(&[42, 32]),
-            Op::Stat(StatFn::Mean) => codes(&[43, 0]),
-            Op::Stat(StatFn::StdDev) => codes(&[43, 48]),
-            Op::Stat(StatFn::LinearRegression) => codes(&[42, 49]),
-            Op::Stat(StatFn::Estimate) => codes(&[42, 48]),
-            Op::Stat(StatFn::Recall) => codes(&[45, 49]),
-            Op::ClearReg => codes(&[42, 34]),
-            Op::Format(kind, arg) => codes(&[42, kind.code(), arg.code()]),
-            Op::SetAngle(AngleMode::Deg) => codes(&[43, 7]),
-            Op::SetAngle(AngleMode::Rad) => codes(&[43, 8]),
-            Op::SetAngle(AngleMode::Grad) => codes(&[43, 9]),
-            Op::Label(l) => list(&[C(42), C(21), l.field()]),
-            Op::Gto(t) => list(&[C(22), target_field(t)]),
-            Op::Gsb(t) => list(&[C(32), target_field(t)]),
-            Op::Solve(l) => list(&[C(42), C(10), l.field()]),
-            Op::Integrate(l) => list(&[C(42), C(20), l.field()]),
-            Op::Rtn => codes(&[43, 32]),
-            Op::RunStop => codes(&[31]),
-            Op::Pause => codes(&[42, 31]),
-            Op::Test(t) => codes(test_codes(t)),
-            Op::SetFlag(f) => codes(&[43, 4, f.code()]),
-            Op::ClearFlag(f) => codes(&[43, 5, f.code()]),
-            Op::TestFlag(f) => codes(&[43, 6, f.code()]),
-            Op::Exchange(r) => list(&[C(42), C(4), reg_field(r)]),
-            Op::Dse(r) => list(&[C(42), C(5), reg_field(r)]),
-            Op::Isg(r) => list(&[C(42), C(6), reg_field(r)]),
-            Op::Dim(a) => list(&[C(42), C(23), dim_field(a)]),
-            Op::RclDim(a) => list(&[C(45), C(23), dim_field(a)]),
-            Op::RclMatrix(m) => list(&[C(45), C(16), matrix_field(m)]),
-            Op::StoMatrix(m) => list(&[C(44), C(16), matrix_field(m)]),
-            Op::SetResult(m) => list(&[C(42), C(26), matrix_field(m)]),
-            Op::StoResult => codes(&[44, 26]),
-            Op::RclResult => codes(&[45, 26]),
-            Op::Matrix(f) => codes(&[42, 16, f.digit().get()]),
-            Op::MakeComplex => codes(&[42, 25]),
-            Op::SwapReIm => codes(&[42, 30]),
-            Op::Backspace
-            | Op::ClearPrefix
-            | Op::GotoLine(_)
-            | Op::ProgramMode
-            | Op::SingleStep
-            | Op::BackStep
-            | Op::MemoryStatus
-            | Op::ClearProgram
-            | Op::UserMode
-            | Op::ShowImaginary => None,
-        }
-    }
-
     /// Whether the instruction can be stored as a program line.
     ///
     /// `←`, CLEAR PREFIX, GTO CHS nnn, P/R, SST, BST, MEM, CLEAR PRGM, USER and `(i)` cannot.
     pub fn is_programmable(self) -> bool {
-        self.listing().is_some()
+        !matches!(
+            self,
+            Op::Backspace
+                | Op::ClearPrefix
+                | Op::GotoLine(_)
+                | Op::ProgramMode
+                | Op::SingleStep
+                | Op::BackStep
+                | Op::MemoryStatus
+                | Op::ClearProgram
+                | Op::UserMode
+                | Op::ShowImaginary
+        )
     }
 
     /// Whether this is the "User" form of `STO` or `RCL`, which a program lists with `u`
@@ -1236,6 +1097,53 @@ mod tests {
             (Op::Matrix(MatrixFn::ClearAll), "42,16, 0"),
             (Op::Matrix(MatrixFn::ResetIndices), "42,16, 1"),
             (Op::Matrix(MatrixFn::Determinant), "42,16, 9"),
+            (Op::Sto(RegArg::Matrix(MatrixName::C)), "44 13"),
+            (Op::Rcl(dotted(3)), "45 .3"),
+            (Op::Rcl(ind), "45 25"),
+            (Op::Rcl(RegArg::Indirect), "45 24"),
+            (Op::Rcl(RegArg::Matrix(MatrixName::E)), "45 15"),
+            (Op::StoArith(Sub, ind), "44,30,25"),
+            (Op::StoArith(Mul, RegArg::Indirect), "44,20,24"),
+            (Op::StoArith(Add, RegArg::Matrix(MatrixName::A)), "44,40,11"),
+            (Op::RclArith(Add, dotted(0)), "45,40,.0"),
+            (Op::StoUser(ElementArg::Matrix(MatrixName::A)), "44 11"),
+            (Op::StoUser(ElementArg::Indirect), "44 24"),
+            (Op::RclUser(ElementArg::Matrix(MatrixName::B)), "45 12"),
+            (Op::RclUser(ElementArg::Indirect), "45 24"),
+            (Op::StoRowCol(ElementArg::Matrix(MatrixName::A)), "44,43,11"),
+            (Op::StoRowCol(ElementArg::Indirect), "44,43,24"),
+            (Op::RclRowCol(ElementArg::Matrix(MatrixName::E)), "45,43,15"),
+            (Op::RclRowCol(ElementArg::Indirect), "45,43,24"),
+            (Op::Exchange(dotted(2)), "42, 4,.2"),
+            (Op::Exchange(RegArg::Matrix(MatrixName::A)), "42, 4,11"),
+            (Op::Dse(RegArg::Matrix(MatrixName::B)), "42, 5,12"),
+            (Op::Isg(dotted(5)), "42, 6,.5"),
+            (Op::Isg(reg(9)), "42, 6, 9"),
+            (Op::Dim(DimArg::Indirect), "42,23,25"),
+            (Op::Dim(DimArg::Matrix(MatrixName::B)), "42,23,12"),
+            (Op::RclDim(DimArg::Indirect), "45,23,25"),
+            (Op::RclDim(DimArg::Matrix(MatrixName::E)), "45,23,15"),
+            (Op::SetFlag(FlagArg::Number(Digit::D9)), "43, 4, 9"),
+            (Op::SetFlag(FlagArg::Indirect), "43, 4,25"),
+            (Op::ClearFlag(FlagArg::Indirect), "43, 5,25"),
+            (Op::Gto(Target::Label(label(3))), "22  3"),
+            (Op::Gsb(Target::Label(label(20))), "32 11"),
+            (Op::Gsb(Target::Label(label(11))), "32 .1"),
+            (Op::Test(Test::XGtZero), "43,30, 1"),
+            (Op::Test(Test::XLtZero), "43,30, 2"),
+            (Op::Test(Test::XGeZero), "43,30, 3"),
+            (Op::Test(Test::XLeZero), "43,30, 4"),
+            (Op::Test(Test::XEqY), "43,30, 5"),
+            (Op::Test(Test::XNeY), "43,30, 6"),
+            (Op::Test(Test::XGtY), "43,30, 7"),
+            (Op::Test(Test::XLtY), "43,30, 8"),
+            (Op::Matrix(MatrixFn::PartitionedToTilde), "42,16, 2"),
+            (Op::Matrix(MatrixFn::TildeToPartitioned), "42,16, 3"),
+            (Op::Matrix(MatrixFn::Transpose), "42,16, 4"),
+            (Op::Matrix(MatrixFn::TransposeMultiply), "42,16, 5"),
+            (Op::Matrix(MatrixFn::Residual), "42,16, 6"),
+            (Op::Matrix(MatrixFn::RowNorm), "42,16, 7"),
+            (Op::Matrix(MatrixFn::FrobeniusNorm), "42,16, 8"),
         ];
         for (op, text) in cases {
             assert_eq!(shown(op), text, "{op:?}");
@@ -1345,9 +1253,85 @@ mod tests {
 
     #[test]
     fn matrix_function_digits() {
+        let mut seen = Vec::new();
         for n in 0..=9 {
             let d = Digit::new(n).unwrap();
-            assert_eq!(MatrixFn::from_digit(d).digit(), d);
+            let f = MatrixFn::from_digit(d);
+            assert_eq!(f.digit(), d);
+            assert!(!seen.contains(&f), "{f:?} has two digits");
+            seen.push(f);
+        }
+    }
+
+    #[test]
+    fn test_digits_are_a_bijection() {
+        let tests = [
+            Test::XLeY,
+            Test::XEqZero,
+            Test::XNeZero,
+            Test::XGtZero,
+            Test::XLtZero,
+            Test::XGeZero,
+            Test::XLeZero,
+            Test::XEqY,
+            Test::XNeY,
+            Test::XGtY,
+            Test::XLtY,
+            Test::XGeY,
+        ];
+        let mut with_digit = 0;
+        for t in tests {
+            if let Some(d) = t.digit() {
+                assert_eq!(Test::from_digit(d), t);
+                with_digit += 1;
+            }
+        }
+        assert_eq!(with_digit, 10);
+        assert_eq!(Test::XLeY.digit(), None);
+        assert_eq!(Test::XEqZero.digit(), None);
+        for n in 0..=9 {
+            let d = Digit::new(n).unwrap();
+            assert_eq!(Test::from_digit(d).digit(), Some(d));
+        }
+    }
+
+    #[test]
+    fn arithmetic_keys_are_a_bijection() {
+        let ops = [ArithOp::Add, ArithOp::Sub, ArithOp::Mul, ArithOp::Div];
+        for op in ops {
+            assert_eq!(ArithOp::from_key(op.key()), Some(op));
+        }
+        let typed: Vec<ArithOp> = Key::ALL.into_iter().filter_map(ArithOp::from_key).collect();
+        assert_eq!(typed.len(), ops.len());
+        for key in Key::ALL {
+            if let Some(op) = ArithOp::from_key(key) {
+                assert_eq!(op.key(), key);
+            }
+        }
+    }
+
+    #[test]
+    fn format_keys_are_a_bijection() {
+        let kinds = [FormatKind::Fix, FormatKind::Sci, FormatKind::Eng];
+        for kind in kinds {
+            assert_eq!(FormatKind::from_key(kind.key()), Some(kind));
+        }
+        let typed: Vec<FormatKind> = Key::ALL
+            .into_iter()
+            .filter_map(FormatKind::from_key)
+            .collect();
+        assert_eq!(typed.len(), kinds.len());
+        for key in Key::ALL {
+            if let Some(kind) = FormatKind::from_key(key) {
+                assert_eq!(kind.key(), key);
+            }
+        }
+    }
+
+    #[test]
+    fn a_matrix_name_is_the_label_with_the_same_letter() {
+        for name in MatrixName::ALL {
+            assert_eq!(usize::from(Label::from(name).index()), 20 + name.index());
         }
     }
 

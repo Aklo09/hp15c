@@ -42,16 +42,6 @@ impl Listing {
         Listing { fields: out, len }
     }
 
-    /// Builds a listing from plain keycodes.
-    pub(crate) fn from_codes(codes: &[u8]) -> Listing {
-        let mut fields = [Field::Code(0); 3];
-        let len = codes.len().min(3);
-        for (slot, &c) in fields.iter_mut().zip(codes) {
-            *slot = Field::Code(c);
-        }
-        Listing { fields, len }
-    }
-
     /// The listing as the display shows it, in the power-up convention.
     ///
     /// Unlike the `Display` text, which is the format of program files, this follows the
