@@ -256,6 +256,13 @@ impl eframe::App for App {
         self.program_text_window(&ctx);
     }
 
+    /// How often the state is saved while the app runs. It is also saved when the app
+    /// closes, but a browser on a phone can drop a page without saying so, so there it is
+    /// saved every few seconds.
+    fn auto_save_interval(&self) -> Duration {
+        Duration::from_secs(if cfg!(target_arch = "wasm32") { 3 } else { 30 })
+    }
+
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         if let Ok(json) = serde_json::to_string(&self.calc) {
             storage.set_string(STORAGE_KEY, json);

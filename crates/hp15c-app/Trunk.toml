@@ -1,0 +1,4 @@
+# `trunk serve` and `trunk build` for the browser version; run them in this folder.
+
+[build]
+dist = "../../target/web"

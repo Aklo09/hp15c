@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<!-- The page of the browser version. `trunk` builds the app and adds it here. -->
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>HP-15C</title>
+    <base data-trunk-public-url>
+    <link data-trunk rel="rust" data-bin="hp15c-app" data-wasm-opt="z">
+    <style>
+        html, body {
+            height: 100%;
+            margin: 0;
+            overflow: hidden;
+            background: #1b1b1b;
+        }
+
+        #calculator {
+            display: block;
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        #status {
+            position: absolute;
+            inset: 40% 1rem auto;
+            color: #f0f0f0;
+            font-family: system-ui, sans-serif;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+    <!-- src/web.rs finds these two elements by their ids. -->
+    <canvas id="calculator"></canvas>
+    <div id="status">
+        Loading…
+        <noscript>The calculator needs JavaScript.</noscript>
+    </div>
+</body>
+</html>

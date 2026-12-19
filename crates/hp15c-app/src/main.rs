@@ -1,14 +1,18 @@
-//! Desktop front end of the HP-15C emulator.
+//! Front end of the HP-15C emulator, for the desktop and for the browser.
 //!
 //! The app draws the calculator and a side panel with the machine state, and forwards
-//! key presses to `hp15c-core`. All calculator behaviour lives in the core.
+//! key presses to `hp15c-core`. All calculator behaviour lives in the core. The desktop
+//! and the browser run the same app; only the start differs.
 
 mod app;
 mod display;
 mod fonts;
 mod keyboard;
 mod panel;
+#[cfg(target_arch = "wasm32")]
+mod web;
 
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
@@ -22,4 +26,9 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| Ok(Box::new(app::App::new(cc)))),
     )
+}
+
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    web::start();
 }

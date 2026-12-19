@@ -11,7 +11,7 @@
 | 5. Matrices | Merged into `main` (PR #4) |
 | 6. SOLVE and ∫ | Merged into `main` (PR #18) |
 | 7. Finishing the core library | Steps 1–3 and the hardware checklist merged into `main` (PR #19); step 6 (issues #20–#22) done. Both checklist rounds run and their differences fixed (steps 7 and 8); issue #7 done (step 4); issues #25 and #26 done (step 9). Milestone complete. A third checklist round is run and its differences fixed (step 10) |
-| 8. A prototype front end | Step 1 (the desktop app) done; step 2 (web) not started |
+| 8. A prototype front end | Steps 1 (the desktop app) and 2 (the same app in a browser) done; steps 3 (layout) and 4 (publishing) not started |
 
 Milestone 7 steps, one at a time because each touches many files:
 1. **Digit separators** (Owner's Handbook p. 61): ON/. swaps the radix mark and the digit-group separator, so 12345.67 shows as `12,345.67` or `12.345,67`. The emulator does not model switching off, so a front end maps the key chord to a `Calculator` method. Done: `Calculator::swap_digit_separators` and `RadixMark`.
@@ -66,7 +66,9 @@ Milestone 7 steps, one at a time because each touches many files:
 
 Milestone 8 steps, a prototype front end on eframe/egui, so the emulator can be tried by hand and gaps in the core's API show up:
 1. **Desktop app:** the crate `crates/hp15c-app`. It shows the display and the 39-key keyboard, clickable and typed, and a side panel with the stack, LASTx, the registers, the flags, the pending instruction and the program listing. The state persists like Continuous Memory, and a menu offers Reset, the digit-separator swap and program text in and out. The core is not changed; a gap in its API becomes a GitHub issue. Done.
-2. **Web build:** the same crate built for `wasm32-unknown-unknown` with trunk. The state is kept in the browser's local storage. Not started; ask before starting.
+2. **Web build:** the same crate built for `wasm32-unknown-unknown` with trunk. The state is kept in the browser's local storage. CI lints it for the browser. Done (2026-12-19); tried in Chrome on a Mac: typed keys, clicks, touch, a held key, a program with PSE, program text and reloading the page.
+3. **Layout for small screens,** a phone held sideways first: the display and keyboard scale to the space, and the side panel opens on demand (on a wide window it can stay open). Touch must not zoom the page or select text. Tried on a phone over the local network. Not started; ask before starting.
+4. **Publishing** on GitHub Pages from `main`, with a home screen icon. Not started; ask before starting.
 
 Milestone 6 steps (Owner's Handbook Sections 13 and 14, pp. 180–204, and Appendices C–E; Advanced Functions Handbook Sections 1 and 2, pp. 10–55, and p. 63):
 1. **1, SOLVE:** the instruction (`f ÷ label`, keycode `42,10,n`, two bytes); running the user's function through the executor, with the stack filled with x before each call; the root search; the results in X, Y, Z and T; Error 8 from the keyboard and the skip in a program; the single-estimate rule; Error 7 for SOLVE inside SOLVE; Error 10 when 5 pool registers are not free; the pending returns it uses; R/S halting and resuming it; complex mode using the real stack only. Tested with the examples of Section 13 and Appendix D, in `tests/handbook_m6.rs`. Done: the search is in `math/solve.rs`, its driving in `exec.rs`.
@@ -144,12 +146,14 @@ crates/hp15c-core/src/
                 complex.rs: the complex functions; linalg.rs: matrix arithmetic (public);
                 stats.rs, solve.rs (the SOLVE search), integrate.rs (the ∫ method): private
 crates/hp15c-app/src/         the prototype front end (eframe/egui; Milestone 8)
-  main.rs       the native entry point
+  main.rs       the entry point: the desktop window, or web.rs in a browser
+  web.rs        starts the app on the page's canvas (browser only)
   app.rs        App: the Calculator and its Driver, which key is held by what, saved state, the menu
   display.rs    draws the LCD: Display::cells, the annunciators, blinking
   keyboard.rs   draws the 39 keys from Key::ALL, Key::labels and Key::position; the PC key map
   panel.rs      the side panel: stack, registers, pending instruction, program listing
   fonts.rs      DejaVu Sans (assets/) as a fallback for the label symbols
+crates/hp15c-app/index.html, Trunk.toml   the page for the browser and its build (output in target/web)
 crates/hp15c-core/tests/
   common/mod.rs        assert_display / assert_stack helpers, and Numbers: registers read as numbers
   handbook_m1.rs, handbook_m2.rs, handbook_m3.rs, handbook_m4.rs,
@@ -187,4 +191,4 @@ The workflow is in `CLAUDE.md`. In short:
 4. At most two fix rounds, then bring what's left to the user.
 5. Commit only when the user asks.
 
-Verification is the default from the `rust-conventions` skill, which covers the `serde` feature (`--all-features`) and builds the documentation with warnings denied. CI (`.github/workflows/ci.yml`) runs the same checks on every pull request and push to `main` that changes more than documentation (`docs/` and the top-level `.md` files), and runs the tests on Rust 1.88, the minimum version.
+Verification is the default from the `rust-conventions` skill, which covers the `serde` feature (`--all-features`) and builds the documentation with warnings denied. CI (`.github/workflows/ci.yml`) runs the same checks on every pull request and push to `main` that changes more than documentation (`docs/` and the top-level `.md` files), runs the tests on Rust 1.88, the minimum version, and lints the app for the browser.
