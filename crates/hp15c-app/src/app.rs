@@ -1,13 +1,21 @@
 //! The application: calculator state, program stepping, persistence and the window layout.
 
 use crate::keyboard::KeyAction;
+use crate::layout::{self, PanelPlace, Scale};
 use crate::{display, keyboard, panel};
-use eframe::egui::{self, Context, Ui};
+use eframe::egui::{self, Align2, Context, Rect, RichText, Ui, UiBuilder, Vec2, pos2, vec2};
 use hp15c_core::{Calculator, Driver, Key, Wake};
 use std::time::Duration;
 
 /// Key under which the calculator is stored in eframe's storage.
 const STORAGE_KEY: &str = "calculator";
+/// Space between the display and the keyboard, at scale 1.
+const DISPLAY_GAP: f32 = 12.0;
+/// Width and height of the button that opens and closes the panel, large enough for a
+/// finger at any scale.
+const PANEL_BUTTON: f32 = 40.0;
+/// The height the line about typed keys needs under the keyboard.
+const HINT_HEIGHT: f32 = 12.0;
 
 /// The state of the Program text window.
 #[derive(Debug, Default)]
@@ -33,8 +41,24 @@ pub struct App {
     /// The key the calculator is holding and what put it down, so that a key coming up
     /// ends only the hold it belongs to.
     held: Option<(Key, Source)>,
+    pointers: keyboard::Pointers,
     panel: panel::PanelState,
+    /// Whether the panel shows when it has a place of its own, beside or below the
+    /// calculator.
+    docked_open: bool,
+    /// Whether the panel shows when it covers the calculator. Separate from `docked_open`,
+    /// so turning a phone sideways does not cover the keys.
+    over_open: bool,
     program_text: ProgramTextWindow,
+}
+
+/// Size of the calculator, the display above the keyboard, at scale 1.
+fn calculator_size() -> Vec2 {
+    let (display, keyboard) = (display::size(), keyboard::size());
+    vec2(
+        display.x.max(keyboard.x),
+        display.y + DISPLAY_GAP + keyboard.y,
+    )
 }
 
 /// The confirmation shown after a successful load: `Loaded 1 line` or `Loaded N lines`.
@@ -58,7 +82,10 @@ impl App {
             calc,
             driver: Driver::default(),
             held: None,
+            pointers: keyboard::Pointers::default(),
             panel: panel::PanelState::default(),
+            docked_open: true,
+            over_open: false,
             program_text: ProgramTextWindow::default(),
         }
     }
@@ -120,9 +147,10 @@ impl App {
         }
     }
 
-    /// Lets go of a held key when the window loses focus, since the key-up may never
-    /// arrive then.
+    /// Lets go of a held key and forgets the fingers on the screen when the window loses
+    /// focus, since the key-up may never arrive then.
     pub fn focus_lost(&mut self) {
+        self.pointers = keyboard::Pointers::default();
         if self.held.is_some() {
             self.release();
         }
@@ -135,8 +163,18 @@ impl App {
         self.held = None;
     }
 
-    fn menu_bar(&mut self, ui: &mut Ui) {
-        egui::MenuBar::new().ui(ui, |ui| {
+    /// Draws the panel: its buttons, then the machine state and the program. The row of
+    /// buttons leaves `free` points at its right end.
+    fn show_panel(&mut self, ui: &mut Ui, free: f32) {
+        let mut row = ui.available_rect_before_wrap();
+        row.max.x -= free;
+        ui.scope_builder(UiBuilder::new().max_rect(row), |ui| self.show_buttons(ui));
+        ui.separator();
+        panel::show(ui, &self.calc, &mut self.panel);
+    }
+
+    fn show_buttons(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("Reset").clicked() {
                 self.reset();
             }
@@ -145,8 +183,78 @@ impl App {
             }
             if ui.button("Program text\u{2026}").clicked() {
                 self.program_text.open = true;
+                self.over_open = false;
             }
         });
+    }
+
+    /// Draws the panel over the right side of the window. A tap beside it or on its close
+    /// button closes it.
+    fn show_panel_over(&mut self, ctx: &Context, window: Vec2) {
+        let id = egui::Id::unique("panel over the calculator");
+        let area = egui::Modal::default_area(id).anchor(Align2::RIGHT_TOP, Vec2::ZERO);
+        let frame = egui::Frame::side_top_panel(&ctx.global_style());
+        let size = vec2((window.x * 0.85).min(680.0), window.y) - frame.total_margin().sum();
+        let modal = egui::Modal::new(id)
+            .area(area)
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.set_min_size(size);
+                ui.set_max_size(size);
+                let corner = ui.max_rect().right_top();
+                let close = Rect::from_min_size(
+                    corner - vec2(PANEL_BUTTON, 0.0),
+                    Vec2::splat(PANEL_BUTTON),
+                );
+                self.show_panel(ui, PANEL_BUTTON);
+                ui.put(
+                    close,
+                    egui::Button::new(RichText::new("\u{2715}").size(18.0)),
+                )
+                .clicked()
+            });
+        if modal.inner || modal.should_close() {
+            self.over_open = false;
+        }
+    }
+
+    /// Draws the display, the keyboard and the panel button in `rect`, which has the
+    /// calculator's shape, at time `now` (seconds). `open` says whether the panel shows,
+    /// and the button changes it.
+    fn show_calculator(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        scale: Scale,
+        now: f64,
+        open: &mut bool,
+    ) {
+        ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            ui.vertical_centered(|ui| {
+                display::show(ui, &self.calc.display(), now, scale.y);
+                ui.add_space(DISPLAY_GAP * scale.y);
+                let actions = keyboard::show(ui, scale, &mut self.pointers);
+                // The next frame ticks the driver, which schedules the 3-second hold deadline.
+                if !actions.is_empty() {
+                    ui.ctx().request_repaint();
+                }
+                for action in actions {
+                    self.apply(action, now);
+                }
+            });
+        });
+        // In the corner, smaller where the display leaves less room beside it.
+        let room = (rect.width() - display::size().x * scale.y) / 2.0;
+        let side = PANEL_BUTTON.min(room);
+        let button = Rect::from_min_size(rect.right_top() - vec2(side, 0.0), Vec2::splat(side));
+        let label = RichText::new("\u{2630}").size(20.0);
+        if ui
+            .put(button, egui::Button::new(label).selected(*open))
+            .clicked()
+        {
+            *open = !*open;
+        }
     }
 
     fn program_text_window(&mut self, ctx: &Context) {
@@ -154,6 +262,10 @@ impl App {
         egui::Window::new("Program text")
             .open(&mut open)
             .default_width(360.0)
+            .default_pos(ctx.content_rect().center())
+            .pivot(Align2::CENTER_CENTER)
+            .collapsible(false)
+            .vscroll(true)
             .show(ctx, |ui| {
                 ui.label("Current program:");
                 let saved = self.calc.save_program();
@@ -211,7 +323,7 @@ impl eframe::App for App {
         let now = ctx.input(|i| i.time);
 
         // Keys typed on the PC keyboard, unless a widget has keyboard focus (a text box, or a
-        // menu button reached with Tab, which Space and Enter would also click).
+        // button reached with Tab, which Space and Enter would also click).
         if ctx.input(|i| {
             i.events
                 .iter()
@@ -232,27 +344,57 @@ impl eframe::App for App {
             Wake::At(t) => ctx.request_repaint_after(Duration::from_secs_f64((t - now).max(0.0))),
         }
 
-        egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
-        egui::Panel::right("state")
-            .default_size(320.0)
-            .show(ui, |ui| panel::show(ui, &self.calc, &mut self.panel));
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.add_space(8.0);
-                display::show(ui, &self.calc.display(), now);
-                ui.add_space(12.0);
-                let actions = keyboard::show(ui);
-                // The next frame ticks the driver, which schedules the 3-second hold deadline.
-                if !actions.is_empty() {
-                    ctx.request_repaint();
+        let window = ui.available_size();
+        let calculator = calculator_size();
+        let place = layout::panel_place(window, calculator);
+        if place == PanelPlace::Beside && self.docked_open {
+            egui::Panel::right("panel")
+                .exact_size(layout::PANEL_WIDTH)
+                .show(ui, |ui| self.show_panel(ui, 0.0));
+        }
+        let background = egui::Frame::central_panel(ui.style()).inner_margin(0.0);
+        egui::CentralPanel::default()
+            .frame(background)
+            .show(ui, |ui| {
+                let space = ui.max_rect();
+                let scale = layout::scale(space.size(), calculator, place);
+                let size = scale.apply(calculator);
+                let top = if place == PanelPlace::Over {
+                    space.center().y - size.y / 2.0
+                } else {
+                    space.top() + layout::MARGIN
+                };
+                let rect = Rect::from_min_size(pos2(space.center().x - size.x / 2.0, top), size);
+                let mut open = match place {
+                    PanelPlace::Over => self.over_open,
+                    PanelPlace::Beside | PanelPlace::Below => self.docked_open,
+                };
+                self.show_calculator(ui, rect, scale, now, &mut open);
+                match place {
+                    PanelPlace::Over => self.over_open = open,
+                    PanelPlace::Beside | PanelPlace::Below => self.docked_open = open,
                 }
-                for action in actions {
-                    self.apply(action, now);
+                let below = Rect::from_min_max(pos2(space.left(), rect.bottom()), space.max)
+                    .shrink(layout::MARGIN);
+                match place {
+                    PanelPlace::Below if self.docked_open => {
+                        ui.scope_builder(UiBuilder::new().max_rect(below), |ui| {
+                            self.show_panel(ui, 0.0);
+                        });
+                    }
+                    PanelPlace::Beside if below.height() >= HINT_HEIGHT => {
+                        ui.scope_builder(UiBuilder::new().max_rect(below), |ui| {
+                            ui.vertical_centered(|ui| {
+                                ui.label(RichText::new(keyboard::HINT).small().weak());
+                            });
+                        });
+                    }
+                    PanelPlace::Beside | PanelPlace::Below | PanelPlace::Over => {}
                 }
-                ui.add_space(8.0);
-                ui.label(egui::RichText::new(keyboard::HINT).small().weak());
             });
-        });
+        if place == PanelPlace::Over && self.over_open {
+            self.show_panel_over(&ctx, window);
+        }
         self.program_text_window(&ctx);
     }
 

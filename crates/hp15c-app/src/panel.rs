@@ -6,9 +6,10 @@ use hp15c_core::{Calculator, Digit, Op, Pending, Real, Reg, RunState, StackRegis
 /// State the panel keeps between frames.
 #[derive(Debug, Default)]
 pub struct PanelState {
-    /// The program line last scrolled into view, so the listing scrolls only when the
-    /// current line changes.
-    scrolled_to: Option<usize>,
+    /// The program listing and the line last scrolled into view in it, so it scrolls only
+    /// when the current line changes. The panel has a listing of its own in each place
+    /// beside, below and over the calculator.
+    scrolled_to: Option<(egui::Id, usize)>,
 }
 
 /// `value` formatted as the display shows X.
@@ -107,11 +108,50 @@ fn mono(text: impl Into<String>) -> RichText {
     RichText::new(text).monospace()
 }
 
-/// Draws the panel contents for `calc`.
+/// From this width on, the state and the program stand side by side.
+const TWO_COLUMNS_WIDTH: f32 = 520.0;
+/// From this height on, the registers and the program scroll by themselves in a single
+/// column; below it the whole column scrolls.
+const SEPARATE_LISTS_HEIGHT: f32 = 480.0;
+
+/// Draws the panel contents for `calc`, filling the space of `ui`.
 pub fn show(ui: &mut Ui, calc: &Calculator, state: &mut PanelState) {
     // Solid scroll bars, shown whenever a list is longer than its space; egui's default
     // floating ones stay hidden until the pointer is over the list.
     ui.style_mut().spacing.scroll = egui::style::ScrollStyle::solid();
+    let space = ui.available_size();
+    if space.x >= TWO_COLUMNS_WIDTH {
+        ui.columns_const(|[left, right]| {
+            whole_column(left, "state", |ui| show_state(ui, calc, None));
+            show_program(right, calc, state);
+        });
+    } else if space.y >= SEPARATE_LISTS_HEIGHT {
+        // At most 40% of the space for the registers, so the program listing keeps the rest.
+        show_state(ui, calc, Some(0.4));
+        ui.separator();
+        show_program(ui, calc, state);
+    } else {
+        whole_column(ui, "all", |ui| {
+            show_state(ui, calc, None);
+            ui.separator();
+            program_heading(ui, calc);
+            program_lines(ui, calc);
+        });
+    }
+}
+
+/// Puts `contents` in a column that scrolls as a whole and takes all the space of `ui`.
+fn whole_column(ui: &mut Ui, id: &str, contents: impl FnOnce(&mut Ui)) {
+    ScrollArea::vertical()
+        .id_salt(id)
+        .auto_shrink([false, false])
+        .show(ui, contents);
+}
+
+/// Draws the stack, the run state, the registers and the flags. With `registers_share`
+/// the register list scrolls by itself in that share of the height left; without it the
+/// list is drawn in full.
+fn show_state(ui: &mut Ui, calc: &Calculator, registers_share: Option<f32>) {
     ui.heading("Stack");
     egui::Grid::new("stack").num_columns(2).show(ui, |ui| {
         for (name, text) in stack_rows(calc) {
@@ -138,22 +178,16 @@ pub fn show(ui: &mut Ui, calc: &Calculator, state: &mut PanelState) {
     }
 
     ui.separator();
-    egui::CollapsingHeader::new("Registers").show(ui, |ui| {
-        // At most 40% of the space left, so the program listing below keeps the rest.
-        let max_height = (ui.available_height() * 0.4).max(REGISTERS_MIN_HEIGHT);
-        ScrollArea::vertical()
-            .id_salt("registers")
-            .max_height(max_height)
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                egui::Grid::new("registers").num_columns(2).show(ui, |ui| {
-                    for (name, text) in register_rows(calc) {
-                        ui.label(name);
-                        ui.label(mono(text));
-                        ui.end_row();
-                    }
-                });
-            });
+    egui::CollapsingHeader::new("Registers").show(ui, |ui| match registers_share {
+        Some(share) => {
+            let max_height = (ui.available_height() * share).max(REGISTERS_MIN_HEIGHT);
+            ScrollArea::vertical()
+                .id_salt("registers")
+                .max_height(max_height)
+                .auto_shrink([false, true])
+                .show(ui, |ui| registers(ui, calc));
+        }
+        None => registers(ui, calc),
     });
 
     ui.separator();
@@ -168,34 +202,60 @@ pub fn show(ui: &mut Ui, calc: &Calculator, state: &mut PanelState) {
         });
         ui.label(RichText::new("8 complex · 9 overflow").small().weak());
     });
+}
 
-    ui.separator();
+fn registers(ui: &mut Ui, calc: &Calculator) {
+    egui::Grid::new("registers").num_columns(2).show(ui, |ui| {
+        for (name, text) in register_rows(calc) {
+            ui.label(name);
+            ui.label(mono(text));
+            ui.end_row();
+        }
+    });
+}
+
+/// Draws the program listing, scrolling by itself to keep the current line in view.
+fn show_program(ui: &mut Ui, calc: &Calculator, state: &mut PanelState) {
+    program_heading(ui, calc);
+    whole_column(ui, "program", |ui| {
+        let shown = Some((ui.scope_id(), calc.current_line()));
+        let current = program_lines(ui, calc);
+        if state.scrolled_to != shown {
+            if let Some(line) = current {
+                line.scroll_to_me(Some(Align::Center));
+            }
+            state.scrolled_to = shown;
+        }
+    });
+}
+
+fn program_heading(ui: &mut Ui, calc: &Calculator) {
     let mode = if calc.is_program_mode() {
         " (PRGM mode)"
     } else {
         ""
     };
     ui.heading(format!("Program{mode}"));
-    let current = calc.current_line();
-    ScrollArea::vertical()
-        .id_salt("program")
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            let lines = calc.program_lines();
-            let rows = std::iter::once("000".to_owned()).chain(
-                lines
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &op)| program_row(i + 1, op)),
-            );
-            for (line, text) in rows.enumerate() {
-                let response = ui.selectable_label(line == current, mono(text));
-                if line == current && state.scrolled_to != Some(current) {
-                    response.scroll_to_me(Some(Align::Center));
-                }
-            }
-            state.scrolled_to = Some(current);
-        });
+}
+
+/// Draws the program lines from 000 and returns the current one.
+fn program_lines(ui: &mut Ui, calc: &Calculator) -> Option<egui::Response> {
+    let lines = calc.program_lines();
+    let rows = std::iter::once("000".to_owned()).chain(
+        lines
+            .iter()
+            .enumerate()
+            .map(|(i, &op)| program_row(i + 1, op)),
+    );
+    let mut current = None;
+    for (line, text) in rows.enumerate() {
+        let is_current = line == calc.current_line();
+        let response = ui.selectable_label(is_current, mono(text));
+        if is_current {
+            current = Some(response);
+        }
+    }
+    current
 }
 
 #[cfg(test)]
