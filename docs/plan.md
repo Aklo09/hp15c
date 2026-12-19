@@ -163,7 +163,7 @@ Tests press keys by mnemonic, for example `calc.press_keys("9 ENTER 4 - 6 *")`. 
 ## Remaining milestones
 
 8. **A prototype front end:** the steps listed under "Milestone 8 steps" above.
-9. **SOLVE follows HP's search:** the steps listed under "Milestone 9 steps" below. In progress (2026-12-18): step 5 next.
+9. **SOLVE follows HP's search:** the steps listed under "Milestone 9 steps" below. Done (2026-12-19).
 
 Milestone 9 steps. `math/solve.rs` follows Appendix D and Kahan's article, so roots match the Handbooks but results that depend on the search path do not (checks 73 and 74). HP's original firmware, run in a microcode simulator outside this repository, logs every x that SOLVE tries, and it reproduces checks 72, 73 and 74 exactly. The milestone rebuilds the search from those logs, in small steps that are each checked and reported before the next one starts. Steps 1 to 3 happen in the simulator's folder; nothing in this repository changes.
 1. **Logger:** a reusable logger that records, for every call of the function, x, f(x) and the values SOLVE keeps in its hidden registers, and caches each run. Checked when it reproduces checks 72, 73 and 74. Done (2026-12-16): `tools/solve_log.py` in the simulator's folder.
@@ -175,7 +175,7 @@ Milestone 9 steps. `math/solve.rs` follows Appendix D and Kahan's article, so ro
    - **3d, rounding details:** the one-unit misses left by 3a and 3b, traced through the firmware's intermediate values. Done (2026-12-17): every logged x of 163 runs is reproduced digit for digit, and so is every ending; free runs from the estimates match the firmware.
 4. **Search:** replace the search in `math/solve.rs`, keeping how `exec.rs` drives it, with tests that replay the logs value by value. Done (2026-12-17): every logged run matches given the firmware's f values, and checks 73 and 74 match. A review found 8 of 480 random functions that still take another path (`docs/open-issues.md`).
    - **4b, the rest of the rules:** work out those 8 cases in the simulator and add them to the case library. Done (2026-12-18; oracle 1a6c84b and d5f8626): SOLVE stops only when the next step finds no new point, a step that lands on B and is moved back keeps B and makes the old A the guard, a parabola vertex on A falls back to the midpoint, and one unit below a power of ten is the unit of the smaller numbers (10 moves to 9.999999999). `math/solve.rs` follows them, and 1,439 of the 1,440 random runs match on the emulator itself; the one left differs through eˣ, not the search (`docs/open-issues.md`). The model matches all 179 library runs, the 480 review runs and 960 new random runs.
-5. **Hardware:** confirm a few logs on the real HP-15C, for example by halting in the function at each call. Checks 100–105 are written in [checks-round5.md](checks-round5.md) (2026-12-18), to be run on the calculator.
+5. **Hardware:** confirm a few logs on the real HP-15C, for example by halting in the function at each call. Done (2026-12-19): the five SOLVE checks (101–105) in [checks-round5.md](checks-round5.md) match. Check 100 confirms that the calculator's eˣ differs from the emulator's in the last digit next to a rounding tie.
 
 ## How each milestone is run
 

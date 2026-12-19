@@ -2,9 +2,9 @@
 
 ## Emulator
 
-The first two rounds of checks in [measurements.md](measurements.md) (2026-12-09), the third round in [checks-round3.md](checks-round3.md) (checks 35–68, 2026-12-12) and the fourth in [checks-round4.md](checks-round4.md) (checks 69–99, 2026-12-13), all run on an original HP-15C, are reflected in the code and in [decisions.md](decisions.md), except where listed below.
+The first two rounds of checks in [measurements.md](measurements.md) (2026-12-09), the third round in [checks-round3.md](checks-round3.md) (checks 35–68, 2026-12-12), the fourth in [checks-round4.md](checks-round4.md) (checks 69–99, 2026-12-13) and the fifth in [checks-round5.md](checks-round5.md) (checks 100–105, 2026-12-19), all run on an original HP-15C, are reflected in the code and in [decisions.md](decisions.md), except where listed below.
 
-Measured, and still different here: nothing.
+Measured, and still different here: the last digit of e^3.908422867 (check 100; see SOLVE under "Known limits").
 
 Inferred from the measured rules, not measured themselves (the rule is in [decisions.md](decisions.md)):
 - ← that leaves a negative mantissa of zeros drops the minus sign.
@@ -20,7 +20,7 @@ Known limits:
 - 1/x of an LU form with a 0 on its diagonal gives Error 0. When the result matrix is the operand itself, the original firmware (run in a microcode simulator, 2026-12-13) leaves it partly changed; here it is unchanged.
 - The inverse (1/x, number ÷ matrix or matrix ÷ matrix) of a 1×1 matrix holding 0 gives Error 0 in the original firmware (run in a simulator, 2026-12-14); here the zero pivot becomes 1E−99 and the result clamps to 9.999999999E99. MATRIX 9 of that matrix gives `0.0000` there and `1.0000 -99` here. Larger singular matrices agree.
 - RAD trig for |x| ≥ 10⁸ uses plain `f64`, so the last digits can be wrong there. Documented in `math/sci.rs` (`sin_cos`).
-- SOLVE is the firmware's search (see "SOLVE" in [decisions.md](decisions.md)) and reproduces 179 logged runs digit for digit when it is given the firmware's f values (its model in the simulator also matches 1,440 runs of random functions), but two limits rest on little data (*unverified*): the flat-jump limit 0.01 (logged 0.0086 flat, 0.0101 not) and the treatment of a ratio between −0.001 and 0 (one logged call). The firmware has no call limit that was found, and the emulator stops a search after 100,000 calls with no root as a guard of its own. A SOLVE of a function with TAN near π/2, COS or SIN can still differ through the emulator's own trig functions (see above), not through the search. So can one with eˣ whose exact result lies just past a rounding tie: e^3.908422867 = 49.82031671501… is 49.82031672 here (correctly rounded) and 49.82031671 in the firmware, and in one of 1,440 random SOLVE runs compared with the firmware (e^x − 49.83 from −52.81 and 400) that sends the search on another path from call 30, to the same root and stack.
+- SOLVE is the firmware's search (see "SOLVE" in [decisions.md](decisions.md)) and reproduces 179 logged runs digit for digit when it is given the firmware's f values (its model in the simulator also matches 1,440 runs of random functions), but two limits rest on little data (*unverified*): the flat-jump limit 0.01 (logged 0.0086 flat, 0.0101 not) and the treatment of a ratio between −0.001 and 0 (one logged call). The firmware has no call limit that was found, and the emulator stops a search after 100,000 calls with no root as a guard of its own. A SOLVE of a function with TAN near π/2, COS or SIN can still differ through the emulator's own trig functions (see above), not through the search. So can one with eˣ whose exact result lies just past a rounding tie: e^3.908422867 = 49.82031671501… is 49.82031672 here (correctly rounded) and 49.82031671 in the firmware and on an original HP-15C (check 100), and in one of 1,440 random SOLVE runs compared with the firmware (e^x − 49.83 from −52.81 and 400) that sends the search on another path from call 30, to the same root and stack.
 
 ## Subagent workflow
 
