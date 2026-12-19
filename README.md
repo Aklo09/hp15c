@@ -27,7 +27,7 @@ Done:
 
 That covers every function on the keyboard. Left to do:
 - **A few checks on a real HP-15C.** Three rounds of keystroke checks on an original HP-15C ([docs/measurements.md](docs/measurements.md) and [docs/checks-round3.md](docs/checks-round3.md), each check with its result) settled most of the behaviors the Handbooks leave open. [docs/open-issues.md](docs/open-issues.md) lists what is still inferred or unchecked.
-- **The front end.** The desktop app is a prototype; a web build of it is next.
+- **The front end.** The app is a prototype. It runs on the desktop and in a browser; a layout for phones and a published web page are next.
 
 The milestone plan is in [docs/plan.md](docs/plan.md).
 
@@ -37,7 +37,15 @@ The milestone plan is in [docs/plan.md](docs/plan.md).
 cargo run -p hp15c-app --release
 ```
 
-Click the keys, or type the most used ones: the digits, `.`, `+ - * /`, Enter, Backspace (←), `f`, `g`, `s` (STO), `r` (RCL), `e` (EEX), `c` (CHS), `x` (x⇄y), `d` (R↓) and Space (R/S). The panel on the right shows the stack, LASTx, the registers, the flags 0 to 9 (a set flag is bright), the instruction waiting for its argument and the program listing. The state is kept between runs, as the calculator's Continuous Memory keeps it; the Reset menu item clears it. The Program text window shows the program as text and loads one pasted in.
+The same app runs in a browser. Building it needs the `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`) and [trunk](https://trunkrs.dev) (on a Mac: `brew install trunk`):
+
+```sh
+cd crates/hp15c-app
+trunk serve --release        # then open http://localhost:8080
+trunk build --release        # or write the page to target/web
+```
+
+Click the keys, or type the most used ones: the digits, `.`, `+ - * /`, Enter, Backspace (←), `f`, `g`, `s` (STO), `r` (RCL), `e` (EEX), `c` (CHS), `x` (x⇄y), `d` (R↓) and Space (R/S). The panel on the right shows the stack, LASTx, the registers, the flags 0 to 9 (a set flag is bright), the instruction waiting for its argument and the program listing. The state is kept between runs, as the calculator's Continuous Memory keeps it (in a browser, in that browser's local storage); the Reset menu item clears it. The Program text window shows the program as text and loads one pasted in.
 
 ## Programs
 

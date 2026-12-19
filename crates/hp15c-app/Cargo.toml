@@ -2,11 +2,18 @@
 name = "hp15c-app"
 version = "0.1.0"
 edition = "2024"
-description = "Desktop front end of the HP-15C calculator emulator"
+description = "Front end of the HP-15C calculator emulator, for the desktop and the browser"
 license = "MIT"
 publish = false
 
 [dependencies]
 hp15c-core = { path = "../hp15c-core", features = ["serde"] }
-eframe = { version = "0.38", features = ["persistence"] }
 serde_json = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+eframe = { version = "0.38", features = ["persistence"] }
+
+# In the browser glow (WebGL) makes the download about 1 MB smaller than the default wgpu.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "persistence"] }
+wasm-bindgen-futures = "0.4"

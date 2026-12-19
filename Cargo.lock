@@ -795,6 +795,7 @@ dependencies = [
  "egui-winit",
  "egui_glow",
  "egui_system_font_provider",
+ "glow",
  "glutin",
  "glutin-winit",
  "image",
@@ -1476,6 +1477,7 @@ dependencies = [
  "eframe",
  "hp15c-core",
  "serde_json",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]
