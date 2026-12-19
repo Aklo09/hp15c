@@ -75,11 +75,10 @@ impl Reg {
         Slot::Number(n).to_string()
     }
 
-    /// Internal number: `n` for `Rn`, `10 + n` for `R.n`, which is also the register's
-    /// number in indirect numbering. I is 20, which is the indirect number of R20, not
-    /// of I, so use [`Calculator::register`](crate::Calculator::register) to read a register rather
-    /// than treating this as a register number.
-    pub fn index(self) -> usize {
+    /// Internal number: `n` for `Rn` and `10 + n` for `R.n`, the same as in indirect
+    /// numbering, and 20 for I. In indirect numbering 20 is R20, so convert to a [`Slot`]
+    /// to address a register.
+    pub(crate) fn index(self) -> usize {
         usize::from(self.0)
     }
 

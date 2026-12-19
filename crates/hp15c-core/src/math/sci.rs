@@ -4,6 +4,11 @@
 //! functions compute in `f64` and round to 10 digits; a result that is not finite or is
 //! above `9.999999999E99` clamps with `overflow` set. These functions take plain values,
 //! not a calculator, so other code can call them directly.
+//!
+//! [`sin`], [`cos`] and [`tan`] reduce the angle exactly first: to its quadrant in DEG and
+//! GRAD, so multiples of a right angle give exact results, and by multiples of π/2 (held
+//! to 29 decimals) in RAD. A RAD angle of 10^8 or more is not reduced this way, and its
+//! last digits can be wrong.
 
 use crate::error::Error;
 use crate::invariant::Invariant;
@@ -230,7 +235,7 @@ fn reduce(x: Real, period: u64) -> Real {
 /// though π is held to 10 digits. Angles of 10^8 and above use the plain `f64`
 /// functions, which are accurate only to the precision of the angle's `f64` value.
 /// Rotation, polar conversions and the tangent build on this.
-pub fn sin_cos(x: Real, mode: AngleMode) -> (f64, f64) {
+pub(crate) fn sin_cos(x: Real, mode: AngleMode) -> (f64, f64) {
     let Some((period, quarter)) = turn(mode) else {
         return match reduce_radians(x.abs()) {
             Some((quadrant, r)) => {
@@ -356,7 +361,7 @@ pub fn cos(x: Real, mode: AngleMode) -> Result<Arith, Error> {
 /// cosine is exactly zero, the result is `+9.999999999E99` with `overflow` set, whatever
 /// the sign of the angle. Measured on an original HP-15C at 90° and −90° (issue 14);
 /// 270°, −270° and the GRAD poles are *unverified*. In RAD no angle is special: the
-/// tangent is sin/cos after the exact reduction described in [`sin_cos`].
+/// tangent is sin/cos after the reduction described in the [module docs](self).
 ///
 /// # Errors
 ///

@@ -76,7 +76,7 @@ const LANCZOS: [f64; 9] = [
 
 /// The gamma function for real `z`, in `f64`. Poles (zero and the negative integers)
 /// are the caller's concern; arguments above 200 return infinity.
-pub fn gamma(z: f64) -> f64 {
+pub(crate) fn gamma(z: f64) -> f64 {
     if z > 200.0 {
         return f64::INFINITY;
     }
