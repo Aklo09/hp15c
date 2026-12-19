@@ -118,7 +118,7 @@ fn gamma_plus_one(x: Real) -> f64 {
     let nearest = if frac.abs() > Real::from_scaled(false, 5, -1) {
         whole
             .plus(if frac.is_negative() {
-                Real::ONE.negated()
+                -Real::ONE
             } else {
                 Real::ONE
             })

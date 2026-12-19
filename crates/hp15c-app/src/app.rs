@@ -270,7 +270,7 @@ mod tests {
 
     fn press_all(app: &mut App, keys: &str) {
         for key in keys.split_whitespace() {
-            app.press(Key::from_mnemonic(key).expect("known key"));
+            app.press(key.parse().expect("known key"));
         }
     }
 

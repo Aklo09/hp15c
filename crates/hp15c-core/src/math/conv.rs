@@ -53,11 +53,8 @@ fn split(x: Real) -> Option<(u32, u128, u128)> {
 
 /// Multiplies `x` by `num / den`, rounding once.
 fn scaled(x: Real, num: u32, den: u32) -> Arith {
-    let product = x.times(Real::from_scaled(false, u64::from(num), 0));
-    match product
-        .value
-        .divided_by(Real::from_scaled(false, u64::from(den), 0))
-    {
+    let product = x.times(Real::from(num));
+    match product.value.divided_by(Real::from(den)) {
         Ok(q) => Arith {
             value: q.value,
             overflow: product.overflow || q.overflow,
@@ -106,7 +103,7 @@ pub fn to_hms(x: Real) -> Arith {
             overflow: false,
         };
     }
-    let hundred = Real::from_scaled(false, 100, 0);
+    let hundred = Real::from(100_u8);
     let first = hms_step(x.abs());
     let minutes = first.value.times(hundred);
     let second = hms_step(minutes.value);
@@ -116,7 +113,7 @@ pub fn to_hms(x: Real) -> Arith {
     let quotient = second.value.times(Real::from_scaled(false, 1, -2));
     Arith {
         value: if x.is_negative() {
-            quotient.value.negated()
+            -quotient.value
         } else {
             quotient.value
         },
@@ -223,8 +220,8 @@ mod tests {
             assert_eq!(result.value.to_string(), expected, "{input}");
             assert!(!result.overflow);
             // The sign is applied to the whole value (−1.5 gives −1.3 on an original HP-15C).
-            let negative = to_hms(x.negated());
-            assert_eq!(negative.value, result.value.negated(), "-{input}");
+            let negative = to_hms(-x);
+            assert_eq!(negative.value, -result.value, "-{input}");
         }
         // The inverse is exact and rounded once, as measured on the same calculator.
         assert_eq!(

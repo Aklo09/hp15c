@@ -652,8 +652,8 @@ fn swapping_keeps_the_rest_of_the_state() {
     let mut calc = Calculator::new();
     calc.press_keys("1 2 3 ENTER 4 5 6").unwrap();
     calc.swap_digit_separators();
-    assert_eq!(calc.x(), Real::from_scaled(false, 456, 0));
-    assert_eq!(calc.y(), Real::from_scaled(false, 123, 0));
+    assert_eq!(calc.x(), Real::from(456_u16));
+    assert_eq!(calc.y(), Real::from(123_u8));
     calc.press_keys("ENTER").unwrap();
     let before = calc.clone();
     calc.swap_digit_separators();

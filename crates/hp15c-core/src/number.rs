@@ -4,6 +4,9 @@ use crate::error::Error;
 use crate::invariant::Invariant;
 use std::cmp::Ordering;
 use std::fmt;
+use std::ops::Neg;
+use std::str::FromStr;
+use thiserror::Error as ThisError;
 
 const MANTISSA_MIN: u64 = 1_000_000_000;
 const MANTISSA_MAX: u64 = 9_999_999_999;
@@ -25,8 +28,8 @@ const EXPONENT_MIN: i16 = -99;
 /// ```
 /// use hp15c_core::Real;
 ///
-/// let two = Real::from_scaled(false, 2, 0);
-/// let three = Real::from_scaled(false, 3, 0);
+/// let two = Real::from(2_u8);
+/// let three = Real::from(3_u8);
 /// let two_thirds = two.divided_by(three).unwrap().value;
 /// assert_eq!(two_thirds.to_string(), "6.666666667E-1");
 /// // Rounding to 10 digits makes 2/3 × 3 exactly 2.
@@ -361,18 +364,6 @@ impl Real {
         Some(self.mantissa / 10u64.saturating_pow(shift))
     }
 
-    /// The value with its sign flipped. Zero stays zero.
-    pub fn negated(self) -> Real {
-        if self.is_zero() {
-            self
-        } else {
-            Real {
-                negative: !self.negative,
-                ..self
-            }
-        }
-    }
-
     /// The next larger 10-digit number: the one more unit in the 10th significant digit,
     /// or `1E-99` for zero and zero for `-1E-99`. `None` for `9.999999999E99`, which has
     /// no larger number.
@@ -488,7 +479,7 @@ impl Real {
 
     /// Returns `self − other`.
     pub fn minus(self, other: Real) -> Arith {
-        self.plus(other.negated())
+        self.plus(-other)
     }
 
     /// Returns `self × other`.
@@ -515,10 +506,10 @@ impl Real {
     /// ```
     /// use hp15c_core::Real;
     ///
-    /// let r = |n: u64| Real::from_scaled(false, n, 0);
+    /// let r = |n: u8| Real::from(n);
     /// // (1 + 2i)(3 + 4i) has real part 1·3 − 2·4.
-    /// let re = Real::sum_of_products(r(1), r(3), r(2).negated(), r(4));
-    /// assert_eq!(re.value, r(5).negated());
+    /// let re = Real::sum_of_products(r(1), r(3), -r(2), r(4));
+    /// assert_eq!(re.value, -r(5));
     /// ```
     pub fn sum_of_products(a: Real, b: Real, c: Real, d: Real) -> Arith {
         let (negative, magnitude, exp10) = product_sum(a, b, c, d);
@@ -629,6 +620,142 @@ impl Real {
     }
 }
 
+impl From<u8> for Real {
+    fn from(n: u8) -> Real {
+        Real::from(u32::from(n))
+    }
+}
+
+impl From<u16> for Real {
+    fn from(n: u16) -> Real {
+        Real::from(u32::from(n))
+    }
+}
+
+/// Exact: a `u32` has at most 10 digits. There is no conversion from `u64`, which could
+/// need rounding; use [`Real::from_scaled`] for that.
+impl From<u32> for Real {
+    fn from(n: u32) -> Real {
+        Real::from_scaled(false, u64::from(n), 0)
+    }
+}
+
+impl Neg for Real {
+    type Output = Real;
+
+    /// The value with its sign flipped. Zero stays zero, positive.
+    fn neg(self) -> Real {
+        if self.is_zero() {
+            self
+        } else {
+            Real {
+                negative: !self.negative,
+                ..self
+            }
+        }
+    }
+}
+
+/// Why a string is not a [`Real`]; see [`Real::from_str`](FromStr::from_str).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ThisError)]
+pub enum ParseRealError {
+    /// The text does not follow the grammar of a number.
+    #[error("not a number")]
+    NotANumber,
+    /// The value is above `9.999999999E99` in magnitude.
+    #[error("number too large")]
+    TooLarge,
+}
+
+impl FromStr for Real {
+    type Err = ParseRealError;
+
+    /// Reads a decimal number: an optional `+` or `-`, digits with at most one `.` (at
+    /// least one digit in all), and optionally `e` or `E` with an optional sign and at
+    /// least one digit. Spaces, digit separators, `inf` and `nan` are not accepted.
+    ///
+    /// More than 10 significant digits round half away from zero, exactly. A value
+    /// below `1E-99` in magnitude becomes zero. The text produced by [`Real`]'s
+    /// `Display` reads back as the same value.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseRealError::NotANumber`] if the text does not follow the grammar,
+    /// and [`ParseRealError::TooLarge`] if the value is above `9.999999999E99` in
+    /// magnitude (nothing is clamped).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{ParseRealError, Real};
+    ///
+    /// assert_eq!("-1.5e3".parse::<Real>().unwrap(), -Real::from(1500_u16));
+    /// assert_eq!("1.2345678905".parse::<Real>().unwrap().to_string(), "1.234567891E0");
+    /// assert_eq!("1e-120".parse::<Real>().unwrap(), Real::ZERO);
+    /// assert_eq!("1e100".parse::<Real>(), Err(ParseRealError::TooLarge));
+    /// assert_eq!("1 000".parse::<Real>(), Err(ParseRealError::NotANumber));
+    /// ```
+    fn from_str(s: &str) -> Result<Real, ParseRealError> {
+        let all_digits = |t: &str| t.bytes().all(|b| b.is_ascii_digit());
+        let (negative, rest) = match s.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, s.strip_prefix('+').unwrap_or(s)),
+        };
+        let (number, exponent) = match rest.split_once(['e', 'E']) {
+            Some((number, exponent)) => (number, Some(exponent)),
+            None => (rest, None),
+        };
+        let (int, frac) = number.split_once('.').unwrap_or((number, ""));
+        if int.len() + frac.len() == 0 || !all_digits(int) || !all_digits(frac) {
+            return Err(ParseRealError::NotANumber);
+        }
+        // Past this magnitude the exponent cannot change the outcome (it decides only
+        // between zero and too large), so it saturates here.
+        const EXPONENT_CAP: i64 = 1_000_000_000_000;
+        let mut exp = 0_i64;
+        if let Some(text) = exponent {
+            let (exp_negative, digits) = match text.strip_prefix('-') {
+                Some(digits) => (true, digits),
+                None => (false, text.strip_prefix('+').unwrap_or(text)),
+            };
+            if digits.is_empty() || !all_digits(digits) {
+                return Err(ParseRealError::NotANumber);
+            }
+            for b in digits.bytes() {
+                exp = (exp * 10 + i64::from(b - b'0')).min(EXPONENT_CAP);
+            }
+            if exp_negative {
+                exp = -exp;
+            }
+        }
+        let digits = || int.bytes().chain(frac.bytes());
+        let Some(first) = digits().position(|b| b != b'0') else {
+            return Ok(Real::ZERO);
+        };
+        // Eleven digits settle the rounding: half away from zero looks at the 11th only.
+        let (mut mag, mut taken) = (0_u128, 0_u32);
+        for b in digits().skip(first).take(11) {
+            mag = mag * 10 + u128::from(b - b'0');
+            taken += 1;
+        }
+        mag *= pow10(11 - taken);
+        // The exponent of the leading digit, kept far inside `i32` whatever the text.
+        let leading = i64::try_from(int.len())
+            .unwrap_or(i64::MAX)
+            .saturating_sub(i64::try_from(first).unwrap_or(i64::MAX))
+            .saturating_sub(1)
+            .saturating_add(exp)
+            .clamp(-1000, 1000);
+        let leading = i32::try_from(leading).or_invariant(0);
+        let parsed = normalize(negative, mag, leading - 10);
+        if parsed.overflow {
+            Err(ParseRealError::TooLarge)
+        } else {
+            Ok(parsed.value)
+        }
+    }
+}
+
 impl Ord for Real {
     /// Orders by numeric value.
     fn cmp(&self, other: &Real) -> Ordering {
@@ -693,18 +820,18 @@ mod tests {
         let nine = r(false, 9_999_999_999, -9);
         assert_eq!(nine.next_up(), Some(r(false, 10, 0)));
         assert_eq!(r(false, 10, 0).next_down(), Some(nine));
-        assert_eq!(nine.negated().next_down(), Some(r(true, 10, 0)));
-        assert_eq!(r(true, 10, 0).next_up(), Some(nine.negated()));
+        assert_eq!((-nine).next_down(), Some(r(true, 10, 0)));
+        assert_eq!(r(true, 10, 0).next_up(), Some(-nine));
         // Around zero.
         let tiny = r(false, 1, -99);
         assert_eq!(Real::ZERO.next_up(), Some(tiny));
-        assert_eq!(Real::ZERO.next_down(), Some(tiny.negated()));
+        assert_eq!(Real::ZERO.next_down(), Some(-tiny));
         assert_eq!(tiny.next_down(), Some(Real::ZERO));
-        assert_eq!(tiny.negated().next_up(), Some(Real::ZERO));
+        assert_eq!((-tiny).next_up(), Some(Real::ZERO));
         // The ends of the range.
         let max = r(false, 9_999_999_999, 90);
         assert_eq!(max.next_up(), None);
-        assert_eq!(max.negated().next_down(), None);
+        assert_eq!((-max).next_down(), None);
         assert!(max.next_down().is_some_and(|d| d < max));
     }
 
@@ -725,7 +852,7 @@ mod tests {
     #[test]
     fn normalizes_zero() {
         assert_eq!(r(true, 0, 5), Real::ZERO);
-        assert!(!Real::ZERO.negated().is_negative());
+        assert!(!(-Real::ZERO).is_negative());
     }
 
     #[test]
@@ -767,7 +894,7 @@ mod tests {
         assert!(res.overflow);
         assert_eq!(res.value.mantissa(), 9_999_999_999);
         assert_eq!(res.value.exponent(), 99);
-        let neg = big.negated().times(big);
+        let neg = (-big).times(big);
         assert!(neg.overflow && neg.value.is_negative());
     }
 
@@ -866,11 +993,11 @@ mod tests {
             n(1_234_567_890, -9),
             n(1_234_567_892, -9),
         );
-        let diff = sp(a, a, c.negated(), b);
+        let diff = sp(a, a, -c, b);
         assert_eq!(diff.value, n(1, -18));
-        assert_eq!(Real::sum_of_products_f64(a, a, c.negated(), b), 1e-18);
+        assert_eq!(Real::sum_of_products_f64(a, a, -c, b), 1e-18);
         // The same product and an exact zero.
-        assert_eq!(sp(a, b, a.negated(), b).value, Real::ZERO);
+        assert_eq!(sp(a, b, -a, b).value, Real::ZERO);
         assert_eq!(sp(Real::ZERO, a, Real::ZERO, b).value, Real::ZERO);
         // One zero product leaves the other, rounded once: 1.5 × 1.5 = 2.25.
         assert_eq!(sp(n(15, -1), n(15, -1), Real::ZERO, a).value, n(225, -2));
@@ -879,7 +1006,7 @@ mod tests {
         let (m, k) = (n(1_000_000_001, -9), n(15, -1));
         let tiny = n(1, -15);
         assert_eq!(sp(m, k, tiny, tiny).value, n(1_500_000_002, -9));
-        assert_eq!(sp(m, k, tiny.negated(), tiny).value, n(1_500_000_001, -9));
+        assert_eq!(sp(m, k, -tiny, tiny).value, n(1_500_000_001, -9));
         assert_eq!(sp(m, k, Real::ZERO, tiny).value, n(1_500_000_002, -9));
         // Overflow clamps and reports it.
         let big = n(9_999_999_999, 90);
@@ -888,6 +1015,157 @@ mod tests {
         assert_eq!(over.value, n(9_999_999_999, 90));
         // A product far below the representable range vanishes.
         assert_eq!(sp(n(1, -60), n(1, -60), Real::ZERO, a).value, Real::ZERO);
+    }
+
+    #[test]
+    fn converts_from_small_integers_exactly() {
+        assert_eq!(Real::from(7_u8), r(false, 7, 0));
+        assert_eq!(Real::from(65_535_u16), r(false, 65_535, 0));
+        assert_eq!(Real::from(0_u32), Real::ZERO);
+        assert_eq!(Real::from(u32::MAX).to_string(), "4.294967295E9");
+    }
+
+    #[test]
+    fn negation_flips_the_sign_and_keeps_zero_positive() {
+        let x = r(false, 25, -1);
+        assert_eq!(-x, r(true, 25, -1));
+        assert_eq!(-(-x), x);
+        assert_eq!(-Real::ZERO, Real::ZERO);
+    }
+
+    fn parsed(text: &str) -> Result<Real, ParseRealError> {
+        text.parse()
+    }
+
+    #[test]
+    fn parses_the_grammar() {
+        for (text, expected) in [
+            ("0", Real::ZERO),
+            ("5", r(false, 5, 0)),
+            ("+5", r(false, 5, 0)),
+            ("-5", r(true, 5, 0)),
+            ("5.", r(false, 5, 0)),
+            (".5", r(false, 5, -1)),
+            ("-.5", r(true, 5, -1)),
+            ("007", r(false, 7, 0)),
+            ("1.5e3", r(false, 15, 2)),
+            ("1.5E+3", r(false, 15, 2)),
+            ("1.5e-3", r(false, 15, -4)),
+            ("-0", Real::ZERO),
+            ("-0.0e5", Real::ZERO),
+            ("1e99", r(false, 1, 99)),
+            ("9.999999999e99", r(false, 9_999_999_999, 90)),
+            ("1e-99", r(false, 1, -99)),
+            ("0.000e-5", Real::ZERO),
+        ] {
+            assert_eq!(parsed(text), Ok(expected), "{text}");
+        }
+    }
+
+    #[test]
+    fn rejects_text_outside_the_grammar() {
+        for text in [
+            "", "+", "-", ".", "-.", "e5", ".e5", "1e", "1e+", "1e-", "1e5.5", "1.2.3", "1..2",
+            "1e5e5", "--1", "+-1", "1 ", " 1", "1 000", "1,5", "1_000", "inf", "nan", "NaN",
+            "Infinity", "0x10", "1f", "١٢", "1e٣", "+e1",
+        ] {
+            assert_eq!(parsed(text), Err(ParseRealError::NotANumber), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn rounds_half_away_from_zero_without_binary_floats() {
+        for (text, expected) in [
+            ("1.2345678905", "1.234567891E0"),
+            ("-1.2345678905", "-1.234567891E0"),
+            ("1.2345678904999999", "1.234567890E0"),
+            ("9.9999999995", "1.000000000E1"),
+            ("99999999995", "1.000000000E11"),
+            ("0.30000000000000004", "3.000000000E-1"),
+            ("123456789012345678901234567890", "1.234567890E29"),
+            ("5e-100", "0"),
+            ("9.9999999995e-100", "1.000000000E-99"),
+            ("9.99999999e-100", "0"),
+            ("9.99999999949e99", "9.999999999E99"),
+        ] {
+            assert_eq!(parsed(text).unwrap().to_string(), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn reports_too_large_instead_of_clamping() {
+        for text in [
+            "1e100",
+            "-1e100",
+            "9.9999999995e99",
+            "9.9999999999e99",
+            "1000e97",
+            "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+            "1e99999999999",
+            "1e999999999999999999999999999999",
+        ] {
+            assert_eq!(parsed(text), Err(ParseRealError::TooLarge), "{text}");
+        }
+    }
+
+    #[test]
+    fn long_texts_and_huge_exponents_neither_panic_nor_misread() {
+        assert_eq!(parsed("0e99999999999"), Ok(Real::ZERO));
+        assert_eq!(parsed("0e-99999999999"), Ok(Real::ZERO));
+        assert_eq!(parsed("1e-99999999999"), Ok(Real::ZERO));
+        assert_eq!(parsed("-1e-99999999999999999999999999"), Ok(Real::ZERO));
+        let long = "1".repeat(1000);
+        assert_eq!(parsed(&long), Err(ParseRealError::TooLarge));
+        assert_eq!(
+            parsed(&format!("{long}e-990")),
+            Ok(r(false, 1_111_111_111, 0))
+        );
+        assert_eq!(parsed(&format!("0.{}1", "0".repeat(200))), Ok(Real::ZERO));
+        assert_eq!(
+            parsed(&format!("0.{}1", "0".repeat(98))),
+            Ok(r(false, 1, -99))
+        );
+        assert_eq!(
+            parsed(&format!("{}1.5", "0".repeat(200))),
+            Ok(r(false, 15, -1))
+        );
+        assert_eq!(parsed(&"0".repeat(1000)), Ok(Real::ZERO));
+        assert_eq!(
+            parsed(&format!("1{}", "0".repeat(1000))),
+            Err(ParseRealError::TooLarge)
+        );
+        assert_eq!(
+            parsed(&format!("1.{}5e5", "0".repeat(1000))),
+            Ok(r(false, 1, 5))
+        );
+    }
+
+    #[test]
+    fn display_reads_back_as_the_same_value() {
+        let mut values = vec![
+            Real::ZERO,
+            Real::ONE,
+            r(false, 1, -99),
+            r(false, 9_999_999_999, 90),
+            r(false, 1_000_000_001, -9),
+            r(false, 9_999_999_999, -108),
+        ];
+        // A fixed pseudo-random sweep of mantissas over every exponent.
+        let mut state = 0x2545_F491_4F6C_DD1D_u64;
+        for exponent in -99..=99 {
+            for _ in 0..40 {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                let mantissa = 1_000_000_000 + (state >> 20) % 9_000_000_000;
+                values.push(r(false, mantissa, exponent - 9));
+            }
+        }
+        for x in values {
+            for v in [x, -x] {
+                assert_eq!(parsed(&v.to_string()), Ok(v), "{v}");
+            }
+        }
     }
 
     #[test]

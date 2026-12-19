@@ -1,6 +1,7 @@
 //! Fully decoded calculator instructions.
 
 use crate::digit::Digit;
+use crate::error::OutOfRange;
 use crate::listing::{Field, Listing};
 use crate::matrix::MatrixName;
 use crate::memory::{Reg, RegKind};
@@ -618,12 +619,13 @@ pub struct Label(u8);
 /// Number of labels: 0 to 9, .0 to .9 and A to E.
 const LABEL_COUNT: u8 = 25;
 
-#[cfg(feature = "serde")]
 impl TryFrom<u8> for Label {
-    type Error = String;
+    type Error = OutOfRange;
 
-    fn try_from(v: u8) -> Result<Self, String> {
-        Label::from_index(v).ok_or_else(|| format!("invalid label index {v}"))
+    /// The label with index `v` (see the type docs), or [`OutOfRange`] above 24.
+    /// [`Label::from_index`] gives an `Option` instead.
+    fn try_from(v: u8) -> Result<Label, OutOfRange> {
+        Label::from_index(v).ok_or(OutOfRange::new("label index", v))
     }
 }
 
@@ -1044,6 +1046,18 @@ mod tests {
 
     fn dotted(n: u8) -> RegArg {
         RegArg::Direct(Reg::dotted(n).unwrap())
+    }
+
+    #[test]
+    fn label_try_from_u8_takes_the_25_indices() {
+        for n in 0..25 {
+            assert_eq!(Label::try_from(n), Ok(Label::from_index(n).unwrap()));
+        }
+        assert_eq!(
+            Label::try_from(30).unwrap_err().to_string(),
+            "invalid label index 30"
+        );
+        assert!(Label::try_from(25).is_err());
     }
 
     fn label(n: u8) -> Label {

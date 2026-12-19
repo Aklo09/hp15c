@@ -64,9 +64,30 @@ impl Error {
     }
 }
 
+/// A number outside the range of the type it was converted to, such as `12` for a
+/// [`Digit`](crate::Digit). Returned by `TryFrom<u8>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("invalid {what} {value}")]
+pub struct OutOfRange {
+    what: &'static str,
+    value: u8,
+}
+
+impl OutOfRange {
+    /// An out-of-range `value` for the kind of thing called `what` (`"digit"`).
+    pub(crate) const fn new(what: &'static str, value: u8) -> OutOfRange {
+        OutOfRange { what, value }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn out_of_range_names_the_kind_and_the_number() {
+        assert_eq!(OutOfRange::new("digit", 12).to_string(), "invalid digit 12");
+    }
 
     #[test]
     fn numbers_match_messages() {

@@ -1,5 +1,6 @@
 //! The [`Digit`] type: a number from 0 to 9.
 
+use crate::error::OutOfRange;
 use std::fmt;
 
 /// A decimal digit, 0 to 9.
@@ -72,12 +73,13 @@ impl From<Digit> for i8 {
     }
 }
 
-#[cfg(feature = "serde")]
 impl TryFrom<u8> for Digit {
-    type Error = String;
+    type Error = OutOfRange;
 
-    fn try_from(v: u8) -> Result<Self, String> {
-        Digit::new(v).ok_or_else(|| format!("invalid digit {v}"))
+    /// The digit `v`, or [`OutOfRange`] if `v` is above 9. [`Digit::new`] gives an
+    /// `Option` instead.
+    fn try_from(v: u8) -> Result<Digit, OutOfRange> {
+        Digit::new(v).ok_or(OutOfRange::new("digit", v))
     }
 }
 
@@ -113,6 +115,17 @@ mod tests {
         assert_eq!(Digit::saturating(10), Digit::D9);
         assert_eq!(Digit::saturating(255), Digit::D9);
         assert_eq!(Digit::saturating(4), Digit::D4);
+    }
+
+    #[test]
+    fn try_from_u8_accepts_0_to_9_only() {
+        assert_eq!(Digit::try_from(7), Ok(Digit::D7));
+        assert_eq!(
+            Digit::try_from(12).unwrap_err().to_string(),
+            "invalid digit 12"
+        );
+        assert!(Digit::try_from(10).is_err());
+        assert!(Digit::try_from(255).is_err());
     }
 
     #[cfg(feature = "serde")]

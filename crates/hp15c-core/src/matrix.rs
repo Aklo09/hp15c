@@ -516,8 +516,8 @@ impl Matrices {
 mod tests {
     use super::*;
 
-    fn n(v: u64) -> Real {
-        Real::from_scaled(false, v, 0)
+    fn n(v: u32) -> Real {
+        Real::from(v)
     }
 
     #[test]
@@ -544,7 +544,7 @@ mod tests {
         let mut m = Matrices::default();
         m.dimension(MatrixName::A, 2, 3);
         for (i, e) in m.matrices[0].elements.iter_mut().enumerate() {
-            *e = n(u64::try_from(i).unwrap() + 1);
+            *e = n(u32::try_from(i).unwrap() + 1);
         }
         let start = m.clone();
         m.dimension(MatrixName::A, 2, 2);

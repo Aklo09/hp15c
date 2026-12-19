@@ -229,8 +229,8 @@ impl Sums {
 mod tests {
     use super::*;
 
-    fn n(v: u64) -> Real {
-        Real::from_scaled(false, v, 0)
+    fn n(v: u32) -> Real {
+        Real::from(v)
     }
 
     fn data() -> Sums {
