@@ -186,4 +186,4 @@ The workflow is in `CLAUDE.md`. In short:
 4. At most two fix rounds, then bring what's left to the user.
 5. Commit only when the user asks.
 
-Verification is the default from the `rust-conventions` skill, which covers the `serde` feature (`--all-features`) and builds the documentation with warnings denied. CI (`.github/workflows/ci.yml`) runs the same checks on every pull request and push to `main`, and runs the tests on Rust 1.88, the minimum version.
+Verification is the default from the `rust-conventions` skill, which covers the `serde` feature (`--all-features`) and builds the documentation with warnings denied. CI (`.github/workflows/ci.yml`) runs the same checks on every pull request and push to `main` that changes more than documentation (`docs/` and the top-level `.md` files), and runs the tests on Rust 1.88, the minimum version.
