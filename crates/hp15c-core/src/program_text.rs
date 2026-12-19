@@ -6,7 +6,7 @@ use crate::digit::Digit;
 use crate::invariant::Invariant;
 use crate::keys::Key;
 use crate::listing::{Field, Listing};
-use crate::memory;
+use crate::memory::PoolUsage;
 use crate::op::Op;
 use crate::parser::Parser;
 use crate::program::BYTES_PER_REGISTER;
@@ -97,17 +97,15 @@ fn comment(op: Op) -> String {
     op.to_string().replace('−', "-")
 }
 
-/// Reads program text into program lines, checking that they fit with the data
-/// registers up to `dd`, `matrix_elements` matrix elements and, if `complex` is true, the
-/// complex stack.
-pub(crate) fn load(
-    text: &str,
-    dd: u8,
-    complex: bool,
-    matrix_elements: usize,
-) -> Result<Vec<Op>, ProgramTextError> {
-    let available = memory::uncommitted_registers(dd, 0, complex, matrix_elements, 0).unwrap_or(0)
-        * BYTES_PER_REGISTER;
+/// Reads program text into program lines, checking that they fit in the register pool
+/// next to everything else that `pool` uses. Its program registers are those of the
+/// program that the new one replaces, and do not count.
+pub(crate) fn load(text: &str, pool: PoolUsage) -> Result<Vec<Op>, ProgramTextError> {
+    let with_program = |program_registers| PoolUsage {
+        program_registers,
+        ..pool
+    };
+    let available = with_program(0).free().unwrap_or(0) * BYTES_PER_REGISTER;
     let mut ops: Vec<Op> = Vec::new();
     let mut bytes = 0usize;
     for (index, raw) in text.lines().enumerate() {
@@ -137,8 +135,8 @@ pub(crate) fn load(
         }
         let op = decode(rest, user).map_err(fail)?;
         bytes += usize::from(op.bytes());
-        let program_registers = bytes.div_ceil(BYTES_PER_REGISTER);
-        if memory::uncommitted_registers(dd, program_registers, complex, matrix_elements, 0)
+        if with_program(bytes.div_ceil(BYTES_PER_REGISTER))
+            .free()
             .is_none()
         {
             return Err(fail(ProgramTextErrorKind::DoesNotFit { bytes, available }));

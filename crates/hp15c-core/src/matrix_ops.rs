@@ -180,15 +180,6 @@ impl Calculator {
         Ok(self.operand(name.ok_or(Error::ImproperMatrixArgument)?))
     }
 
-    /// Fails unless result matrix `r` can hold `len` elements in the shared pool.
-    ///
-    /// # Errors
-    ///
-    /// Fails with [`Error::InsufficientMemory`] (Error 10) if it cannot.
-    fn check_result_room(&self, r: MatrixName, len: usize) -> Result<(), Error> {
-        self.check_matrix_room(self.matrices.count_with(r, len))
-    }
-
     /// Makes the changes of a successful operation.
     fn commit(&mut self, outcome: Outcome) {
         for w in outcome.writes {
@@ -268,7 +259,7 @@ impl Calculator {
                 if (y.rows, y.cols) != (x.rows, x.cols) {
                     return Err(Error::ImproperMatrixArgument);
                 }
-                self.check_result_room(r, y.elements.len())?;
+                self.check_matrix_room(r, y.elements.len())?;
                 let mut overflow = false;
                 let values = y
                     .elements
@@ -294,7 +285,7 @@ impl Calculator {
                 if y.cols != x.rows || r == x.name || r == y.name {
                     return Err(Error::ImproperMatrixArgument);
                 }
-                self.check_result_room(r, y.rows * x.cols)?;
+                self.check_matrix_room(r, y.rows * x.cols)?;
                 let result = linalg::multiply(&y.elements, y.rows, y.cols, &x.elements, x.cols);
                 Ok(Outcome::store(r, y.rows, x.cols, result, binary(r)))
             }
@@ -302,7 +293,7 @@ impl Calculator {
                 if !x.is_square() || x.rows != y.rows || r == x.name {
                     return Err(Error::ImproperMatrixArgument);
                 }
-                self.check_result_room(r, y.elements.len())?;
+                self.check_matrix_room(r, y.elements.len())?;
                 let lu = decompose(x);
                 let solved = linalg::solve(&lu.elements, &lu.pivots, x.rows, &y.elements, y.cols)?;
                 let mut outcome = Outcome::store(
@@ -340,7 +331,7 @@ impl Calculator {
         s: Real,
         scalar_first: bool,
     ) -> Result<Outcome, Error> {
-        self.check_result_room(r, m.elements.len())?;
+        self.check_matrix_room(r, m.elements.len())?;
         let result = each(&m.elements, |e| {
             let (a, b) = if scalar_first { (s, e) } else { (e, s) };
             match op {
@@ -373,7 +364,7 @@ impl Calculator {
         if !x.is_square() {
             return Err(Error::ImproperMatrixArgument);
         }
-        self.check_result_room(r, x.elements.len())?;
+        self.check_matrix_room(r, x.elements.len())?;
         let lu = decompose(x);
         let inverse = linalg::scaled_inverse(&lu.elements, &lu.pivots, x.rows, scale)?;
         let value = Value::Matrix(r);
@@ -476,7 +467,7 @@ impl Calculator {
                 if y.rows != x.rows || r == x.name || r == y.name {
                     return Err(Error::ImproperMatrixArgument);
                 }
-                self.check_result_room(r, y.cols * x.cols)?;
+                self.check_matrix_room(r, y.cols * x.cols)?;
                 let result =
                     linalg::transpose_multiply(&y.elements, y.rows, y.cols, &x.elements, x.cols);
                 let stack = StackEffect::Binary(Value::Matrix(r));
@@ -524,7 +515,7 @@ impl Calculator {
                 if !x.is_square() {
                     return Err(Error::ImproperMatrixArgument);
                 }
-                self.check_result_room(r, x.elements.len())?;
+                self.check_matrix_room(r, x.elements.len())?;
                 let lu = decompose(&x);
                 let det = linalg::determinant(&lu.elements, &lu.pivots, x.rows);
                 self.commit(Outcome {
@@ -590,7 +581,7 @@ impl Calculator {
                 (rows, cols / 2, linalg::tilde_to_zp(&x.elements, rows, cols))
             }
         };
-        self.check_result_room(x.name, new_rows * new_cols)?;
+        self.check_matrix_room(x.name, new_rows * new_cols)?;
         let result = Arith {
             value: elements,
             overflow: false,
