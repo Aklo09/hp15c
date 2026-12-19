@@ -13,7 +13,7 @@
 //! function of a SOLVE, so both markers can be pending at once.
 
 use crate::Calculator;
-use crate::Notation;
+use crate::FormatKind;
 use crate::error::Error;
 use crate::math::integrate::{Digits, Integrator, Step as IntegrateStep};
 use crate::math::solve::{Solver, Step};
@@ -736,9 +736,9 @@ impl Calculator {
     /// SCI and ENG relative, with the signed digit count that `FIX I` and the like keep
     /// below the 0 to 9 that [`crate::Notation`] shows.
     fn integration_digits(&self) -> Digits {
-        match self.notation {
-            Notation::Fix(_) => Digits::Fixed(self.digits.get()),
-            Notation::Sci(_) | Notation::Eng(_) => Digits::Scientific(self.digits.get()),
+        match self.notation.kind {
+            FormatKind::Fix => Digits::Fixed(self.digits.get()),
+            FormatKind::Sci | FormatKind::Eng => Digits::Scientific(self.digits.get()),
         }
     }
 
@@ -1348,7 +1348,7 @@ mod tests {
     fn deserialize_rejects_a_digit_count_that_disagrees_with_the_format() {
         let mut c = Calculator::new();
         c.press_keys("3 CHS STO TAN f 7 TAN").unwrap();
-        assert_eq!(c.notation(), crate::Notation::Fix(Digit::D0));
+        assert_eq!(c.notation(), crate::Notation::fix(Digit::D0));
         let json = serde_json::to_string(&c).unwrap();
         assert!(json.contains("\"digits\":-3"), "{json}");
         assert!(serde_json::from_str::<Calculator>(&json).is_ok());

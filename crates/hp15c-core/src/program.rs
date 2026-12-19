@@ -200,7 +200,7 @@ impl Program {
 mod tests {
     use super::*;
     use crate::Digit;
-    use crate::op::{ArithOp, FormatKind, Label};
+    use crate::op::{ArithOp, FormatArg, FormatKind, Label};
 
     fn digit(d: u8) -> Op {
         Op::Digit(Digit::new(d).unwrap())
@@ -314,12 +314,12 @@ mod tests {
         }
         assert_eq!((p.bytes(), p.registers()), (7, 1));
         assert_eq!(p.registers_with(1), 2);
-        p.insert(Op::Fix(Digit::D2));
+        p.insert(Op::Format(FormatKind::Fix, FormatArg::Number(Digit::D2)));
         assert_eq!((p.bytes(), p.registers()), (9, 2));
         p.insert(Op::Label(Label::from_index(0).unwrap()));
         p.insert(Op::Arith(ArithOp::Add));
         assert_eq!(p.bytes(), 11);
-        assert_eq!(Op::IndirectFormat(FormatKind::Fix).bytes(), 2);
+        assert_eq!(Op::Format(FormatKind::Fix, FormatArg::Indirect).bytes(), 2);
     }
 
     #[cfg(feature = "serde")]
@@ -339,7 +339,7 @@ mod tests {
         assert!(parse("[{\"GotoLine\":5}]", 0).is_err());
         // Field out of range.
         assert!(parse("[{\"Digit\":12}]", 0).is_err());
-        assert!(parse("[{\"Fix\":10}]", 0).is_err());
+        assert!(parse("[{\"Format\":[\"Fix\",{\"Number\":10}]}]", 0).is_err());
         // 449 one-byte lines.
         let many = |n: usize| format!("[{}]", vec!["{\"Digit\":1}"; n].join(","));
         assert!(parse(&many(448), 0).is_ok());

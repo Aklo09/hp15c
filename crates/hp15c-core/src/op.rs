@@ -294,12 +294,12 @@ pub enum Op {
     ClearReg,
     /// `CLEAR PREFIX` (f CLEAR PREFIX): no effect on the stack or registers.
     ClearPrefix,
-    /// `FIX n` (n from 0 to 9).
-    Fix(Digit),
-    /// `SCI n` (n from 0 to 9).
-    Sci(Digit),
-    /// `ENG n` (n from 0 to 9).
-    Eng(Digit),
+    /// `FIX`, `SCI` or `ENG` (f 7, f 8, f 9): set the notation. The digit count is a digit
+    /// from 0 to 9, or with `I` it comes from register I.
+    ///
+    /// With `I` the count is the integer part of I limited to -6 to 9 (a count below 0
+    /// shows as 0 digits but is kept for ∫). Error 1 if I holds a matrix descriptor.
+    Format(FormatKind, FormatArg),
     /// `DEG`, `RAD` or `GRAD`.
     SetAngle(AngleMode),
     /// `LBL` (f SST): mark a program line with a label.
@@ -378,26 +378,13 @@ pub enum Op {
     Dse(RegArg),
     /// `ISG r` (f 6): increment the loop counter in a register and skip the next line when it is above its limit.
     Isg(RegArg),
-    /// `DIM (i)` (f SIN, COS): set the highest data register to the integer part of X.
-    ///
-    /// A value below 1 gives R1; a value above 65 is Error 10.
-    DimRegisters,
-    /// `RCL DIM (i)` (RCL SIN COS): recall the highest data register number, `dd`, into X.
-    RclDim,
-    /// `DIM I` (f SIN, TAN): dimension the matrix whose descriptor is in I like `DIM A`
-    /// to `DIM E`, from Y and X. Error 11 if I holds a number (Owner's Handbook
-    /// pp. 174 and 208).
-    DimIndex,
-    /// `RCL DIM I` (RCL SIN TAN): recall the rows into Y and the columns into X of the
-    /// matrix whose descriptor is in I. Error 11 if I holds a number.
-    RclDimIndex,
-    /// `DIM A` to `DIM E` (f SIN, then the letter): dimension the matrix to |int Y| rows
-    /// and |int X| columns. Either count 0 gives 0 × 0. Error 10 if the pool has no room
-    /// for the elements. The stack is unchanged.
-    DimMatrix(MatrixName),
-    /// `RCL DIM A` to `RCL DIM E`: recall the rows of the matrix into Y and its columns
-    /// into X.
-    RclDimMatrix(MatrixName),
+    /// `DIM` (f SIN) with `(i)` (COS), `I` (TAN) or a matrix letter: set the highest data
+    /// register, or dimension a matrix. See [`DimArg`] for each form.
+    Dim(DimArg),
+    /// `RCL DIM` (RCL SIN) with `(i)` (COS), `I` (TAN) or a matrix letter: recall the
+    /// highest data register number, or the dimensions of a matrix. See [`DimArg`] for
+    /// each form.
+    RclDim(DimArg),
     /// `RCL MATRIX A` to `RCL MATRIX E`: recall the matrix descriptor into X.
     RclMatrix(MatrixName),
     /// `STO MATRIX A` to `STO MATRIX E`: copy the matrix whose descriptor is in X into the
@@ -412,8 +399,6 @@ pub enum Op {
     RclResult,
     /// `MATRIX n` (f CHS, then a digit).
     Matrix(MatrixFn),
-    /// `FIX I`, `SCI I` or `ENG I`: set the notation with the digit count taken from I.
-    IndirectFormat(FormatKind),
     /// `GTO CHS nnn`: move the program pointer to line `nnn` (000 to 999) and clear the
     /// pending subroutine returns. Not programmable.
     GotoLine(u16),
@@ -475,10 +460,7 @@ impl Op {
         match self {
             Op::Enter | Op::ClearX | Op::Backspace => LiftEffect::Disable,
             Op::Stat(StatFn::Add | StatFn::Remove) => LiftEffect::Disable,
-            Op::Fix(_)
-            | Op::Sci(_)
-            | Op::Eng(_)
-            | Op::IndirectFormat(_)
+            Op::Format(..)
             | Op::SetAngle(_)
             | Op::GotoLine(_)
             | Op::BackStep
@@ -539,12 +521,8 @@ impl Op {
             | Op::Exchange(_)
             | Op::Dse(_)
             | Op::Isg(_)
-            | Op::DimRegisters
-            | Op::RclDim
-            | Op::DimIndex
-            | Op::RclDimIndex
-            | Op::DimMatrix(_)
-            | Op::RclDimMatrix(_)
+            | Op::Dim(_)
+            | Op::RclDim(_)
             | Op::RclMatrix(_)
             | Op::StoMatrix(_)
             | Op::SetResult(_)
@@ -770,6 +748,59 @@ pub enum FormatKind {
     Eng,
 }
 
+impl FormatKind {
+    /// The keycode of the digit key that selects the notation: 7, 8 or 9.
+    fn code(self) -> u8 {
+        match self {
+            FormatKind::Fix => 7,
+            FormatKind::Sci => 8,
+            FormatKind::Eng => 9,
+        }
+    }
+}
+
+/// The digit-count operand of `FIX`, `SCI` and `ENG`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum FormatArg {
+    /// A digit count from 0 to 9.
+    Number(Digit),
+    /// `I` (the TAN key): the digit count is taken from register I.
+    Indirect,
+}
+
+impl FormatArg {
+    fn code(self) -> u8 {
+        match self {
+            FormatArg::Number(n) => n.get(),
+            FormatArg::Indirect => 25,
+        }
+    }
+}
+
+/// The operand of `DIM` and `RCL DIM`: the data registers or a matrix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum DimArg {
+    /// `(i)` (the COS key): the highest data register.
+    ///
+    /// `DIM (i)` sets the highest data register to the integer part of X. A value below
+    /// 1 gives R1; a value above 65 is Error 10. `RCL DIM (i)` recalls the highest data
+    /// register number, `dd`, into X.
+    Registers,
+    /// `I` (the TAN key): the matrix whose descriptor is in register I.
+    ///
+    /// Works like `DIM A` to `DIM E` and `RCL DIM A` to `RCL DIM E` on that matrix. Error
+    /// 11 if I holds a number (Owner's Handbook pp. 174 and 208).
+    Indirect,
+    /// Matrix `A` to `E`.
+    ///
+    /// `DIM` dimensions the matrix to |int Y| rows and |int X| columns. Either count 0
+    /// gives 0 × 0. Error 10 if the pool has no room for the elements. The stack is
+    /// unchanged. `RCL DIM` recalls the rows of the matrix into Y and its columns into X.
+    Matrix(MatrixName),
+}
+
 /// The keycode of an arithmetic operator key.
 fn arith_code(a: ArithOp) -> u8 {
     match a {
@@ -859,6 +890,14 @@ fn matrix_field(name: MatrixName) -> Field {
     })
 }
 
+fn dim_field(arg: DimArg) -> Field {
+    match arg {
+        DimArg::Registers => Field::Code(24),
+        DimArg::Indirect => Field::Code(25),
+        DimArg::Matrix(name) => matrix_field(name),
+    }
+}
+
 fn target_field(target: Target) -> Field {
     match target {
         Target::Label(label) => label.field(),
@@ -927,9 +966,7 @@ impl Op {
             Op::Stat(StatFn::Estimate) => codes(&[42, 48]),
             Op::Stat(StatFn::Recall) => codes(&[45, 49]),
             Op::ClearReg => codes(&[42, 34]),
-            Op::Fix(n) => codes(&[42, 7, n.get()]),
-            Op::Sci(n) => codes(&[42, 8, n.get()]),
-            Op::Eng(n) => codes(&[42, 9, n.get()]),
+            Op::Format(kind, arg) => codes(&[42, kind.code(), arg.code()]),
             Op::SetAngle(AngleMode::Deg) => codes(&[43, 7]),
             Op::SetAngle(AngleMode::Rad) => codes(&[43, 8]),
             Op::SetAngle(AngleMode::Grad) => codes(&[43, 9]),
@@ -948,21 +985,14 @@ impl Op {
             Op::Exchange(r) => list(&[C(42), C(4), reg_field(r)]),
             Op::Dse(r) => list(&[C(42), C(5), reg_field(r)]),
             Op::Isg(r) => list(&[C(42), C(6), reg_field(r)]),
-            Op::DimRegisters => codes(&[42, 23, 24]),
-            Op::RclDim => codes(&[45, 23, 24]),
-            Op::DimIndex => codes(&[42, 23, 25]),
-            Op::RclDimIndex => codes(&[45, 23, 25]),
-            Op::DimMatrix(m) => list(&[C(42), C(23), matrix_field(m)]),
-            Op::RclDimMatrix(m) => list(&[C(45), C(23), matrix_field(m)]),
+            Op::Dim(a) => list(&[C(42), C(23), dim_field(a)]),
+            Op::RclDim(a) => list(&[C(45), C(23), dim_field(a)]),
             Op::RclMatrix(m) => list(&[C(45), C(16), matrix_field(m)]),
             Op::StoMatrix(m) => list(&[C(44), C(16), matrix_field(m)]),
             Op::SetResult(m) => list(&[C(42), C(26), matrix_field(m)]),
             Op::StoResult => codes(&[44, 26]),
             Op::RclResult => codes(&[45, 26]),
             Op::Matrix(f) => codes(&[42, 16, f.digit().get()]),
-            Op::IndirectFormat(FormatKind::Fix) => codes(&[42, 7, 25]),
-            Op::IndirectFormat(FormatKind::Sci) => codes(&[42, 8, 25]),
-            Op::IndirectFormat(FormatKind::Eng) => codes(&[42, 9, 25]),
             Op::MakeComplex => codes(&[42, 25]),
             Op::SwapReIm => codes(&[42, 30]),
             Op::Backspace
@@ -1012,10 +1042,7 @@ impl Op {
             Op::SetFlag(_)
             | Op::ClearFlag(_)
             | Op::TestFlag(_)
-            | Op::Fix(_)
-            | Op::Sci(_)
-            | Op::Eng(_)
-            | Op::IndirectFormat(_)
+            | Op::Format(..)
             | Op::StoArith(..)
             | Op::RclArith(..)
             | Op::StoMatrix(_)
@@ -1146,9 +1173,18 @@ mod tests {
             (Op::Stat(StatFn::Estimate), "42 48"),
             (Op::Stat(StatFn::Recall), "45 49"),
             (Op::ClearReg, "42 34"),
-            (Op::Fix(Digit::D2), "42, 7, 2"),
-            (Op::Sci(Digit::D3), "42, 8, 3"),
-            (Op::Eng(Digit::D4), "42, 9, 4"),
+            (
+                Op::Format(FormatKind::Fix, FormatArg::Number(Digit::D2)),
+                "42, 7, 2",
+            ),
+            (
+                Op::Format(FormatKind::Sci, FormatArg::Number(Digit::D3)),
+                "42, 8, 3",
+            ),
+            (
+                Op::Format(FormatKind::Eng, FormatArg::Number(Digit::D4)),
+                "42, 9, 4",
+            ),
             (Op::SetAngle(AngleMode::Deg), "43  7"),
             (Op::SetAngle(AngleMode::Rad), "43  8"),
             (Op::SetAngle(AngleMode::Grad), "43  9"),
@@ -1182,16 +1218,16 @@ mod tests {
             (Op::Dse(reg(2)), "42, 5, 2"),
             (Op::Dse(ind), "42, 5,25"),
             (Op::Isg(RegArg::Indirect), "42, 6,24"),
-            (Op::DimRegisters, "42,23,24"),
-            (Op::RclDim, "45,23,24"),
-            (Op::IndirectFormat(FormatKind::Fix), "42, 7,25"),
-            (Op::IndirectFormat(FormatKind::Sci), "42, 8,25"),
-            (Op::IndirectFormat(FormatKind::Eng), "42, 9,25"),
+            (Op::Dim(DimArg::Registers), "42,23,24"),
+            (Op::RclDim(DimArg::Registers), "45,23,24"),
+            (Op::Format(FormatKind::Fix, FormatArg::Indirect), "42, 7,25"),
+            (Op::Format(FormatKind::Sci, FormatArg::Indirect), "42, 8,25"),
+            (Op::Format(FormatKind::Eng, FormatArg::Indirect), "42, 9,25"),
             (Op::MakeComplex, "42 25"),
             (Op::SwapReIm, "42 30"),
-            (Op::DimMatrix(MatrixName::A), "42,23,11"),
-            (Op::DimMatrix(MatrixName::E), "42,23,15"),
-            (Op::RclDimMatrix(MatrixName::B), "45,23,12"),
+            (Op::Dim(DimArg::Matrix(MatrixName::A)), "42,23,11"),
+            (Op::Dim(DimArg::Matrix(MatrixName::E)), "42,23,15"),
+            (Op::RclDim(DimArg::Matrix(MatrixName::B)), "45,23,12"),
             (Op::RclMatrix(MatrixName::C), "45,16,13"),
             (Op::StoMatrix(MatrixName::D), "44,16,14"),
             (Op::SetResult(MatrixName::C), "42,26,13"),
@@ -1235,10 +1271,10 @@ mod tests {
             Op::SetFlag(FlagArg::Number(Digit::D1)),
             Op::ClearFlag(FlagArg::Indirect),
             Op::TestFlag(FlagArg::Number(Digit::D9)),
-            Op::Fix(Digit::D2),
-            Op::Sci(Digit::D0),
-            Op::Eng(Digit::D9),
-            Op::IndirectFormat(FormatKind::Sci),
+            Op::Format(FormatKind::Fix, FormatArg::Number(Digit::D2)),
+            Op::Format(FormatKind::Sci, FormatArg::Number(Digit::D0)),
+            Op::Format(FormatKind::Eng, FormatArg::Number(Digit::D9)),
+            Op::Format(FormatKind::Sci, FormatArg::Indirect),
             Op::Gsb(Target::Label(label(10))),
             Op::Gsb(Target::Label(label(19))),
             Op::Exchange(reg(2)),
@@ -1289,14 +1325,14 @@ mod tests {
             Op::RunStop,
             Op::Pause,
             Op::Test(Test::XEqY),
-            Op::DimRegisters,
-            Op::RclDim,
+            Op::Dim(DimArg::Registers),
+            Op::RclDim(DimArg::Registers),
             Op::MakeComplex,
             Op::SwapReIm,
             Op::Monadic(MonadicFn::Asinh),
             Op::Stat(StatFn::Estimate),
-            Op::DimMatrix(MatrixName::B),
-            Op::RclDimMatrix(MatrixName::B),
+            Op::Dim(DimArg::Matrix(MatrixName::B)),
+            Op::RclDim(DimArg::Matrix(MatrixName::B)),
             Op::RclMatrix(MatrixName::B),
             Op::SetResult(MatrixName::B),
             Op::StoResult,
@@ -1388,10 +1424,10 @@ mod tests {
             Op::Backspace,
         ];
         let neutral = [
-            Op::Fix(Digit::D2),
-            Op::Sci(Digit::D2),
-            Op::Eng(Digit::D2),
-            Op::IndirectFormat(FormatKind::Fix),
+            Op::Format(FormatKind::Fix, FormatArg::Number(Digit::D2)),
+            Op::Format(FormatKind::Sci, FormatArg::Number(Digit::D2)),
+            Op::Format(FormatKind::Eng, FormatArg::Number(Digit::D2)),
+            Op::Format(FormatKind::Fix, FormatArg::Indirect),
             Op::SetAngle(AngleMode::Rad),
             Op::GotoLine(5),
             Op::BackStep,
@@ -1449,13 +1485,13 @@ mod tests {
             Op::Exchange(reg(1)),
             Op::Dse(reg(1)),
             Op::Isg(reg(1)),
-            Op::DimRegisters,
-            Op::RclDim,
+            Op::Dim(DimArg::Registers),
+            Op::RclDim(DimArg::Registers),
             Op::MakeComplex,
             Op::SwapReIm,
             Op::ClearProgram,
-            Op::DimMatrix(MatrixName::A),
-            Op::RclDimMatrix(MatrixName::A),
+            Op::Dim(DimArg::Matrix(MatrixName::A)),
+            Op::RclDim(DimArg::Matrix(MatrixName::A)),
             Op::RclMatrix(MatrixName::A),
             Op::StoMatrix(MatrixName::A),
             Op::SetResult(MatrixName::A),

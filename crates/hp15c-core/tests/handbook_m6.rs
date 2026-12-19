@@ -1970,9 +1970,9 @@ fn negative_digit_counts_from_i_p247() {
         (c.notation(), shown, c.y().to_f64())
     };
     for (direct, indirect, zero) in [
-        ("f 7 0", "f 7 TAN", Notation::Fix(Digit::D0)),
-        ("f 8 0", "f 8 TAN", Notation::Sci(Digit::D0)),
-        ("f 9 0", "f 9 TAN", Notation::Eng(Digit::D0)),
+        ("f 7 0", "f 7 TAN", Notation::fix(Digit::D0)),
+        ("f 8 0", "f 8 TAN", Notation::sci(Digit::D0)),
+        ("f 9 0", "f 9 TAN", Notation::eng(Digit::D0)),
     ] {
         let (notation, shown0, u0) = integrate(direct);
         assert_eq!(notation, zero);
