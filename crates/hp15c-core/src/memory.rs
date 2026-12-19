@@ -167,28 +167,49 @@ pub(crate) fn iteration_registers(solve_active: bool, integrate_active: bool) ->
     }
 }
 
-/// The registers of the shared pool that nothing uses, or `None` if the data registers
-/// R2 to R`dd`, `program_registers` registers of program memory, when `complex` is true
-/// the 5 registers of the complex stack, `matrix_elements` matrix elements (one register
-/// each) and `iteration_registers` registers held by a SOLVE or ∫ in progress (see
-/// [`iteration_registers`]) need more than the pool holds.
+/// Everything that draws on the shared register pool. [`PoolUsage::free`] is the one place
+/// that adds it up.
 ///
-/// This is the one place that adds up what draws on the pool.
-pub(crate) fn uncommitted_registers(
-    dd: u8,
-    program_registers: usize,
-    complex: bool,
-    matrix_elements: usize,
-    iteration_registers: usize,
-) -> Option<usize> {
-    let data = usize::from(dd).saturating_sub(1);
-    let complex = if complex { COMPLEX_REGISTERS } else { 0 };
-    POOL_REGISTERS.checked_sub(
-        data.checked_add(program_registers)?
-            .checked_add(complex)?
-            .checked_add(matrix_elements)?
-            .checked_add(iteration_registers)?,
-    )
+/// [`Calculator::pool`](crate::Calculator::pool) gives what the calculator uses now. To ask
+/// whether a change fits, change the field it affects:
+/// `PoolUsage { complex: true, ..self.pool() }.check()`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PoolUsage {
+    /// `dd`: the highest data register. R0 and R1 are not in the pool, so R2 to R`dd` take
+    /// one register each.
+    pub highest_data_register: u8,
+    /// `pp`: the registers of program memory.
+    pub program_registers: usize,
+    /// Whether the complex stack exists, which takes [`COMPLEX_REGISTERS`].
+    pub complex: bool,
+    /// The elements of all matrices, one register each.
+    pub matrix_elements: usize,
+    /// The registers held by a SOLVE or ∫ in progress; see [`iteration_registers`].
+    pub iteration_registers: usize,
+}
+
+impl PoolUsage {
+    /// The registers of the pool that nothing uses, or `None` if more are needed than the
+    /// pool has.
+    pub fn free(self) -> Option<usize> {
+        let data = usize::from(self.highest_data_register).saturating_sub(1);
+        let complex = if self.complex { COMPLEX_REGISTERS } else { 0 };
+        POOL_REGISTERS.checked_sub(
+            data.checked_add(self.program_registers)?
+                .checked_add(complex)?
+                .checked_add(self.matrix_elements)?
+                .checked_add(self.iteration_registers)?,
+        )
+    }
+
+    /// Fails unless everything fits in the pool.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InsufficientMemory`] if more registers are needed than it has.
+    pub fn check(self) -> Result<(), Error> {
+        self.free().map(drop).ok_or(Error::InsufficientMemory)
+    }
 }
 
 /// The memory allocation that MEM shows: `dd uu pp-b`.
@@ -550,26 +571,64 @@ mod tests {
 
     #[test]
     fn the_pool_counts_every_user() {
+        // Only R0 and R1, which the pool does not hold.
+        let empty = PoolUsage {
+            highest_data_register: 1,
+            program_registers: 0,
+            complex: false,
+            matrix_elements: 0,
+            iteration_registers: 0,
+        };
+        assert_eq!(empty.free(), Some(POOL_REGISTERS));
         // 18 data registers (R2 to R19), 3 program registers, 5 for the complex stack and
         // 10 matrix elements leave 28 of the 64.
-        assert_eq!(uncommitted_registers(19, 3, true, 10, 0), Some(28));
-        assert_eq!(uncommitted_registers(19, 3, false, 10, 0), Some(33));
-        assert_eq!(uncommitted_registers(1, 0, false, 64, 0), Some(0));
-        assert_eq!(uncommitted_registers(1, 0, false, 65, 0), None);
-        assert_eq!(uncommitted_registers(19, 0, false, usize::MAX, 0), None);
-        // A SOLVE in progress holds 5 registers, a ∫ 23, and both together 23.
+        let used = PoolUsage {
+            highest_data_register: 19,
+            program_registers: 3,
+            complex: true,
+            matrix_elements: 10,
+            iteration_registers: 0,
+        };
+        assert_eq!(used.free(), Some(28));
+        let real = PoolUsage {
+            complex: false,
+            ..used
+        };
+        assert_eq!(real.free(), Some(33));
+        let solving = PoolUsage {
+            iteration_registers: SOLVE_REGISTERS,
+            ..used
+        };
+        assert_eq!(solving.free(), Some(23));
+    }
+
+    #[test]
+    fn the_pool_can_be_filled_but_not_exceeded() {
+        let with = |matrix_elements, iteration_registers| PoolUsage {
+            highest_data_register: 1,
+            program_registers: 0,
+            complex: false,
+            matrix_elements,
+            iteration_registers,
+        };
+        for (elements, held) in [(64, 0), (41, 23), (59, 5)] {
+            assert_eq!(with(elements, held).free(), Some(0));
+            assert_eq!(with(elements, held).check(), Ok(()));
+            for over in [with(elements + 1, held), with(elements, held + 1)] {
+                assert_eq!(over.free(), None);
+                assert_eq!(over.check(), Err(Error::InsufficientMemory));
+            }
+        }
+        // A count that overflows does not fit either.
+        assert_eq!(with(usize::MAX, 1).free(), None);
+    }
+
+    #[test]
+    fn solve_holds_5_registers_and_an_integral_23() {
         assert_eq!(iteration_registers(true, false), SOLVE_REGISTERS);
         assert_eq!(iteration_registers(false, true), INTEGRATE_REGISTERS);
         assert_eq!(iteration_registers(true, true), INTEGRATE_REGISTERS);
         assert_eq!(iteration_registers(false, false), 0);
-        assert_eq!(uncommitted_registers(1, 0, false, 41, 23), Some(0));
-        assert_eq!(uncommitted_registers(1, 0, false, 42, 23), None);
-        assert_eq!(
-            uncommitted_registers(19, 3, true, 10, SOLVE_REGISTERS),
-            Some(23)
-        );
-        assert_eq!(uncommitted_registers(1, 0, false, 59, 5), Some(0));
-        assert_eq!(uncommitted_registers(1, 0, false, 59, 6), None);
     }
 
     #[test]

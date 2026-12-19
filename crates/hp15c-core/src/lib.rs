@@ -156,7 +156,7 @@ use math::prob::Rng;
 use math::stats::Sums;
 use matrix::Matrices;
 use matrix_ops::ComplexTransform;
-use memory::{Memory, Slot};
+use memory::{Memory, PoolUsage, Slot};
 use parser::{Parser, Prefix};
 use program::Program;
 use stack::Stack;
@@ -356,8 +356,17 @@ impl TryFrom<CalculatorRepr> for Calculator {
         }
         let (dd, pp) = (v.memory.highest(), v.program.registers());
         let elements = v.matrices.count();
-        let held = memory::iteration_registers(v.solver.is_some(), v.integrator.is_some());
-        if memory::uncommitted_registers(dd, pp, complex, elements, held).is_none() {
+        let pool = PoolUsage {
+            highest_data_register: dd,
+            program_registers: pp,
+            complex,
+            matrix_elements: elements,
+            iteration_registers: memory::iteration_registers(
+                v.solver.is_some(),
+                v.integrator.is_some(),
+            ),
+        };
+        if pool.free().is_none() {
             return Err(format!(
                 "data registers up to R{dd}, {pp} program registers, {elements} matrix \
                  elements, the complex stack (when on) and the SOLVE or integration in \
@@ -1183,12 +1192,12 @@ impl Calculator {
     }
 
     fn load_program_impl(&mut self, text: &str) -> Result<(), ProgramTextError> {
-        let lines = program_text::load(
-            text,
-            self.memory.highest(),
-            self.flags.complex(),
-            self.matrices.count(),
-        )?;
+        // Loading drops a SOLVE or ∫ in progress, so its registers do not count.
+        let pool = PoolUsage {
+            iteration_registers: 0,
+            ..self.pool()
+        };
+        let lines = program_text::load(text, pool)?;
         self.program.replace_lines(lines);
         self.clear_returns();
         self.program_entry = false;
@@ -1225,13 +1234,11 @@ impl Calculator {
     }
 
     fn memory_status_impl(&self) -> MemoryStatus {
-        let (dd, pp) = (self.memory.highest(), self.program.registers());
-        let free = self
-            .free_registers(dd, pp, self.flags.complex())
-            .unwrap_or(0);
+        let pool = self.pool();
+        let pp = pool.program_registers;
         MemoryStatus {
-            highest_data_register: dd,
-            uncommitted_registers: u8::try_from(free).or_invariant(u8::MAX),
+            highest_data_register: pool.highest_data_register,
+            uncommitted_registers: u8::try_from(pool.free().unwrap_or(0)).or_invariant(u8::MAX),
             program_registers: u8::try_from(pp).or_invariant(u8::MAX),
             spare_bytes: u8::try_from(pp * program::BYTES_PER_REGISTER - self.program.bytes())
                 .or_invariant(0),
@@ -1340,45 +1347,39 @@ impl Calculator {
         if self.flags.complex() {
             return Ok(());
         }
-        let (dd, pp) = (self.memory.highest(), self.program.registers());
-        if self.free_registers(dd, pp, true).is_none() {
-            return Err(Error::InsufficientMemory);
+        PoolUsage {
+            complex: true,
+            ..self.pool()
         }
+        .check()?;
         self.flags.put(flags::COMPLEX, true)?;
         self.stack.create_imaginary();
         Ok(())
     }
 
-    /// The pool registers left over when the data registers go up to R`dd`, program memory
-    /// takes `pp` registers, the complex stack is `complex` and the matrices keep their
-    /// elements, or `None` if those need more than the pool holds.
-    fn free_registers(&self, dd: u8, pp: usize, complex: bool) -> Option<usize> {
-        memory::uncommitted_registers(
-            dd,
-            pp,
-            complex,
-            self.matrices.count(),
-            self.iteration_registers(),
-        )
+    /// What draws on the register pool now.
+    fn pool(&self) -> PoolUsage {
+        PoolUsage {
+            highest_data_register: self.memory.highest(),
+            program_registers: self.program.registers(),
+            complex: self.flags.complex(),
+            matrix_elements: self.matrices.count(),
+            iteration_registers: self.iteration_registers(),
+        }
     }
 
-    /// Fails unless the data registers, program memory, the complex stack and `elements`
-    /// matrix elements fit in the pool together.
+    /// Fails unless matrix `name` can have `len` elements in the pool, in place of those it
+    /// has.
     ///
     /// # Errors
     ///
-    /// Fails with [`Error::InsufficientMemory`] if they do not.
-    fn check_matrix_room(&self, elements: usize) -> Result<(), Error> {
-        let (dd, pp) = (self.memory.highest(), self.program.registers());
-        memory::uncommitted_registers(
-            dd,
-            pp,
-            self.flags.complex(),
-            elements,
-            self.iteration_registers(),
-        )
-        .map(drop)
-        .ok_or(Error::InsufficientMemory)
+    /// Fails with [`Error::InsufficientMemory`] (Error 10) if it cannot.
+    fn check_matrix_room(&self, name: MatrixName, len: usize) -> Result<(), Error> {
+        PoolUsage {
+            matrix_elements: self.matrices.count_with(name, len),
+            ..self.pool()
+        }
+        .check()
     }
 
     /// Selects FIX, SCI or ENG with the digit count `notation` holds, which ∫ then uses
@@ -1544,10 +1545,11 @@ impl Calculator {
                         .and_then(|n| u8::try_from(n).ok())
                         .ok_or(Error::InsufficientMemory)?
                 };
-                let pp = self.program.registers();
-                if self.free_registers(dd, pp, self.flags.complex()).is_none() {
-                    return Err(Error::InsufficientMemory);
+                PoolUsage {
+                    highest_data_register: dd,
+                    ..self.pool()
                 }
+                .check()?;
                 self.memory.resize(dd)?;
             }
             Op::RclDim(DimArg::Registers) => {
@@ -1568,7 +1570,7 @@ impl Calculator {
             Op::StoMatrix(name) => match self.stack.x_value() {
                 Value::Matrix(source) => {
                     let len = self.matrices.get(source).len();
-                    self.check_matrix_room(self.matrices.count_with(name, len))?;
+                    self.check_matrix_room(name, len)?;
                     self.matrices.copy(source, name);
                 }
                 Value::Number(x) => self.matrices.fill(name, x),
@@ -1765,16 +1767,12 @@ impl Calculator {
             Op::UserMode => self.parser.toggle_user(),
             op if op.is_programmable() => {
                 // The edit drops a SOLVE or ∫ in progress, so its registers do not count.
-                let pp = self.program.registers_with(usize::from(op.bytes()));
-                if memory::uncommitted_registers(
-                    self.memory.highest(),
-                    pp,
-                    self.flags.complex(),
-                    self.matrices.count(),
-                    0,
-                )
-                .is_none()
-                {
+                let pool = PoolUsage {
+                    program_registers: self.program.registers_with(usize::from(op.bytes())),
+                    iteration_registers: 0,
+                    ..self.pool()
+                };
+                if pool.free().is_none() {
                     return Err(Error::ImproperLine);
                 }
                 self.program.insert(op);
@@ -1827,7 +1825,7 @@ impl Calculator {
         } else {
             rows.saturating_mul(cols)
         };
-        self.check_matrix_room(self.matrices.count_with(name, len))?;
+        self.check_matrix_room(name, len)?;
         self.matrices.dimension(name, rows, cols);
         Ok(())
     }
@@ -2880,6 +2878,50 @@ mod tests {
         let mut c = c;
         c.press_keys("5 STO CHS 10x").unwrap();
         assert!(!c.matrix(MatrixName::C).is_lu());
+    }
+
+    /// A calculator with an ∫ halted in its function and no register of the pool free: 40
+    /// for data (R2 to R41), 1 for the 7 bytes of the program and 23 for the ∫.
+    fn full_pool_with_halted_integral() -> Calculator {
+        let mut c = Calculator::new();
+        // LBL A, R/S, RTN, and four more bytes to fill the program register.
+        c.press_keys("g R/S f SST sqrt R/S g GSB ENTER ENTER ENTER ENTER g R/S")
+            .unwrap();
+        c.press_keys("4 1 f SIN COS 0 ENTER 1 f * sqrt").unwrap();
+        assert_eq!(c.step(100), RunState::Stopped);
+        assert!(c.integrator.is_some());
+        assert_eq!(c.pool().free(), Some(0));
+        c
+    }
+
+    #[test]
+    fn recording_a_line_frees_the_registers_of_a_halted_integral() {
+        let mut c = full_pool_with_halted_integral();
+        // The eighth byte needs a second program register.
+        c.press_keys("g R/S ENTER").unwrap();
+        assert_eq!(c.error, None);
+        assert!(c.integrator.is_none());
+        assert_eq!(c.program_lines().len(), 8);
+        assert_eq!(c.pool().free(), Some(22));
+    }
+
+    #[test]
+    fn loading_a_program_frees_the_registers_of_a_halted_integral() {
+        let mut c = full_pool_with_halted_integral();
+        // 24 registers are free without the ∫ and the old program, so 168 bytes fit.
+        assert_eq!(c.load_program(&"36\n".repeat(168)), Ok(()));
+        assert!(c.integrator.is_none());
+        assert_eq!(c.pool().free(), Some(0));
+        let error = full_pool_with_halted_integral()
+            .load_program(&"36\n".repeat(169))
+            .unwrap_err();
+        assert_eq!(
+            error.kind,
+            ProgramTextErrorKind::DoesNotFit {
+                bytes: 169,
+                available: 168
+            }
+        );
     }
 
     #[cfg(feature = "serde")]

@@ -18,7 +18,7 @@ use crate::error::Error;
 use crate::math::integrate::{Digits, Integrator, Step as IntegrateStep};
 use crate::math::solve::{Solver, Step};
 use crate::matrix::Value;
-use crate::memory;
+use crate::memory::{self, PoolUsage};
 use crate::number::Real;
 use crate::op::{Label, Op, Target};
 
@@ -595,10 +595,14 @@ impl Calculator {
         }
         // A keyboard start drops the other iteration halted earlier, so only a program
         // line keeps one.
-        self.check_pool(memory::iteration_registers(
-            kind == Kind::Solve || (in_program && solving),
-            kind == Kind::Integrate || (in_program && integrating),
-        ))?;
+        PoolUsage {
+            iteration_registers: memory::iteration_registers(
+                kind == Kind::Solve || (in_program && solving),
+                kind == Kind::Integrate || (in_program && integrating),
+            ),
+            ..self.pool()
+        }
+        .check()?;
         let (y, x) = (self.stack.number_y()?, self.stack.number_x()?);
         if let Some(line) = line {
             self.returns.push(Return::Line(line + 1));
@@ -606,21 +610,6 @@ impl Calculator {
             self.clear_returns();
         }
         Ok((entry, y, x))
-    }
-
-    /// Fails with [`Error::InsufficientMemory`] if the data registers, program memory, the
-    /// complex stack and matrices, and `held` registers of a SOLVE or ∫ do not fit in the
-    /// pool.
-    fn check_pool(&self, held: usize) -> Result<(), Error> {
-        memory::uncommitted_registers(
-            self.memory.highest(),
-            self.program.registers(),
-            self.flags.complex(),
-            self.matrices.count(),
-            held,
-        )
-        .map(drop)
-        .ok_or(Error::InsufficientMemory)
     }
 
     /// Sets up one run of the user's function at `x`: x in X, Y, Z and T (and zero in the
