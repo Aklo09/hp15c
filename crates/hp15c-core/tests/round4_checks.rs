@@ -154,6 +154,46 @@ fn sst_ends_a_number_keyed_in_at_the_keyboard() {
     assert_eq!(sst(&mut c).1, "12");
 }
 
+/// LBL 4, 1, 2, +, RTN, stepped through the line `1`, so that the program's number is open.
+fn number_started_by_a_line() -> Calculator {
+    let mut c = Calculator::new();
+    c.press_keys("g R/S f SST 4 1 2 + g GSB g R/S GTO 4")
+        .unwrap();
+    sst(&mut c);
+    assert_eq!(sst(&mut c).1, "1");
+    c
+}
+
+/// A digit typed into the number of a program line makes it the user's own, which the
+/// next SST ends.
+#[test]
+fn a_typed_digit_makes_the_number_of_a_line_the_users() {
+    let mut c = number_started_by_a_line();
+    c.press_keys("5").unwrap();
+    assert_eq!(c.display().text, "15");
+    assert_eq!(sst(&mut c).1, "2");
+    assert_eq!(c.y().to_f64(), 15.0);
+}
+
+/// A number that a line of the old program started is not continued by the new program.
+#[test]
+fn loading_a_program_ends_the_number_of_a_line() {
+    let mut c = number_started_by_a_line();
+    // The second line keeps the program from ending, which would end the number too.
+    c.load_program("001- 2\n002- 3\n").unwrap();
+    assert_eq!(sst(&mut c).1, "2");
+    assert_eq!(c.y().to_f64(), 1.0);
+}
+
+/// Who started the number survives saving and loading.
+#[cfg(feature = "serde")]
+#[test]
+fn the_number_of_a_line_reloads_as_one() {
+    let json = serde_json::to_string(&number_started_by_a_line()).unwrap();
+    let mut c: Calculator = serde_json::from_str(&json).unwrap();
+    assert_eq!(sst(&mut c).1, "12");
+}
+
 /// A = rows (1, 2), (3, 4) in a 2 x 2, with its LU form in B (check 76 and the like).
 fn lu_2x2() -> Calculator {
     let mut c = Calculator::new();

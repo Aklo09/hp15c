@@ -257,16 +257,15 @@ const DEFAULT_HIGHEST: u8 = 19;
 /// register, 1 to 65, and starts at 19. Reading or writing a register above `dd` is
 /// [`Error::ImproperRegister`]. I always exists.
 ///
-/// With the `serde` feature, deserializing fails if `dd` is outside 1 to 65 or the
-/// number of stored registers is not `dd + 1`.
+/// With the `serde` feature, deserializing fails if the number of stored registers is
+/// outside 2 to 66, that is, `dd` outside 1 to 65.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "MemoryRepr"))]
 pub(crate) struct Memory {
-    /// Registers 0 to `highest`, so its length is `highest + 1`.
+    /// Registers 0 to `dd`, so its length is `dd + 1`.
     registers: Vec<Value>,
     index: Value,
-    highest: u8,
 }
 
 /// The shape of [`Memory`] before its sizes are checked.
@@ -275,7 +274,6 @@ pub(crate) struct Memory {
 struct MemoryRepr {
     registers: Vec<Value>,
     index: Value,
-    highest: u8,
 }
 
 #[cfg(feature = "serde")]
@@ -283,20 +281,16 @@ impl TryFrom<MemoryRepr> for Memory {
     type Error = String;
 
     fn try_from(v: MemoryRepr) -> Result<Self, String> {
-        if !(1..=MAX_HIGHEST).contains(&v.highest) {
-            return Err(format!("invalid highest register {}", v.highest));
-        }
-        if v.registers.len() != usize::from(v.highest) + 1 {
+        if !(2..=usize::from(MAX_HIGHEST) + 1).contains(&v.registers.len()) {
             return Err(format!(
-                "{} registers stored, but the highest register is {}",
+                "{} registers stored, but there are 2 to {}",
                 v.registers.len(),
-                v.highest
+                usize::from(MAX_HIGHEST) + 1
             ));
         }
         Ok(Memory {
             registers: v.registers,
             index: v.index,
-            highest: v.highest,
         })
     }
 }
@@ -306,7 +300,6 @@ impl Default for Memory {
         Memory {
             registers: vec![Value::Number(Real::ZERO); usize::from(DEFAULT_HIGHEST) + 1],
             index: Value::Number(Real::ZERO),
-            highest: DEFAULT_HIGHEST,
         }
     }
 }
@@ -390,7 +383,7 @@ impl Memory {
 
     /// The highest allocated data register, `dd` (1 to 65).
     pub fn highest(&self) -> u8 {
-        self.highest
+        u8::try_from(self.registers.len().saturating_sub(1)).or_invariant(MAX_HIGHEST)
     }
 
     /// Sets the highest allocated data register to `dd`. Registers above `dd` are
@@ -407,7 +400,6 @@ impl Memory {
         let dd = dd.max(1);
         self.registers
             .resize(usize::from(dd) + 1, Value::Number(Real::ZERO));
-        self.highest = dd;
         Ok(())
     }
 
@@ -654,12 +646,20 @@ mod tests {
         let m = Memory::default();
         let json = serde_json::to_string(&m).unwrap();
         assert_eq!(serde_json::from_str::<Memory>(&json).unwrap(), m);
-        let bad_dd = json.replace("\"highest\":19", "\"highest\":20");
-        assert_ne!(bad_dd, json);
-        assert!(serde_json::from_str::<Memory>(&bad_dd).is_err());
-        for dd in ["0", "66", "255"] {
-            let bad = json.replace("\"highest\":19", &format!("\"highest\":{dd}"));
-            assert!(serde_json::from_str::<Memory>(&bad).is_err(), "dd {dd}");
+        let mut value = serde_json::to_value(&m).unwrap();
+        // Registers 0 to dd for dd from 1 to 65 load, and the counts around them do not.
+        for (count, loads) in [(0, false), (1, false), (2, true), (66, true), (67, false)] {
+            value["registers"] =
+                serde_json::Value::Array(vec![
+                    serde_json::to_value(Value::Number(Real::ZERO))
+                        .unwrap();
+                    count
+                ]);
+            let loaded = serde_json::from_value::<Memory>(value.clone());
+            assert_eq!(loaded.is_ok(), loads, "{count} registers");
+            if let Ok(loaded) = loaded {
+                assert_eq!(usize::from(loaded.highest()) + 1, count);
+            }
         }
     }
 

@@ -131,7 +131,7 @@ crates/hp15c-core/src/
   parser.rs     Key presses → Op (f/g prefixes, pending STO/RCL/HYP arguments)
   pending.rs    Pending: the waiting instruction as Calculator::pending() reports it
   entry.rs      digit entry (digits, ., EEX, CHS, ←)
-  stack.rs      X Y Z T, LASTx (StackRegister), stack lift
+  stack.rs      X Y Z T, LASTx (StackRegister) of the real and the imaginary stack, stack lift
   program.rs    program memory: the lines, the current line, editing, label search
   exec.rs       running programs: RunState, step(), the return stack, driving SOLVE and ∫
   program_text.rs  saving and loading programs as text

@@ -14,6 +14,7 @@
 
 use crate::Calculator;
 use crate::FormatKind;
+use crate::entry::Entry;
 use crate::error::Error;
 use crate::math::integrate::{Digits, Integrator, Step as IntegrateStep};
 use crate::math::solve::{Solver, Step};
@@ -35,6 +36,31 @@ pub enum RunState {
     Running,
     /// A `PSE` line just ran. The next [`Calculator::step`] continues the program.
     Paused,
+}
+
+/// [`RunState`] plus what a pause carries.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub(crate) enum Run {
+    #[default]
+    Stopped,
+    Running,
+    Paused {
+        /// Whether the program ends, as an `RTN` does, when the pause is over: the `PSE`
+        /// was the last line.
+        end_after: bool,
+    },
+}
+
+impl Run {
+    /// The state a caller of [`Calculator::run_state`] sees.
+    pub(crate) fn state(self) -> RunState {
+        match self {
+            Run::Stopped => RunState::Stopped,
+            Run::Running => RunState::Running,
+            Run::Paused { .. } => RunState::Paused,
+        }
+    }
 }
 
 /// The most subroutine calls that can be pending at once.
@@ -190,7 +216,7 @@ enum Flow {
 impl Calculator {
     /// Whether a program is running, paused or stopped.
     pub fn run_state(&self) -> RunState {
-        self.run
+        self.run.state()
     }
 
     /// Runs the program for at most `max_ops` lines and returns the new state.
@@ -235,27 +261,26 @@ impl Calculator {
 
     fn step_impl(&mut self, max_ops: usize) -> RunState {
         if max_ops == 0 {
-            return self.run;
+            return self.run.state();
         }
-        if self.run == RunState::Paused {
-            self.run = RunState::Running;
-            if std::mem::take(&mut self.end_after_pause) {
+        if let Run::Paused { end_after } = self.run {
+            self.run = Run::Running;
+            if end_after {
                 self.return_or_stop();
             }
         }
         for _ in 0..max_ops {
-            if self.run != RunState::Running {
+            if self.run != Run::Running {
                 break;
             }
             self.run_line();
         }
-        self.run
+        self.run.state()
     }
 
     /// Stops the program and ends any number still being keyed in.
     pub(crate) fn stop(&mut self) {
-        self.run = RunState::Stopped;
-        self.end_after_pause = false;
+        self.run = Run::Stopped;
         self.end_entry();
     }
 
@@ -267,9 +292,12 @@ impl Calculator {
         if self.program_mode {
             return self.execute(op).map(drop);
         }
-        let program_entry = op == Op::SingleStep && self.program_entry;
+        let program_entry =
+            op == Op::SingleStep && self.entry.as_ref().is_some_and(Entry::started_by_program);
         // Any key but SST makes the number being keyed in the user's own.
-        self.program_entry = false;
+        if let Some(entry) = &mut self.entry {
+            entry.set_from_program(false);
+        }
         match op {
             Op::Gto(target) | Op::Gsb(target) => {
                 self.end_entry();
@@ -279,20 +307,20 @@ impl Calculator {
                 // From the keyboard both GTO and GSB clear the pending returns.
                 self.clear_returns();
                 if matches!(op, Op::Gsb(_)) {
-                    self.run = RunState::Running;
+                    self.run = Run::Running;
                 }
             }
             Op::Solve(label) => {
                 self.end_entry();
                 self.start_solve(label, None)?;
-                self.run = RunState::Running;
+                self.run = Run::Running;
             }
             Op::Integrate(label) => {
                 self.end_entry();
                 self.start_integrate(label, None)?;
                 // Equal limits finish at once and leave the program stopped at line 000.
                 if self.integrator.is_some() {
-                    self.run = RunState::Running;
+                    self.run = Run::Running;
                 }
             }
             Op::Rtn => {
@@ -302,7 +330,7 @@ impl Calculator {
             }
             Op::RunStop => {
                 self.execute(op)?;
-                self.run = RunState::Running;
+                self.run = Run::Running;
             }
             Op::SingleStep => self.single_step(program_entry)?,
             _ => {
@@ -332,26 +360,27 @@ impl Calculator {
         if !(continue_entry && keys_digits && self.entry.is_some()) {
             self.execute(Op::SingleStep)?;
         }
-        self.run = RunState::Running;
+        self.run = Run::Running;
         self.run_line();
         if matches!(line_op, Some(Op::Solve(_) | Op::Integrate(_)))
-            && self.run == RunState::Running
+            && self.run == Run::Running
             && self.function_starts_here()
         {
             self.run_line();
         }
-        if std::mem::take(&mut self.end_after_pause) {
+        if self.run == (Run::Paused { end_after: true }) {
             self.return_or_stop();
         }
         let keeps_entry = keys_digits && self.entry.is_some();
-        if self.run != RunState::Stopped {
-            self.run = RunState::Stopped;
-            self.end_after_pause = false;
+        if self.run != Run::Stopped {
+            self.run = Run::Stopped;
             if !keeps_entry {
                 self.end_entry();
             }
         }
-        self.program_entry = keeps_entry;
+        if let Some(entry) = &mut self.entry {
+            entry.set_from_program(keeps_entry);
+        }
         Ok(())
     }
 
@@ -393,15 +422,11 @@ impl Calculator {
                 self.stop();
             }
             Ok(Flow::Pause) => {
-                if line + 1 > self.program.len() {
-                    // Pause first; the next `step` runs the automatic RTN.
-                    self.set_line(line);
-                    self.end_after_pause = true;
-                } else {
-                    self.set_line(line + 1);
-                }
-                if self.run == RunState::Running {
-                    self.run = RunState::Paused;
+                // At the last line, pause first; the next `step` runs the automatic RTN.
+                let end_after = line + 1 > self.program.len();
+                self.set_line(if end_after { line } else { line + 1 });
+                if self.run == Run::Running {
+                    self.run = Run::Paused { end_after };
                 }
             }
         }
@@ -904,13 +929,30 @@ mod tests {
         let in_pr = json.replace("\"program_mode\":false", "\"program_mode\":true");
         assert_ne!(in_pr, json);
         assert!(serde_json::from_str::<Calculator>(&in_pr).is_err());
-        // The end-after-pause marker only makes sense while paused.
-        let marked = json.replace("\"end_after_pause\":false", "\"end_after_pause\":true");
-        assert_ne!(marked, json);
-        assert!(serde_json::from_str::<Calculator>(&marked).is_err());
         let unknown = json.replace("\"run\":\"Running\"", "\"run\":\"Flying\"");
         assert_ne!(unknown, json);
         assert!(serde_json::from_str::<Calculator>(&unknown).is_err());
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn a_paused_program_round_trips_with_what_follows_the_pause() {
+        // PSE as the last line: the pause is followed by the automatic RTN.
+        let mut c = with_program("f R/S");
+        c.press_keys("R/S").unwrap();
+        assert_eq!(c.step(10), RunState::Paused);
+        let json = serde_json::to_string(&c).unwrap();
+        assert!(
+            json.contains("\"run\":{\"Paused\":{\"end_after\":true}}"),
+            "{json}"
+        );
+        let back: Calculator = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, c);
+        assert_eq!(back.run_state(), RunState::Paused);
+        let mut back = back;
+        assert_eq!(back.step(10), RunState::Stopped);
+        assert_eq!(c.step(10), RunState::Stopped);
+        assert_eq!(back, c);
     }
 
     /// A program with label 1 computing 1/x and, at label A, a SOLVE of it from 0 and 1.
@@ -1133,7 +1175,11 @@ mod tests {
         let entry = json.replace("\"entry\":1", "\"entry\":9");
         assert!(serde_json::from_str::<Calculator>(&entry).is_err());
         // Five registers are held: a pool that is full otherwise does not fit them.
-        let full = json.replace("\"highest\":19", "\"highest\":65");
+        let zero = "{\"negative\":false,\"mantissa\":0,\"exponent\":0}";
+        let full = json.replace(
+            &format!("{zero}],\"index\""),
+            &format!("{zero},{}],\"index\"", vec![zero; 46].join(",")),
+        );
         assert_ne!(full, json);
         assert!(serde_json::from_str::<Calculator>(&full).is_err());
     }
@@ -1274,11 +1320,10 @@ mod tests {
         let zero = "{\"negative\":false,\"mantissa\":0,\"exponent\":0}";
         let with_highest = |dd: usize| {
             let extra = vec![zero; dd - 19].join(",");
-            json.replace("\"highest\":19", &format!("\"highest\":{dd}"))
-                .replace(
-                    &format!("{zero}],\"index\""),
-                    &format!("{zero},{extra}],\"index\""),
-                )
+            json.replace(
+                &format!("{zero}],\"index\""),
+                &format!("{zero},{extra}],\"index\""),
+            )
         };
         assert!(serde_json::from_str::<Calculator>(&with_highest(41)).is_ok());
         assert!(serde_json::from_str::<Calculator>(&with_highest(42)).is_err());

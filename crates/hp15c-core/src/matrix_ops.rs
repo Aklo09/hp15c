@@ -42,8 +42,8 @@ struct Operand {
     rows: usize,
     cols: usize,
     elements: Vec<Real>,
-    pivots: Vec<usize>,
-    lu: bool,
+    /// The pivot record if the matrix is an LU form.
+    lu: Option<Vec<usize>>,
 }
 
 impl Operand {
@@ -58,8 +58,8 @@ struct Write {
     rows: usize,
     cols: usize,
     elements: Vec<Real>,
-    /// Empty unless the new contents are an LU decomposition.
-    pivots: Vec<usize>,
+    /// The pivot record if the new contents are an LU decomposition.
+    lu: Option<Vec<usize>>,
 }
 
 /// How the operation moves the stack.
@@ -95,7 +95,7 @@ impl Outcome {
                 rows,
                 cols,
                 elements: result.value,
-                pivots: Vec::new(),
+                lu: None,
             }],
             stack,
             overflow: result.overflow,
@@ -113,10 +113,10 @@ struct Decomposition {
 }
 
 fn decompose(x: &Operand) -> Decomposition {
-    if x.lu {
+    if let Some(pivots) = &x.lu {
         return Decomposition {
             elements: x.elements.clone(),
-            pivots: x.pivots.clone(),
+            pivots: pivots.clone(),
             fresh: false,
             overflow: false,
         };
@@ -159,8 +159,7 @@ impl Calculator {
             rows: m.rows(),
             cols: m.cols(),
             elements: m.elements().to_vec(),
-            pivots: m.pivots().to_vec(),
-            lu: m.is_lu(),
+            lu: m.is_lu().then(|| m.pivots().to_vec()),
         }
     }
 
@@ -184,7 +183,7 @@ impl Calculator {
     fn commit(&mut self, outcome: Outcome) {
         for w in outcome.writes {
             self.matrices
-                .replace(w.name, w.rows, w.cols, w.elements, w.pivots);
+                .replace(w.name, w.rows, w.cols, w.elements, w.lu);
         }
         if outcome.overflow {
             self.flags.set_overflow(true);
@@ -312,7 +311,7 @@ impl Calculator {
                         rows: x.rows,
                         cols: x.cols,
                         elements: lu.elements,
-                        pivots: lu.pivots,
+                        lu: Some(lu.pivots),
                     });
                 }
                 Ok(outcome)
@@ -524,7 +523,7 @@ impl Calculator {
                         rows: x.rows,
                         cols: x.cols,
                         elements: lu.elements,
-                        pivots: lu.pivots,
+                        lu: Some(lu.pivots),
                     }],
                     stack: StackEffect::Unary(Value::Number(det.value)),
                     overflow: det.overflow || lu.overflow,
