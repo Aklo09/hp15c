@@ -84,6 +84,11 @@ jobs:
         run: trunk build --release --locked --public-url "/${{ github.event.repository.name }}/"
       - uses: actions/upload-pages-artifact@v5
         with:
+          # A name for each attempt: a re-run keeps the artifacts of earlier attempts, and
+          # the deploy step fails when it finds two with the same name.
+          name: github-pages-${{ github.run_attempt }}
           path: target/web
       - id: deploy
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
