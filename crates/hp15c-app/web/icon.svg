@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<!-- The app icon: the display showing 15C, above keys with the gold f and the blue g. -->
+<rect width="512" height="512" fill="#1b1b1b"/>
+<rect x="56" y="72" width="400" height="182" rx="18" fill="#a0b096"/>
+<g fill="#1c221a"><rect x="160" y="120" width="12" height="37" rx="4"/><rect x="160" y="169" width="12" height="37" rx="4"/><rect x="232" y="108" width="36" height="12" rx="4"/><rect x="268" y="169" width="12" height="37" rx="4"/><rect x="232" y="206" width="36" height="12" rx="4"/><rect x="220" y="120" width="12" height="37" rx="4"/><rect x="232" y="157" width="36" height="12" rx="4"/><rect x="340" y="108" width="36" height="12" rx="4"/><rect x="340" y="206" width="36" height="12" rx="4"/><rect x="328" y="169" width="12" height="37" rx="4"/><rect x="328" y="120" width="12" height="37" rx="4"/></g>
+<rect x="56" y="286" width="88" height="72" rx="12" fill="#3a3a3a"/><rect x="160" y="286" width="88" height="72" rx="12" fill="#3a3a3a"/><rect x="264" y="286" width="88" height="72" rx="12" fill="#3a3a3a"/><rect x="368" y="286" width="88" height="72" rx="12" fill="#3a3a3a"/><rect x="56" y="378" width="88" height="72" rx="12" fill="#f0bc46"/><rect x="160" y="378" width="88" height="72" rx="12" fill="#508cc8"/><rect x="264" y="378" width="88" height="72" rx="12" fill="#3a3a3a"/><rect x="368" y="378" width="88" height="72" rx="12" fill="#3a3a3a"/>
+</svg>

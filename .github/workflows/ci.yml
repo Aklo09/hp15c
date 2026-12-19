@@ -48,3 +48,42 @@ jobs:
           # Only runs on main save the cache; pull requests restore main's.
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test -p hp15c-core --all-features --locked
+
+  publish:
+    name: publish the web page
+    # Only after every test passed, and only from main.
+    needs: [check, msrv]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    # One at a time; a newer push waits for the running one.
+    concurrency: pages
+    env:
+      TRUNK_VERSION: v0.22.2
+      TRUNK_SHA256: 26fca8a9952e46cd7d8b8b9a2e2c1786c090fc14b8e10b6678ab4d0f9f1a385f
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Install trunk
+        run: |
+          curl -sSfL -o /tmp/trunk.tar.gz "https://github.com/trunk-rs/trunk/releases/download/$TRUNK_VERSION/trunk-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$TRUNK_SHA256  /tmp/trunk.tar.gz" | sha256sum --check
+          tar -xzf /tmp/trunk.tar.gz -C ~/.cargo/bin trunk
+      - name: Build the page
+        working-directory: crates/hp15c-app
+        # The page is at aklo09.github.io/hp15c/, not at the top of that site.
+        run: trunk build --release --locked --public-url "/${{ github.event.repository.name }}/"
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: target/web
+      - id: deploy
+        uses: actions/deploy-pages@v5

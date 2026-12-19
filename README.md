@@ -29,17 +29,17 @@ That covers every function on the keyboard.
 
 **Checked on a real HP-15C:** 105 keystroke checks in five rounds on an original HP-15C settled most of the behaviors the Handbooks leave open. Each is recorded with its result in [docs/measurements.md](docs/measurements.md) and in the files for rounds [3](docs/checks-round3.md), [4](docs/checks-round4.md) and [5](docs/checks-round5.md). [docs/open-issues.md](docs/open-issues.md) lists the known differences, such as the last digit of some results, and the few details that are inferred or could not be checked.
 
-**Next:** a published web page. The app runs on the desktop and in a browser, also on a phone.
-
 The milestone plan is in [docs/plan.md](docs/plan.md).
 
 ## Running the app
+
+Open <https://aklo09.github.io/hp15c/> in a browser, also on a phone, where it can be added to the home screen. Or run the desktop app:
 
 ```sh
 cargo run -p hp15c-app --release
 ```
 
-The same app runs in a browser. Building it needs the `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`) and [trunk](https://trunkrs.dev) (on a Mac: `brew install trunk`):
+To build the web page yourself you need the `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`) and [trunk](https://trunkrs.dev) (on a Mac: `brew install trunk`):
 
 ```sh
 cd crates/hp15c-app
@@ -109,6 +109,8 @@ The `serde` feature makes `Calculator` serializable, so a front end can save and
 The crate is not on crates.io. To use it, add it as a path or git dependency.
 
 ## License
+
+This project is not affiliated with or endorsed by HP. HP-15C is the name of HP's calculator, used here to say what the program emulates.
 
 MIT. See [LICENSE](LICENSE). The app bundles the DejaVu Sans font, under its own licence in `crates/hp15c-app/assets/DejaVu-LICENSE.txt`.
 

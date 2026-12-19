@@ -11,7 +11,7 @@
 | 5. Matrices | Merged into `main` (PR #4) |
 | 6. SOLVE and ∫ | Merged into `main` (PR #18) |
 | 7. Finishing the core library | Steps 1–3 and the hardware checklist merged into `main` (PR #19); step 6 (issues #20–#22) done. Both checklist rounds run and their differences fixed (steps 7 and 8); issue #7 done (step 4); issues #25 and #26 done (step 9). Milestone complete. A third checklist round is run and its differences fixed (step 10) |
-| 8. A prototype front end | Steps 1 (the desktop app), 2 (the same app in a browser) and 3 (layout for small screens) done; step 4 (publishing) not started |
+| 8. A prototype front end | Steps 1 (the desktop app), 2 (the same app in a browser), 3 (layout for small screens) and 4 (publishing) done |
 | 9. SOLVE follows HP's search | Done, and confirmed on a real HP-15C (checks round 5) |
 
 Milestone 7 steps, one at a time because each touches many files:
@@ -69,7 +69,7 @@ Milestone 8 steps, a prototype front end on eframe/egui, so the emulator can be 
 1. **Desktop app:** the crate `crates/hp15c-app`. It shows the display and the 39-key keyboard, clickable and typed, and a side panel with the stack, LASTx, the registers, the flags, the pending instruction and the program listing. The state persists like Continuous Memory, and a menu offers Reset, the digit-separator swap and program text in and out. The core is not changed; a gap in its API becomes a GitHub issue. Done.
 2. **Web build:** the same crate built for `wasm32-unknown-unknown` with trunk. The state is kept in the browser's local storage. CI lints it for the browser. Done (2026-12-19); tried in Chrome on a Mac: typed keys, clicks, touch, a held key, a program with PSE, program text and reloading the page.
 3. **Layout for small screens,** a phone held sideways first: the display and keyboard scale to the space, and the side panel opens on demand (on a wide window it can stay open). Touch must not zoom the page or select text. Done (2026-12-19): the sizes are worked out in `layout.rs`; tried on an iPhone 14 Pro.
-4. **Publishing** on GitHub Pages from `main`, with a home screen icon. Not started; ask before starting.
+4. **Publishing** on GitHub Pages from `main`, with a home screen icon: <https://aklo09.github.io/hp15c/>, published by the `publish` job of CI. Done (2026-12-19).
 
 Milestone 6 steps (Owner's Handbook Sections 13 and 14, pp. 180–204, and Appendices C–E; Advanced Functions Handbook Sections 1 and 2, pp. 10–55, and p. 63):
 1. **1, SOLVE:** the instruction (`f ÷ label`, keycode `42,10,n`, two bytes); running the user's function through the executor, with the stack filled with x before each call; the root search; the results in X, Y, Z and T; Error 8 from the keyboard and the skip in a program; the single-estimate rule; Error 7 for SOLVE inside SOLVE; Error 10 when 5 pool registers are not free; the pending returns it uses; R/S halting and resuming it; complex mode using the real stack only. Tested with the examples of Section 13 and Appendix D, in `tests/handbook_m6.rs`. Done: the search is in `math/solve.rs`, its driving in `exec.rs`.
@@ -157,6 +157,7 @@ crates/hp15c-app/src/         the prototype front end (eframe/egui; Milestone 8)
   window_tests.rs  tests that run the whole app without a window, by tapping what it draws
   fonts.rs      DejaVu Sans (assets/) as a fallback for the label symbols
 crates/hp15c-app/index.html, Trunk.toml   the page for the browser and its build (output in target/web)
+crates/hp15c-app/web/         the icon and the manifest for a phone's home screen
 crates/hp15c-core/tests/
   common/mod.rs        assert_display / assert_stack helpers, and Numbers: registers read as numbers
   handbook_m1.rs, handbook_m2.rs, handbook_m3.rs, handbook_m4.rs,
