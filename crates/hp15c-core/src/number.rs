@@ -246,7 +246,7 @@ impl Real {
     ///
     /// Intermediate results of exact integer algorithms (products, quotients) use this
     /// to round once at the end.
-    pub fn from_wide(negative: bool, magnitude: u128, exp10: i32) -> Arith {
+    pub(crate) fn from_wide(negative: bool, magnitude: u128, exp10: i32) -> Arith {
         normalize(negative, magnitude, exp10)
     }
 
@@ -521,7 +521,7 @@ impl Real {
     /// The sum is formed exactly first, so unlike `a.to_f64() * b.to_f64() + …` it does
     /// not lose digits to cancellation. Used by the complex functions for squared
     /// magnitudes and numerators.
-    pub fn sum_of_products_f64(a: Real, b: Real, c: Real, d: Real) -> f64 {
+    pub(crate) fn sum_of_products_f64(a: Real, b: Real, c: Real, d: Real) -> f64 {
         let (negative, magnitude, exp10) = product_sum(a, b, c, d);
         let value: f64 = format!("{magnitude}e{exp10}").parse().or_invariant(0.0);
         if negative { -value } else { value }
@@ -579,7 +579,7 @@ impl Real {
     /// Returns `None` when the carry would pass `E99`, because the rounded value is not
     /// a number. The display then shows the digits unrounded and RND leaves the value
     /// unchanged.
-    pub fn round_sig(self, sig: u32) -> Option<(u64, i32)> {
+    pub(crate) fn round_sig(self, sig: u32) -> Option<(u64, i32)> {
         if self.is_zero() {
             return Some((0, 0));
         }
@@ -606,7 +606,7 @@ impl Real {
     /// `round(|x| × 10^decimals)`, half away from zero.
     ///
     /// Returns `None` when the integer would not fit in 128 bits (a very large value).
-    pub fn round_to_decimals(self, decimals: u32) -> Option<u128> {
+    pub(crate) fn round_to_decimals(self, decimals: u32) -> Option<u128> {
         let shift = i32::from(self.exponent) - 9 + to_i32(decimals);
         let m = u128::from(self.mantissa);
         if shift >= 0 {

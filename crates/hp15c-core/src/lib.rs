@@ -1516,7 +1516,7 @@ impl Calculator {
                 let (y, x) = (self.stack.number_y()?, self.stack.number_x()?);
                 if let Some((y, x)) = self.complex_pair() {
                     let result = math::complex::arith(a, y, x)?;
-                    let z = self.checked_complex(result);
+                    let z = self.checked(result);
                     self.stack.complex_binary_result(z.re, z.im);
                 } else {
                     let result = self.arith(a, y, x)?;
@@ -1731,7 +1731,7 @@ impl Calculator {
                 if let Some((_, x)) = self.complex_pair()
                     && let Some(result) = math::complex::monadic(f, x)
                 {
-                    let z = self.checked_complex(result?);
+                    let z = self.checked(result?);
                     self.stack.complex_unary_result(z.re, z.im);
                 } else {
                     let result = math::monadic(f, real_x, self.angle, self.notation)?;
@@ -1744,7 +1744,7 @@ impl Calculator {
                 if let Some((y, x)) = self.complex_pair()
                     && let Some(result) = math::complex::dyadic(f, y, x)
                 {
-                    let z = self.checked_complex(result?);
+                    let z = self.checked(result?);
                     self.stack.complex_binary_result(z.re, z.im);
                 } else {
                     let result = math::dyadic(f, real_y, real_x)?;
@@ -1767,25 +1767,25 @@ impl Calculator {
             Op::ToPolar if self.flags.complex() => {
                 let z = math::complex::Complex::new(self.stack.number_x()?, self.imaginary_x());
                 let result = math::complex::to_polar(z, self.angle)?;
-                let z = self.checked_complex(result);
+                let z = self.checked(result);
                 self.stack.complex_unary_result(z.re, z.im);
             }
             Op::ToRect if self.flags.complex() => {
                 let z = math::complex::Complex::new(self.stack.number_x()?, self.imaginary_x());
                 let result = math::complex::to_rect(z, self.angle)?;
-                let z = self.checked_complex(result);
+                let z = self.checked(result);
                 self.stack.complex_unary_result(z.re, z.im);
             }
             Op::ToPolar => {
                 let (x, y) = (self.stack.number_x()?, self.stack.number_y()?);
-                let (r, theta) = math::conv::to_polar(x, y, self.angle)?;
-                let (r, theta) = (self.checked(r), self.checked(theta));
+                let polar = math::conv::to_polar(x, y, self.angle)?;
+                let (r, theta) = self.checked(polar);
                 self.stack.pair_result(r, theta);
             }
             Op::ToRect => {
                 let (r, theta) = (self.stack.number_x()?, self.stack.number_y()?);
-                let (x, y) = math::conv::to_rect(r, theta, self.angle)?;
-                let (x, y) = (self.checked(x), self.checked(y));
+                let rect = math::conv::to_rect(r, theta, self.angle)?;
+                let (x, y) = self.checked(rect);
                 self.stack.pair_result(x, y);
             }
             Op::Pi => self.stack.push(math::sci::pi()),
@@ -2213,10 +2213,9 @@ impl Calculator {
                 } else {
                     sums.remove(x, y)
                 };
-                self.flags
-                    .set_overflow(self.flags.overflow() || out.overflow);
-                self.memory.set_statistics(out.value.to_array())?;
-                self.stack.sigma_result(out.value.n);
+                let sums = self.checked(out);
+                self.memory.set_statistics(sums.to_array())?;
+                self.stack.sigma_result(sums.n);
             }
             StatFn::Clear => {}
             StatFn::Mean | StatFn::StdDev | StatFn::LinearRegression => {
@@ -2225,10 +2224,8 @@ impl Calculator {
                     StatFn::StdDev => sums.std_dev()?,
                     _ => sums.regression()?,
                 };
-                self.flags
-                    .set_overflow(self.flags.overflow() || out.overflow);
                 // The first value of the pair ends in X, the second in Y.
-                let (first, second) = out.value;
+                let (first, second) = self.checked(out);
                 self.stack.push(second);
                 self.stack.push(first);
             }
@@ -2239,9 +2236,7 @@ impl Calculator {
             }
             StatFn::Estimate => {
                 let out = sums.estimate(self.stack.number_x()?)?;
-                self.flags
-                    .set_overflow(self.flags.overflow() || out.overflow);
-                let (yhat, r) = out.value;
+                let (yhat, r) = self.checked(out);
                 self.stack.estimate_result(yhat, r);
             }
         }
@@ -2305,15 +2300,7 @@ impl Calculator {
     }
 
     /// Returns the value of `result`, setting flag 9 if it overflowed.
-    fn checked_complex(&mut self, result: Arith<math::complex::Complex>) -> math::complex::Complex {
-        if result.overflow {
-            self.flags.set_overflow(true);
-        }
-        result.value
-    }
-
-    /// Returns the value of `result`, setting flag 9 if it overflowed.
-    fn checked(&mut self, result: Arith) -> Real {
+    fn checked<T>(&mut self, result: Arith<T>) -> T {
         if result.overflow {
             self.flags.set_overflow(true);
         }
@@ -2343,10 +2330,7 @@ impl Calculator {
             ArithOp::Mul => a.times(b),
             ArithOp::Div => a.divided_by(b)?,
         };
-        if result.overflow {
-            self.flags.set_overflow(true);
-        }
-        Ok(result.value)
+        Ok(self.checked(result))
     }
 }
 

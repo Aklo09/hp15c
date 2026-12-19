@@ -91,6 +91,14 @@ fn pair(re: Arith, im: Arith) -> Arith<Complex> {
     }
 }
 
+/// A rounded pair as the real and imaginary parts of a complex number.
+fn from_pair(p: Arith<(Real, Real)>) -> Arith<Complex> {
+    Arith {
+        value: Complex::new(p.value.0, p.value.1),
+        overflow: p.overflow,
+    }
+}
+
 /// Rounds two `f64` components to 10 digits each.
 ///
 /// # Errors
@@ -905,8 +913,7 @@ pub fn dyadic(f: DyadicFn, y: Complex, x: Complex) -> Option<ComplexResult> {
 ///
 /// Never fails for valid values; the `Result` keeps the signature uniform.
 pub fn to_polar(z: Complex, mode: AngleMode) -> ComplexResult {
-    let (r, theta) = conv::to_polar(z.re, z.im, mode)?;
-    Ok(pair(r, theta))
+    conv::to_polar(z.re, z.im, mode).map(from_pair)
 }
 
 /// `→R` in Complex mode: replaces `r + iθ`, with θ in `mode` units, by `r cos θ + i r sin θ`.
@@ -918,8 +925,7 @@ pub fn to_polar(z: Complex, mode: AngleMode) -> ComplexResult {
 ///
 /// Never fails for valid values; the `Result` keeps the signature uniform.
 pub fn to_rect(z: Complex, mode: AngleMode) -> ComplexResult {
-    let (a, b) = conv::to_rect(z.re, z.im, mode)?;
-    Ok(pair(a, b))
+    conv::to_rect(z.re, z.im, mode).map(from_pair)
 }
 
 #[cfg(test)]

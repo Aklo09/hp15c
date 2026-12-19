@@ -10,6 +10,14 @@ use crate::op::AngleMode;
 /// integers. Smaller values go through a single `Real` multiplication or division.
 const EXACT_DECIMALS: i32 = 20;
 
+/// Two rounded results as a pair, keeping the overflow of either.
+fn pair(a: Arith, b: Arith) -> Arith<(Real, Real)> {
+    Arith {
+        value: (a.value, b.value),
+        overflow: a.overflow || b.overflow,
+    }
+}
+
 /// Converts rectangular `(x, y)` to polar `(r, θ)`, with θ in `mode` units.
 ///
 /// θ lies in (−180°, 180°].
@@ -17,11 +25,11 @@ const EXACT_DECIMALS: i32 = 20;
 /// # Errors
 ///
 /// Never fails for valid values; the `Result` keeps the signature uniform.
-pub fn to_polar(x: Real, y: Real, mode: AngleMode) -> Result<(Arith, Arith), Error> {
+pub fn to_polar(x: Real, y: Real, mode: AngleMode) -> Result<Arith<(Real, Real)>, Error> {
     let (xf, yf) = (x.to_f64(), y.to_f64());
     let r = Real::from_f64(xf.hypot(yf))?;
     let theta = from_radians(yf.atan2(xf), mode)?;
-    Ok((r, theta))
+    Ok(pair(r, theta))
 }
 
 /// Converts polar `(r, θ)`, with θ in `mode` units, to rectangular `(x, y)`.
@@ -31,10 +39,10 @@ pub fn to_polar(x: Real, y: Real, mode: AngleMode) -> Result<(Arith, Arith), Err
 /// # Errors
 ///
 /// Never fails for valid values; the `Result` keeps the signature uniform.
-pub fn to_rect(r: Real, theta: Real, mode: AngleMode) -> Result<(Arith, Arith), Error> {
+pub fn to_rect(r: Real, theta: Real, mode: AngleMode) -> Result<Arith<(Real, Real)>, Error> {
     let (s, c) = sin_cos(theta, mode);
     let rf = r.to_f64();
-    Ok((Real::from_f64(rf * c)?, Real::from_f64(rf * s)?))
+    Ok(pair(Real::from_f64(rf * c)?, Real::from_f64(rf * s)?))
 }
 
 /// Splits `|x|` into `(decimals, whole, fraction)` with
@@ -237,12 +245,18 @@ mod tests {
     #[test]
     fn polar_and_rectangular() {
         let deg = AngleMode::Deg;
-        let (rad, theta) = to_polar(r(false, 3, 0), r(false, 4, 0), deg).unwrap();
-        assert_eq!(rad.value, r(false, 5, 0));
-        assert_eq!(theta.value.to_string(), "5.313010235E1");
-        let (x, y) = to_rect(r(false, 1, 0), r(false, 90, 0), deg).unwrap();
-        assert_eq!((x.value, y.value), (Real::ZERO, r(false, 1, 0)));
-        let (rad, theta) = to_polar(r(true, 1, 0), Real::ZERO, deg).unwrap();
-        assert_eq!((rad.value, theta.value), (r(false, 1, 0), r(false, 180, 0)));
+        let (rad, theta) = to_polar(r(false, 3, 0), r(false, 4, 0), deg).unwrap().value;
+        assert_eq!(rad, r(false, 5, 0));
+        assert_eq!(theta.to_string(), "5.313010235E1");
+        let rect = to_rect(r(false, 1, 0), r(false, 90, 0), deg).unwrap();
+        assert_eq!(rect.value, (Real::ZERO, r(false, 1, 0)));
+        assert!(!rect.overflow);
+        let polar = to_polar(r(true, 1, 0), Real::ZERO, deg).unwrap();
+        assert_eq!(polar.value, (r(false, 1, 0), r(false, 180, 0)));
+        // √2 × 9E99 is past the largest number: r clamps and the pair reports it.
+        let big = r(false, 9, 99);
+        let polar = to_polar(big, big, deg).unwrap();
+        assert!(polar.overflow);
+        assert_eq!(polar.value, (r(false, 9_999_999_999, 90), r(false, 45, 0)));
     }
 }

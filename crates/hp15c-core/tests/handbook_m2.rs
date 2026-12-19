@@ -205,6 +205,12 @@ fn polar_and_rectangular_conversions() {
     calc.press_keys("7 ENTER 4 ENTER 3 g 1").unwrap();
     assert_stack(&calc, [5.0, 53.13010235, 7.0, 0.0]);
     assert_eq!(calc.last_x().to_f64(), 3.0);
+    // An r past the largest number is clamped and blinks: √2 × 9E99 at 45°.
+    let mut calc = Calculator::new();
+    calc.press_keys("9 EEX 9 9 ENTER g 1").unwrap();
+    assert_eq!(calc.x().to_string(), "9.999999999E99");
+    assert_eq!(calc.y().to_f64(), 45.0);
+    assert!(calc.display().blinking);
     // →R: θ = 30° in Y, r = 2 in X gives x = 2 cos 30° and y = 2 sin 30° = 1.
     let mut calc = Calculator::new();
     calc.press_keys("7 ENTER 3 0 ENTER 2 f 1").unwrap();
