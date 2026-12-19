@@ -730,36 +730,33 @@ mod tests {
             "009-    40"
         );
         // Measured on an original HP-15C (2026-12-09): checks 18, 20, 22 and 6b.
-        let label = |l: Option<Label>| l.map(Op::Label);
-        assert_eq!(
-            program_line_text(1, label(Label::letter(0))),
-            "001-42,21,11"
-        );
+        let label = |l: Label| Some(Op::Label(l));
+        assert_eq!(program_line_text(1, label(Label::A)), "001-42,21,11");
         assert_eq!(program_line_text(2, Some(Op::Rtn)), "002- 43 32");
         assert_eq!(
-            program_line_text(1, label(Label::dotted(2))),
+            program_line_text(1, label(Label::dotted(Digit::D2))),
             "001-42,21, .2"
         );
         // Check 40 in docs/checks-round3.md, measured on an original HP-15C (2026-12-12):
         // in a two-field line the point sits on the blank cell joining the fields.
         assert_eq!(
-            program_line_text(1, Some(Op::Sto(RegArg::Direct(Reg::dotted(3).unwrap())))),
+            program_line_text(1, Some(Op::Sto(RegArg::Direct(Reg::dotted(Digit::D3))))),
             "001-  44 .3"
         );
         // A one-digit last field is not padded: one blank joins the fields and the line is
         // right-aligned. Measured on the HP-15C ROM in a simulator (2026-12-14); the real
         // calculator reading `001- 42  1` (check 71, step 2, in `docs/checks-round4.md`)
         // was a miscount.
-        let sto = |n| Some(Op::Sto(RegArg::Direct(Reg::numbered(n).unwrap())));
-        assert_eq!(program_line_text(1, sto(1)), "001-  44 1");
-        assert_eq!(program_line_text(1, sto(0)), "001-  44 0");
+        let sto = |n: Digit| Some(Op::Sto(RegArg::Direct(Reg::numbered(n))));
+        assert_eq!(program_line_text(1, sto(Digit::D1)), "001-  44 1");
+        assert_eq!(program_line_text(1, sto(Digit::D0)), "001-  44 0");
         assert_eq!(
-            program_line_text(1, Some(Op::Gto(Target::Label(Label::numbered(3).unwrap())))),
+            program_line_text(1, Some(Op::Gto(Target::Label(Label::numbered(Digit::D3))))),
             "001-  22 3"
         );
         // Not measured: the same rule for the other two-field `.n` lines.
         assert_eq!(
-            program_line_text(1, Some(Op::Rcl(RegArg::Direct(Reg::dotted(1).unwrap())))),
+            program_line_text(1, Some(Op::Rcl(RegArg::Direct(Reg::dotted(Digit::D1))))),
             "001-  45 .1"
         );
     }

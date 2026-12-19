@@ -5,10 +5,10 @@ use std::fmt;
 
 /// A decimal digit, 0 to 9.
 ///
-/// Digit keys, FIX/SCI/ENG digit counts and flag numbers all hold one. The range is
-/// checked when a `Digit` is made, so code that receives one never checks it again, and
-/// a saved state that holds a larger number is rejected on load. The saved form is the
-/// plain number.
+/// Digit keys, FIX/SCI/ENG digit counts, flag numbers and the `n` of a register, a label
+/// or `MATRIX n` are all digits. The range is checked when a `Digit` is made, so code
+/// that receives one never checks it again, and a saved state that holds a larger number
+/// is rejected on load. The saved form is the plain number.
 ///
 /// ```
 /// use hp15c_core::Digit;

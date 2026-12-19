@@ -15,7 +15,8 @@ mod common;
 
 use common::{assert_display, assert_stack, key_in_program, reg, run_to_stop};
 use hp15c_core::{
-    Calculator, ElementArg, Error, MatrixName, Op, ProgramTextErrorKind, Real, Reg, RunState, Value,
+    Calculator, Digit, ElementArg, Error, MatrixName, Op, ProgramTextErrorKind, Real, Reg,
+    RunState, Value,
 };
 
 const A: Value = Value::Matrix(MatrixName::A);
@@ -173,7 +174,7 @@ fn number_accessors_with_a_descriptor() {
     assert_eq!(calc.x_value(), A);
     assert_eq!(calc.x().to_f64(), 0.0);
     assert_eq!(calc.y().to_f64(), 3.0);
-    let r4 = Reg::numbered(4).unwrap();
+    let r4 = Reg::numbered(Digit::D4);
     assert_eq!(calc.register_value(r4), Ok(A));
     assert_eq!(calc.register(r4), Err(Error::ImproperMatrixOperation));
     assert_eq!(calc.register_value_by_number(4), Ok(A));
@@ -181,7 +182,7 @@ fn number_accessors_with_a_descriptor() {
         calc.register_by_number(4),
         Err(Error::ImproperMatrixOperation)
     );
-    let r5 = Reg::numbered(5).unwrap();
+    let r5 = Reg::numbered(Digit::D5);
     assert_eq!(calc.register(r5).unwrap().to_f64(), 0.0);
     assert_eq!(calc.register_value(r5), Ok(num(0.0)));
     assert_eq!(calc.index_value(), num(0.0));
@@ -327,7 +328,7 @@ fn matrix_0_and_matrix_1() {
     assert_eq!(common::reg(&calc, 2, false), 9.0);
     // It replaces a descriptor in R0 too.
     calc.press_keys("RCL CHS sqrt STO 0 f CHS 1").unwrap();
-    assert_eq!(calc.register_value(Reg::numbered(0).unwrap()), Ok(num(1.0)));
+    assert_eq!(calc.register_value(Reg::numbered(Digit::D0)), Ok(num(1.0)));
 }
 
 /// Copying A into B, p. 150, and storing a number in every element, p. 147.
@@ -447,8 +448,8 @@ fn descriptors_move_through_the_stack_and_registers() {
     // STO and RCL with data registers and I.
     calc.press_keys("RCL CHS ex STO 3 STO TAN STO . 2 RCL CHS yx")
         .unwrap();
-    assert_eq!(calc.register_value(Reg::numbered(3).unwrap()), Ok(B));
-    assert_eq!(calc.register_value(Reg::dotted(2).unwrap()), Ok(B));
+    assert_eq!(calc.register_value(Reg::numbered(Digit::D3)), Ok(B));
+    assert_eq!(calc.register_value(Reg::dotted(Digit::D2)), Ok(B));
     assert_eq!(calc.index_value(), B);
     calc.press_keys("RCL 3").unwrap();
     assert_eq!(calc.x_value(), B);
@@ -459,12 +460,12 @@ fn descriptors_move_through_the_stack_and_registers() {
     // x<> exchanges a descriptor and a number.
     calc.press_keys("9 f 4 3").unwrap();
     assert_eq!(calc.x_value(), B);
-    assert_eq!(calc.register_value(Reg::numbered(3).unwrap()), Ok(num(9.0)));
+    assert_eq!(calc.register_value(Reg::numbered(Digit::D3)), Ok(num(9.0)));
     // CLEAR REG sets descriptors in registers and in I to the number 0.
     calc.press_keys("STO 4").unwrap();
-    assert_eq!(calc.register_value(Reg::numbered(4).unwrap()), Ok(B));
+    assert_eq!(calc.register_value(Reg::numbered(Digit::D4)), Ok(B));
     calc.press_keys("f x<>y").unwrap();
-    assert_eq!(calc.register_value(Reg::numbered(4).unwrap()), Ok(num(0.0)));
+    assert_eq!(calc.register_value(Reg::numbered(Digit::D4)), Ok(num(0.0)));
     assert_eq!(calc.index_value(), num(0.0));
 }
 
@@ -723,7 +724,7 @@ fn functions_with_a_descriptor_are_error_1() {
     }
     // CLEAR Σ uses no register as a number, so it works and clears R3.
     calc.press_keys("f GSB").unwrap();
-    assert_eq!(calc.register_value(Reg::numbered(3).unwrap()), Ok(num(0.0)));
+    assert_eq!(calc.register_value(Reg::numbered(Digit::D3)), Ok(num(0.0)));
     assert_eq!(calc.x_value(), num(0.0));
 }
 
@@ -1126,7 +1127,7 @@ fn serde_round_trip_and_checks() {
     let back: Calculator = serde_json::from_value(state.clone()).unwrap();
     assert_eq!(back.x_value(), A);
     assert_eq!(back.index_value(), B);
-    assert_eq!(back.register_value(Reg::numbered(4).unwrap()), Ok(B));
+    assert_eq!(back.register_value(Reg::numbered(Digit::D4)), Ok(B));
     assert_eq!(back.result_matrix(), MatrixName::C);
     assert_eq!(back.matrix(MatrixName::A).elements(), [Real::from(5_u8); 6]);
     assert_eq!(back.display().text, "A     2  3");

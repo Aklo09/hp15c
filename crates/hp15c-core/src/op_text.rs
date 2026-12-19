@@ -23,12 +23,12 @@ impl fmt::Display for Op {
     /// how the instruction is keyed in; [`Op::keys`] does.
     ///
     /// ```
-    /// use hp15c_core::{ArithOp, Label, MonadicFn, Op, Reg, RegArg};
+    /// use hp15c_core::{ArithOp, Digit, Label, MonadicFn, Op, Reg, RegArg};
     ///
-    /// let lbl = Op::Label(Label::dotted(2).unwrap());
+    /// let lbl = Op::Label(Label::dotted(Digit::D2));
     /// assert_eq!(lbl.to_string(), "LBL .2");
     ///
-    /// let sto_plus = Op::StoArith(ArithOp::Add, RegArg::Direct(Reg::numbered(1).unwrap()));
+    /// let sto_plus = Op::StoArith(ArithOp::Add, RegArg::Direct(Reg::numbered(Digit::D1)));
     /// assert_eq!(sto_plus.to_string(), "STO + 1");
     ///
     /// assert_eq!(Op::Monadic(MonadicFn::Square).to_string(), "x²");
@@ -305,10 +305,10 @@ impl fmt::Display for Test {
     /// assert_eq!(Test::XGtZero.to_string(), "TEST 1");
     /// ```
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Test::XLeY => f.pad("x≤y"),
-            Test::XEqZero => f.pad("x=0"),
-            other => f.pad(&format!("TEST {}", test_digit(*other))),
+        match test_digit(*self) {
+            Some(d) => f.pad(&format!("TEST {d}")),
+            None if *self == Test::XLeY => f.pad("x≤y"),
+            None => f.pad("x=0"),
         }
     }
 }
@@ -317,11 +317,11 @@ impl fmt::Display for Label {
     /// Writes the label as keyed: `0` to `9`, `.0` to `.9`, or `A` to `E`.
     ///
     /// ```
-    /// use hp15c_core::Label;
+    /// use hp15c_core::{Digit, Label};
     ///
-    /// assert_eq!(Label::numbered(4).unwrap().to_string(), "4");
-    /// assert_eq!(Label::dotted(2).unwrap().to_string(), ".2");
-    /// assert_eq!(Label::letter(1).unwrap().to_string(), "B");
+    /// assert_eq!(Label::numbered(Digit::D4).to_string(), "4");
+    /// assert_eq!(Label::dotted(Digit::D2).to_string(), ".2");
+    /// assert_eq!(Label::B.to_string(), "B");
     /// ```
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.index() {
@@ -342,9 +342,9 @@ impl fmt::Display for Target {
     /// Writes the operand of `GTO` and `GSB`: the label as keyed, or `I`.
     ///
     /// ```
-    /// use hp15c_core::{Label, Target};
+    /// use hp15c_core::{Digit, Label, Target};
     ///
-    /// assert_eq!(Target::Label(Label::dotted(2).unwrap()).to_string(), ".2");
+    /// assert_eq!(Target::Label(Label::dotted(Digit::D2)).to_string(), ".2");
     /// assert_eq!(Target::Indirect.to_string(), "I");
     /// ```
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -361,10 +361,10 @@ impl fmt::Display for RegArg {
     /// `Display` writes `R3` instead.
     ///
     /// ```
-    /// use hp15c_core::{MatrixName, Reg, RegArg};
+    /// use hp15c_core::{Digit, MatrixName, Reg, RegArg};
     ///
-    /// assert_eq!(RegArg::Direct(Reg::numbered(3).unwrap()).to_string(), "3");
-    /// assert_eq!(RegArg::Direct(Reg::dotted(3).unwrap()).to_string(), ".3");
+    /// assert_eq!(RegArg::Direct(Reg::numbered(Digit::D3)).to_string(), "3");
+    /// assert_eq!(RegArg::Direct(Reg::dotted(Digit::D3)).to_string(), ".3");
     /// assert_eq!(RegArg::Direct(Reg::I).to_string(), "I");
     /// assert_eq!(RegArg::Indirect.to_string(), "(i)");
     /// assert_eq!(RegArg::Matrix(MatrixName::A).to_string(), "A");
@@ -432,9 +432,9 @@ impl Op {
     /// Feeding the keys to the calculator gives back exactly this instruction.
     ///
     /// ```
-    /// use hp15c_core::{Key, Label, MonadicFn, Op};
+    /// use hp15c_core::{Digit, Key, Label, MonadicFn, Op};
     ///
-    /// let lbl = Op::Label(Label::dotted(2).unwrap());
+    /// let lbl = Op::Label(Label::dotted(Digit::D2));
     /// assert_eq!(lbl.keys(), [Key::F, Key::Sst, Key::Dot, Key::D2]);
     /// assert_eq!(Op::Monadic(MonadicFn::Square).keys(), [Key::G, Key::Sqrt]);
     /// ```
@@ -458,9 +458,9 @@ impl Op {
     /// prints as `∫ˣᵧ`.
     ///
     /// ```
-    /// use hp15c_core::{Label, MatrixName, MonadicFn, Op};
+    /// use hp15c_core::{Digit, Label, MatrixName, MonadicFn, Op};
     ///
-    /// let lbl = Op::Label(Label::dotted(2).unwrap());
+    /// let lbl = Op::Label(Label::dotted(Digit::D2));
     /// assert_eq!(lbl.key_labels(), ["f", "LBL", ".", "2"]);
     /// assert_eq!(Op::Monadic(MonadicFn::Square).key_labels(), ["g", "x²"]);
     /// assert_eq!(
@@ -552,8 +552,8 @@ impl Steps {
     }
 
     /// A digit key, read as its digit.
-    fn digit(mut self, n: u8) -> Steps {
-        let key = Key::from_digit(Digit::try_from(n).or_invariant(Digit::D0));
+    fn digit(mut self, n: Digit) -> Steps {
+        let key = Key::from_digit(n);
         self.0.push((key, primary(key)));
         self
     }
@@ -574,7 +574,7 @@ impl Steps {
     }
 
     /// The `n` of `.n`: the point, then the digit.
-    fn dotted(self, n: u8) -> Steps {
+    fn dotted(self, n: Digit) -> Steps {
         self.key(Key::Dot).digit(n)
     }
 
@@ -598,8 +598,8 @@ impl Steps {
 
     fn label(self, label: Label) -> Steps {
         match label.index() {
-            n @ 0..=9 => self.digit(n),
-            n @ 10..=19 => self.dotted(n - 10),
+            n @ 0..=9 => self.digit(Digit::new(n).or_invariant(Digit::D0)),
+            n @ 10..=19 => self.dotted(Digit::new(n - 10).or_invariant(Digit::D0)),
             n => self.letter(usize::from(n - 20)),
         }
     }
@@ -613,7 +613,7 @@ impl Steps {
 
     fn flag(self, flag: FlagArg) -> Steps {
         match flag {
-            FlagArg::Number(n) => self.digit(n.get()),
+            FlagArg::Number(n) => self.digit(n),
             FlagArg::Indirect => self.named(Key::Tan, "I"),
         }
     }
@@ -633,7 +633,7 @@ fn arith_key(a: ArithOp) -> Key {
 fn steps(op: Op) -> Vec<Step> {
     let s = Steps::new();
     let s = match op {
-        Op::Digit(d) => s.digit(d.get()),
+        Op::Digit(d) => s.digit(d),
         Op::DecimalPoint => s.key(Key::Dot),
         Op::Eex => s.key(Key::Eex),
         Op::Chs => s.key(Key::Chs),
@@ -675,9 +675,9 @@ fn steps(op: Op) -> Vec<Step> {
         Op::Stat(StatFn::Recall) => s.key(Key::Rcl).key(Key::SigmaPlus),
         Op::ClearReg => s.gold(Key::SwapXY),
         Op::ClearPrefix => s.gold(Key::Backspace),
-        Op::Fix(n) => s.gold(Key::D7).digit(n.get()),
-        Op::Sci(n) => s.gold(Key::D8).digit(n.get()),
-        Op::Eng(n) => s.gold(Key::D9).digit(n.get()),
+        Op::Fix(n) => s.gold(Key::D7).digit(n),
+        Op::Sci(n) => s.gold(Key::D8).digit(n),
+        Op::Eng(n) => s.gold(Key::D9).digit(n),
         Op::IndirectFormat(kind) => {
             let key = match kind {
                 FormatKind::Fix => Key::D7,
@@ -697,9 +697,11 @@ fn steps(op: Op) -> Vec<Step> {
         Op::Rtn => s.blue(Key::Gsb),
         Op::RunStop => s.key(Key::RunStop),
         Op::Pause => s.gold(Key::RunStop),
-        Op::Test(Test::XLeY) => s.blue(Key::Divide),
-        Op::Test(Test::XEqZero) => s.blue(Key::Multiply),
-        Op::Test(t) => s.blue(Key::Subtract).digit(test_digit(t)),
+        Op::Test(t) => match test_digit(t) {
+            Some(d) => s.blue(Key::Subtract).digit(d),
+            None if t == Test::XLeY => s.blue(Key::Divide),
+            None => s.blue(Key::Multiply),
+        },
         Op::SetFlag(f) => s.blue(Key::D4).flag(f),
         Op::ClearFlag(f) => s.blue(Key::D5).flag(f),
         Op::TestFlag(f) => s.blue(Key::D6).flag(f),
@@ -722,8 +724,10 @@ fn steps(op: Op) -> Vec<Step> {
         Op::RclResult => s.key(Key::Rcl).named(Key::Eex, "RESULT"),
         Op::Matrix(f) => s.gold(Key::Chs).digit(MatrixFn::digit(f)),
         Op::GotoLine(n) => {
-            let n = n % 1000;
-            let digit = |place: u16| u8::try_from(n / place % 10).unwrap_or_default();
+            let digit = |place: u16| {
+                let d = u8::try_from(n / place % 10).ok().and_then(Digit::new);
+                d.or_invariant(Digit::D0)
+            };
             s.key(Key::Gto)
                 .key(Key::Chs)
                 .digit(digit(100))
@@ -777,21 +781,22 @@ fn monadic_steps(s: Steps, f: MonadicFn) -> Steps {
     }
 }
 
-/// The digit after `g TEST` that selects a test.
-fn test_digit(t: Test) -> u8 {
-    match t {
-        Test::XNeZero => 0,
-        Test::XGtZero => 1,
-        Test::XLtZero => 2,
-        Test::XGeZero => 3,
-        Test::XLeZero => 4,
-        Test::XEqY => 5,
-        Test::XNeY => 6,
-        Test::XGtY => 7,
-        Test::XLtY => 8,
-        Test::XGeY => 9,
-        Test::XLeY | Test::XEqZero => 0,
-    }
+/// The digit after `g TEST` that selects a test, or `None` for `x≤y` and `x=0`, which
+/// have their own keys.
+fn test_digit(t: Test) -> Option<Digit> {
+    Some(match t {
+        Test::XNeZero => Digit::D0,
+        Test::XGtZero => Digit::D1,
+        Test::XLtZero => Digit::D2,
+        Test::XGeZero => Digit::D3,
+        Test::XLeZero => Digit::D4,
+        Test::XEqY => Digit::D5,
+        Test::XNeY => Digit::D6,
+        Test::XGtY => Digit::D7,
+        Test::XLtY => Digit::D8,
+        Test::XGeY => Digit::D9,
+        Test::XLeY | Test::XEqZero => return None,
+    })
 }
 
 #[cfg(test)]
@@ -841,11 +846,11 @@ mod tests {
             labels.join(" "),
             "0 1 2 3 4 5 6 7 8 9 .0 .1 .2 .3 .4 .5 .6 .7 .8 .9 A B C D E"
         );
-        assert_eq!(Target::Label(Label::dotted(7).unwrap()).to_string(), ".7");
+        assert_eq!(Target::Label(Label::dotted(Digit::D7)).to_string(), ".7");
         assert_eq!(Target::Indirect.to_string(), "I");
         let reg = |r: Reg| RegArg::Direct(r).to_string();
-        assert_eq!(reg(Reg::numbered(3).unwrap()), "3");
-        assert_eq!(reg(Reg::dotted(3).unwrap()), ".3");
+        assert_eq!(reg(Reg::numbered(Digit::D3)), "3");
+        assert_eq!(reg(Reg::dotted(Digit::D3)), ".3");
         assert_eq!(reg(Reg::I), "I");
         assert_eq!(RegArg::Indirect.to_string(), "(i)");
         assert_eq!(RegArg::Matrix(MatrixName::A).to_string(), "A");
@@ -900,11 +905,11 @@ mod tests {
         assert_eq!(format!("[{:^7}]", DyadicFn::Power), "[  yˣ   ]");
         assert_eq!(format!("[{:6}]", MonadicFn::Ln), "[LN    ]");
         assert_eq!(format!("[{:>8}]", Test::XGeZero), "[  TEST 3]");
-        assert_eq!(format!("[{:>3}]", Label::dotted(1).unwrap()), "[ .1]");
+        assert_eq!(format!("[{:>3}]", Label::dotted(Digit::D1)), "[ .1]");
         assert_eq!(format!("[{:>3}]", Target::Indirect), "[  I]");
         assert_eq!(format!("[{:>4}]", RegArg::Indirect), "[ (i)]");
         assert_eq!(
-            format!("[{:>3}]", RegArg::Direct(Reg::dotted(3).unwrap())),
+            format!("[{:>3}]", RegArg::Direct(Reg::dotted(Digit::D3))),
             "[ .3]"
         );
         assert_eq!(format!("[{:>3}]", RegArg::Matrix(MatrixName::B)), "[  B]");
@@ -1118,11 +1123,11 @@ mod tests {
     }
 
     fn r(n: u8) -> RegArg {
-        RegArg::Direct(Reg::numbered(n).unwrap())
+        RegArg::Direct(Reg::numbered(Digit::new(n).unwrap()))
     }
 
     fn rd(n: u8) -> RegArg {
-        RegArg::Direct(Reg::dotted(n).unwrap())
+        RegArg::Direct(Reg::dotted(Digit::new(n).unwrap()))
     }
 
     fn ri() -> RegArg {
@@ -1130,19 +1135,19 @@ mod tests {
     }
 
     fn lbl(n: u8) -> Label {
-        Label::numbered(n).unwrap()
+        Label::numbered(Digit::new(n).unwrap())
     }
 
     fn lbld(n: u8) -> Label {
-        Label::dotted(n).unwrap()
+        Label::dotted(Digit::new(n).unwrap())
     }
 
     fn lbla(n: u8) -> Label {
-        Label::letter(n).unwrap()
+        Label::from_index(20 + n).unwrap()
     }
 
     fn flag(n: u8) -> FlagArg {
-        FlagArg::number(n).unwrap()
+        FlagArg::Number(Digit::new(n).unwrap())
     }
 
     fn d(n: u8) -> Digit {

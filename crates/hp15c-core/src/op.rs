@@ -169,9 +169,9 @@ pub enum MatrixFn {
 }
 
 impl MatrixFn {
-    /// The function selected by the digit of `MATRIX n`, or `None` above 9.
-    pub fn from_digit(n: u8) -> Option<MatrixFn> {
-        Some(match n {
+    /// The function selected by the digit of `MATRIX n`.
+    pub const fn from_digit(d: Digit) -> MatrixFn {
+        match d.get() {
             0 => MatrixFn::ClearAll,
             1 => MatrixFn::ResetIndices,
             2 => MatrixFn::PartitionedToTilde,
@@ -181,24 +181,24 @@ impl MatrixFn {
             6 => MatrixFn::Residual,
             7 => MatrixFn::RowNorm,
             8 => MatrixFn::FrobeniusNorm,
-            9 => MatrixFn::Determinant,
-            _ => return None,
-        })
+            // A `Digit` is at most 9.
+            _ => MatrixFn::Determinant,
+        }
     }
 
     /// The digit `n` of `MATRIX n`.
-    pub fn digit(self) -> u8 {
+    pub const fn digit(self) -> Digit {
         match self {
-            MatrixFn::ClearAll => 0,
-            MatrixFn::ResetIndices => 1,
-            MatrixFn::PartitionedToTilde => 2,
-            MatrixFn::TildeToPartitioned => 3,
-            MatrixFn::Transpose => 4,
-            MatrixFn::TransposeMultiply => 5,
-            MatrixFn::Residual => 6,
-            MatrixFn::RowNorm => 7,
-            MatrixFn::FrobeniusNorm => 8,
-            MatrixFn::Determinant => 9,
+            MatrixFn::ClearAll => Digit::D0,
+            MatrixFn::ResetIndices => Digit::D1,
+            MatrixFn::PartitionedToTilde => Digit::D2,
+            MatrixFn::TildeToPartitioned => Digit::D3,
+            MatrixFn::Transpose => Digit::D4,
+            MatrixFn::TransposeMultiply => Digit::D5,
+            MatrixFn::Residual => Digit::D6,
+            MatrixFn::RowNorm => Digit::D7,
+            MatrixFn::FrobeniusNorm => Digit::D8,
+            MatrixFn::Determinant => Digit::D9,
         }
     }
 }
@@ -630,19 +630,25 @@ impl TryFrom<u8> for Label {
 }
 
 impl Label {
-    /// Label `n`, for `n` from 0 to 9. Returns `None` for any other `n`.
-    pub fn numbered(n: u8) -> Option<Label> {
-        (n <= 9).then_some(Label(n))
+    /// Label A.
+    pub const A: Label = Label(20);
+    /// Label B.
+    pub const B: Label = Label(21);
+    /// Label C.
+    pub const C: Label = Label(22);
+    /// Label D.
+    pub const D: Label = Label(23);
+    /// Label E.
+    pub const E: Label = Label(24);
+
+    /// Label `n`.
+    pub const fn numbered(n: Digit) -> Label {
+        Label(n.get())
     }
 
-    /// Label `.n`, for `n` from 0 to 9. Returns `None` for any other `n`.
-    pub fn dotted(n: u8) -> Option<Label> {
-        (n <= 9).then_some(Label(n + 10))
-    }
-
-    /// Label A to E, for `n` from 0 to 4. Returns `None` for any other `n`.
-    pub fn letter(n: u8) -> Option<Label> {
-        (n <= 4).then_some(Label(n + 20))
+    /// Label `.n`.
+    pub const fn dotted(n: Digit) -> Label {
+        Label(n.get() + 10)
     }
 
     /// The label with this index (see the type docs). Returns `None` above 24.
@@ -690,11 +696,6 @@ pub enum FlagArg {
 }
 
 impl FlagArg {
-    /// Flag `n`, for `n` from 0 to 9. Returns `None` for any other `n`.
-    pub fn number(n: u8) -> Option<FlagArg> {
-        Digit::new(n).map(FlagArg::Number)
-    }
-
     fn code(self) -> u8 {
         match self {
             FlagArg::Number(n) => n.get(),
@@ -834,8 +835,8 @@ fn test_codes(t: Test) -> &'static [u8] {
 fn reg_field(arg: RegArg) -> Field {
     match arg {
         RegArg::Direct(reg) => match reg.kind() {
-            RegKind::Numbered(n) => Field::Code(n),
-            RegKind::Dotted(n) => Field::Dotted(n),
+            RegKind::Numbered(n) => Field::Code(n.get()),
+            RegKind::Dotted(n) => Field::Dotted(n.get()),
             RegKind::Index => Field::Code(25),
         },
         RegArg::Indirect => Field::Code(24),
@@ -879,7 +880,7 @@ impl Op {
     ///
     /// ```
     /// use hp15c_core::{Label, Op};
-    /// let lbl_a = Op::Label(Label::letter(0).unwrap());
+    /// let lbl_a = Op::Label(Label::A);
     /// assert_eq!(lbl_a.listing().unwrap().to_string(), "42,21,11");
     /// assert!(Op::ProgramMode.listing().is_none());
     /// ```
@@ -958,7 +959,7 @@ impl Op {
             Op::SetResult(m) => list(&[C(42), C(26), matrix_field(m)]),
             Op::StoResult => codes(&[44, 26]),
             Op::RclResult => codes(&[45, 26]),
-            Op::Matrix(f) => codes(&[42, 16, f.digit()]),
+            Op::Matrix(f) => codes(&[42, 16, f.digit().get()]),
             Op::IndirectFormat(FormatKind::Fix) => codes(&[42, 7, 25]),
             Op::IndirectFormat(FormatKind::Sci) => codes(&[42, 8, 25]),
             Op::IndirectFormat(FormatKind::Eng) => codes(&[42, 9, 25]),
@@ -1041,11 +1042,11 @@ mod tests {
     use crate::Digit;
 
     fn reg(n: u8) -> RegArg {
-        RegArg::Direct(Reg::numbered(n).unwrap())
+        RegArg::Direct(Reg::numbered(Digit::new(n).unwrap()))
     }
 
     fn dotted(n: u8) -> RegArg {
-        RegArg::Direct(Reg::dotted(n).unwrap())
+        RegArg::Direct(Reg::dotted(Digit::new(n).unwrap()))
     }
 
     #[test]
@@ -1309,22 +1310,19 @@ mod tests {
     #[test]
     fn matrix_function_digits() {
         for n in 0..=9 {
-            assert_eq!(MatrixFn::from_digit(n).map(MatrixFn::digit), Some(n));
+            let d = Digit::new(n).unwrap();
+            assert_eq!(MatrixFn::from_digit(d).digit(), d);
         }
-        assert_eq!(MatrixFn::from_digit(10), None);
     }
 
     #[test]
     fn label_constructors() {
-        assert_eq!(Label::numbered(9).unwrap().index(), 9);
-        assert!(Label::numbered(10).is_none());
-        assert_eq!(Label::dotted(0).unwrap().index(), 10);
-        assert_eq!(Label::dotted(9).unwrap().index(), 19);
-        assert!(Label::dotted(10).is_none());
-        assert_eq!(Label::letter(0).unwrap().index(), 20);
-        assert_eq!(Label::letter(4).unwrap().index(), 24);
-        assert!(Label::letter(5).is_none());
-        assert_eq!(Label::from_index(24), Label::letter(4));
+        assert_eq!(Label::numbered(Digit::D9).index(), 9);
+        assert_eq!(Label::dotted(Digit::D0).index(), 10);
+        assert_eq!(Label::dotted(Digit::D9).index(), 19);
+        assert_eq!(Label::A.index(), 20);
+        assert_eq!(Label::E.index(), 24);
+        assert_eq!(Label::from_index(24), Some(Label::E));
         assert!(Label::from_index(25).is_none());
     }
 
@@ -1352,7 +1350,7 @@ mod tests {
     #[cfg(feature = "serde")]
     #[test]
     fn serde_label_and_flag() {
-        let l = Label::letter(2).unwrap();
+        let l = Label::C;
         let json = serde_json::to_string(&l).unwrap();
         assert_eq!(serde_json::from_str::<Label>(&json).unwrap(), l);
         assert!(serde_json::from_str::<Label>("24").is_ok());

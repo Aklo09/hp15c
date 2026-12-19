@@ -268,8 +268,8 @@ mod tests {
 
     #[test]
     fn find_label_searches_forward_and_wraps() {
-        let a = Label::letter(0).unwrap();
-        let one = Label::numbered(1).unwrap();
+        let a = Label::A;
+        let one = Label::numbered(Digit::D1);
         let mut p = Program::new();
         assert_eq!(p.find_label(a, 0), None);
         for op in [
@@ -287,7 +287,7 @@ mod tests {
         // From line 5 it wraps through 000 and finds line 1; label 1 is found from anywhere.
         assert_eq!(p.find_label(a, 5), Some(1));
         assert_eq!(p.find_label(one, 3), Some(3));
-        assert_eq!(p.find_label(Label::numbered(9).unwrap(), 2), None);
+        assert_eq!(p.find_label(Label::numbered(Digit::D9), 2), None);
         // A start beyond the end behaves like the last line.
         assert_eq!(p.find_label(one, 99), Some(3));
     }

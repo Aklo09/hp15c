@@ -1,5 +1,6 @@
 //! The key parser: turns key presses into complete [`Op`]s.
 
+use crate::digit::Digit;
 use crate::keys::Key;
 use crate::matrix::MatrixName;
 use crate::memory::Reg;
@@ -424,7 +425,7 @@ impl Parser {
                     Key::Tan if !dot => Some(RegArg::Direct(Reg::I)),
                     Key::Cos if !dot => Some(RegArg::Indirect),
                     _ if !dot && matrix_of(key).is_some() => matrix_of(key).map(RegArg::Matrix),
-                    _ => key.digit().and_then(|n| digit_register(n.get(), dot)),
+                    _ => key.digit().map(|n| digit_register(n, dot)),
                 };
                 if let Some(reg) = reg {
                     return Some(memory_op(recall, arith, reg, self.user));
@@ -472,7 +473,7 @@ impl Parser {
                     Op::StoMatrix(name)
                 }
             }),
-            Pending::MatrixFn => MatrixFn::from_digit(key.digit()?.get()).map(Op::Matrix),
+            Pending::MatrixFn => key.digit().map(|d| Op::Matrix(MatrixFn::from_digit(d))),
             Pending::Result => matrix_of(key).map(Op::SetResult),
             Pending::Target { gsb, dot } => {
                 let make = |target| {
@@ -543,7 +544,7 @@ impl Parser {
                 }
                 None
             }
-            Pending::Test => Some(Op::Test(test_of(key.digit()?.get())?)),
+            Pending::Test => Some(Op::Test(test_of(key.digit()?))),
             Pending::Flag(kind) => {
                 let flag = if key == Key::Tan {
                     FlagArg::Indirect
@@ -565,7 +566,7 @@ impl Parser {
                         return None;
                     }
                     _ if !dot && matrix_of(key).is_some() => RegArg::Matrix(matrix_of(key)?),
-                    _ => digit_register(key.digit()?.get(), dot)?,
+                    _ => digit_register(key.digit()?, dot),
                 };
                 Some(match kind {
                     RegisterKind::Exchange => Op::Exchange(reg),
@@ -745,33 +746,32 @@ fn label_call(key: Key) -> Option<Op> {
 }
 
 /// The register `n` or `.n` named by a digit key.
-fn digit_register(n: u8, dot: bool) -> Option<RegArg> {
-    let reg = if dot {
+fn digit_register(n: Digit, dot: bool) -> RegArg {
+    RegArg::Direct(if dot {
         Reg::dotted(n)
     } else {
         Reg::numbered(n)
-    };
-    reg.map(RegArg::Direct)
+    })
 }
 
 /// The label named by a key: a digit (`.n` after a dot), or one of A to E.
 fn label_of(key: Key, dot: bool) -> Option<Label> {
     if let Some(n) = key.digit() {
         return if dot {
-            Label::dotted(n.get())
+            Some(Label::dotted(n))
         } else {
-            Label::numbered(n.get())
+            Some(Label::numbered(n))
         };
     }
     if dot {
         return None;
     }
     match key {
-        Key::Sqrt => Label::letter(0),
-        Key::Ex => Label::letter(1),
-        Key::TenX => Label::letter(2),
-        Key::Yx => Label::letter(3),
-        Key::Reciprocal => Label::letter(4),
+        Key::Sqrt => Some(Label::A),
+        Key::Ex => Some(Label::B),
+        Key::TenX => Some(Label::C),
+        Key::Yx => Some(Label::D),
+        Key::Reciprocal => Some(Label::E),
         _ => None,
     }
 }
@@ -789,8 +789,8 @@ fn matrix_of(key: Key) -> Option<MatrixName> {
 }
 
 /// The test selected by `TEST n`.
-fn test_of(n: u8) -> Option<Test> {
-    Some(match n {
+fn test_of(n: Digit) -> Test {
+    match n.get() {
         0 => Test::XNeZero,
         1 => Test::XGtZero,
         2 => Test::XLtZero,
@@ -800,9 +800,9 @@ fn test_of(n: u8) -> Option<Test> {
         6 => Test::XNeY,
         7 => Test::XGtY,
         8 => Test::XLtY,
-        9 => Test::XGeY,
-        _ => return None,
-    })
+        // A `Digit` is at most 9.
+        _ => Test::XGeY,
+    }
 }
 
 /// The STO or RCL op for a register. With USER mode on, a plain STO or RCL of a matrix
@@ -844,19 +844,19 @@ mod tests {
     const SQRT_KEYS: [Key; 5] = [Key::Sqrt, Key::Ex, Key::TenX, Key::Yx, Key::Reciprocal];
 
     fn reg_n(n: u8) -> RegArg {
-        RegArg::Direct(Reg::numbered(n).unwrap())
+        RegArg::Direct(Reg::numbered(Digit::new(n).unwrap()))
     }
 
     fn reg_dot(n: u8) -> RegArg {
-        RegArg::Direct(Reg::dotted(n).unwrap())
+        RegArg::Direct(Reg::dotted(Digit::new(n).unwrap()))
     }
 
     fn lbl(n: u8) -> Label {
-        Label::numbered(n).unwrap()
+        Label::numbered(Digit::new(n).unwrap())
     }
 
     fn lbl_letter(n: u8) -> Label {
-        Label::letter(n).unwrap()
+        Label::from_index(20 + n).unwrap()
     }
 
     fn run(keys: &[Key]) -> Vec<Op> {
@@ -866,7 +866,7 @@ mod tests {
 
     #[test]
     fn sto_arith_dot_register() {
-        let reg = RegArg::Direct(Reg::dotted(3).unwrap());
+        let reg = RegArg::Direct(Reg::dotted(Digit::D3));
         assert_eq!(
             run(&[Key::Sto, Key::Add, Key::Dot, Key::D3]),
             vec![Op::StoArith(ArithOp::Add, reg)]
@@ -1053,7 +1053,7 @@ mod tests {
             assert_eq!(run(&[head, Key::D7]), vec![make(Target::Label(lbl(7)))]);
             assert_eq!(
                 run(&[head, Key::Dot, Key::D3]),
-                vec![make(Target::Label(Label::dotted(3).unwrap()))]
+                vec![make(Target::Label(Label::dotted(Digit::D3)))]
             );
             for (i, k) in SQRT_KEYS.into_iter().enumerate() {
                 let want = make(Target::Label(lbl_letter(i as u8)));
@@ -1127,7 +1127,7 @@ mod tests {
         assert_eq!(run(&[Key::F, Key::Sst, Key::D4]), vec![Op::Label(lbl(4))]);
         assert_eq!(
             run(&[Key::F, Key::Sst, Key::Dot, Key::D1]),
-            vec![Op::Label(Label::dotted(1).unwrap())]
+            vec![Op::Label(Label::dotted(Digit::D1))]
         );
         for (i, k) in SQRT_KEYS.into_iter().enumerate() {
             let want = Op::Label(lbl_letter(i as u8));
@@ -1396,7 +1396,7 @@ mod tests {
                 // `f CHS` starts MATRIX, which the 1 completes; `f EEX` starts RESULT,
                 // which the 1 cancels and which then is a digit.
                 let expected = if key == Key::Chs {
-                    vec![Op::Matrix(MatrixFn::from_digit(1).unwrap())]
+                    vec![Op::Matrix(MatrixFn::from_digit(Digit::D1))]
                 } else {
                     vec![Op::Digit(Digit::D1)]
                 };
@@ -1449,11 +1449,9 @@ mod tests {
         assert_eq!(run(&[Key::Rcl, Key::F, Key::Eex]), vec![Op::RclResult]);
         // MATRIX 0 to 9, and nothing else after it. An `f` cancels it, as it does HYP.
         for n in 0..=9 {
-            let key = Key::ALL
-                .into_iter()
-                .find(|k| k.digit().map(Digit::get) == Some(n))
-                .unwrap();
-            let f = MatrixFn::from_digit(n).unwrap();
+            let d = Digit::new(n).unwrap();
+            let key = Key::from_digit(d);
+            let f = MatrixFn::from_digit(d);
             assert_eq!(run(&[Key::F, Key::Chs, key]), vec![Op::Matrix(f)]);
         }
         assert_eq!(
@@ -1772,10 +1770,7 @@ mod tests {
         assert_eq!(p.feed(Key::F), None);
         assert_eq!(p.feed(Key::Divide), None);
         // In USER mode the unshifted A key is the label call, but SOLVE A is the same key.
-        assert_eq!(
-            p.feed(Key::Sqrt),
-            Some(Op::Solve(Label::letter(0).unwrap()))
-        );
+        assert_eq!(p.feed(Key::Sqrt), Some(Op::Solve(Label::A)));
         assert!(p.user_mode());
     }
 
@@ -1846,10 +1841,7 @@ mod tests {
         assert_eq!(p.feed(Key::F), None);
         assert_eq!(p.feed(Key::Multiply), None);
         // In USER mode the unshifted A key is the label call, but ∫ A is the same key.
-        assert_eq!(
-            p.feed(Key::Sqrt),
-            Some(Op::Integrate(Label::letter(0).unwrap()))
-        );
+        assert_eq!(p.feed(Key::Sqrt), Some(Op::Integrate(Label::A)));
         assert!(p.user_mode());
     }
 

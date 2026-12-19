@@ -123,7 +123,7 @@ crates/hp15c-core/src/
   lib.rs        Calculator: press(), press_keys(), display(), the executor
   number.rs     Real: 10-digit decimal (u64 mantissa, exponent −99..=99)
   keys.rs       Key (39 keys, HP keycodes), key mnemonics, printed labels (KeyLabels) and positions
-  digit.rs      Digit: a value from 0 to 9 (digit keys, FIX/SCI/ENG, flag numbers)
+  digit.rs      Digit: a value from 0 to 9 (digit keys, FIX/SCI/ENG, flags, registers, labels, MATRIX n)
   op.rs         Op: one decoded instruction, a plain Copy value
   parser.rs     Key presses → Op (f/g prefixes, pending STO/RCL/HYP arguments)
   pending.rs    Pending: the waiting instruction as Calculator::pending() reports it
