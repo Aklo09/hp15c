@@ -2,7 +2,7 @@
 
 #![allow(dead_code)]
 
-use hp15c_core::{Calculator, Reg, RunState};
+use hp15c_core::{Calculator, Digit, Reg, RunState};
 
 /// Presses `keys` on `calc` and asserts that the display then shows `expected`.
 #[track_caller]
@@ -36,12 +36,12 @@ pub fn assert_stack(calc: &Calculator, expected: [f64; 4]) {
 /// The value of register `Rn` (`dotted` false) or `R.n` (`dotted` true) as an `f64`.
 #[track_caller]
 pub fn reg(calc: &Calculator, n: u8, dotted: bool) -> f64 {
+    let n = Digit::new(n).expect("register number 0..=9");
     let r = if dotted {
         Reg::dotted(n)
     } else {
         Reg::numbered(n)
-    }
-    .expect("register number 0..=9");
+    };
     calc.register(r).expect("register exists").to_f64()
 }
 

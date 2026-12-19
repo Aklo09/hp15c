@@ -10,11 +10,11 @@ use hp15c_core::{
 };
 
 fn r(n: u8) -> RegArg {
-    RegArg::Direct(Reg::numbered(n).unwrap())
+    RegArg::Direct(Reg::numbered(Digit::new(n).unwrap()))
 }
 
 fn rd(n: u8) -> RegArg {
-    RegArg::Direct(Reg::dotted(n).unwrap())
+    RegArg::Direct(Reg::dotted(Digit::new(n).unwrap()))
 }
 
 fn ri() -> RegArg {
@@ -22,7 +22,7 @@ fn ri() -> RegArg {
 }
 
 fn flag(n: u8) -> FlagArg {
-    FlagArg::number(n).unwrap()
+    FlagArg::Number(Digit::new(n).unwrap())
 }
 
 /// Every programmable op that key sequences of up to 4 keys record in P/R mode.
@@ -140,7 +140,7 @@ fn matrix_instructions() -> Vec<(Op, String, String, u8)> {
     all.push((Op::StoResult, "44 26".into(), "STO RESULT".into(), 1));
     all.push((Op::RclResult, "45 26".into(), "RCL RESULT".into(), 1));
     for n in 0..=9 {
-        let f = MatrixFn::from_digit(n).unwrap();
+        let f = MatrixFn::from_digit(Digit::new(n).unwrap());
         all.push((
             Op::Matrix(f),
             format!("42,16, {n}"),
@@ -237,8 +237,8 @@ fn saved_comments_keep_the_ascii_minus() {
 #[test]
 fn mnemonics_use_key_labels() {
     let ops = [
-        Op::Label(Label::letter(0).unwrap()),
-        Op::Gsb(Target::Label(Label::dotted(1).unwrap())),
+        Op::Label(Label::A),
+        Op::Gsb(Target::Label(Label::dotted(Digit::D1))),
         Op::Gto(Target::Indirect),
         Op::StoArith(ArithOp::Add, r(1)),
         Op::Rcl(RegArg::Indirect),
@@ -570,7 +570,7 @@ fn successful_load_keeps_the_rest_of_the_state() {
     assert!(calc.display().annunciators.user);
     assert_eq!((calc.x(), calc.y()), (x, y));
     assert_eq!(
-        calc.register(Reg::numbered(3).unwrap()).unwrap().to_f64(),
+        calc.register(Reg::numbered(Digit::D3)).unwrap().to_f64(),
         7.0
     );
 }

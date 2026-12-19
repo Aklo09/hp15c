@@ -105,7 +105,7 @@ fn direct_registers_follow_dim() {
     assert_op_error(&mut c, "f 4 . 5", 3);
     assert_op_error(&mut c, "STO + . 5", 3);
     assert_op_error(&mut c, "f 6 . 5", 3);
-    assert!(c.register(hp15c_core::Reg::dotted(5).unwrap()).is_err());
+    assert!(c.register(hp15c_core::Reg::dotted(Digit::D5)).is_err());
     assert_display(&mut c, "7 STO . 0", "7.0000");
     assert_eq!(c.register_by_number(10).map(|r| r.to_f64()), Ok(7.0));
 }

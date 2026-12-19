@@ -2,7 +2,9 @@
 //! the register pool they share with program memory, the complex stack, the matrix
 //! elements and the state of a SOLVE or ∫ in progress, and the MEM status.
 
+use crate::digit::Digit;
 use crate::error::Error;
+use crate::invariant::Invariant;
 use crate::matrix::Value;
 use crate::number::Real;
 use std::fmt;
@@ -40,14 +42,14 @@ impl TryFrom<RegRepr> for Reg {
 }
 
 impl Reg {
-    /// `Rn`, for `n` from 0 to 9. Returns `None` for any other `n`.
-    pub fn numbered(n: u8) -> Option<Reg> {
-        (n <= 9).then_some(Reg(n))
+    /// `Rn`.
+    pub const fn numbered(n: Digit) -> Reg {
+        Reg(n.get())
     }
 
-    /// `R.n`, for `n` from 0 to 9. Returns `None` for any other `n`.
-    pub fn dotted(n: u8) -> Option<Reg> {
-        (n <= 9).then_some(Reg(n + 10))
+    /// `R.n`.
+    pub const fn dotted(n: Digit) -> Reg {
+        Reg(n.get() + 10)
     }
 
     /// The index register I.
@@ -85,8 +87,8 @@ impl Reg {
     pub(crate) fn kind(self) -> RegKind {
         match self.0 {
             INDEX_ID => RegKind::Index,
-            n if n >= 10 => RegKind::Dotted(n - 10),
-            n => RegKind::Numbered(n),
+            n if n >= 10 => RegKind::Dotted(Digit::new(n - 10).or_invariant(Digit::D0)),
+            n => RegKind::Numbered(Digit::new(n).or_invariant(Digit::D0)),
         }
     }
 }
@@ -94,8 +96,8 @@ impl Reg {
 /// The kind of a [`Reg`], with the digit `n` of `Rn` or `R.n`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RegKind {
-    Numbered(u8),
-    Dotted(u8),
+    Numbered(Digit),
+    Dotted(Digit),
     Index,
 }
 
@@ -133,8 +135,8 @@ impl From<Reg> for Slot {
     fn from(reg: Reg) -> Slot {
         match reg.kind() {
             RegKind::Index => Slot::Index,
-            RegKind::Numbered(n) => Slot::Number(n),
-            RegKind::Dotted(n) => Slot::Number(n + 10),
+            RegKind::Numbered(n) => Slot::Number(n.get()),
+            RegKind::Dotted(n) => Slot::Number(n.get() + 10),
         }
     }
 }
@@ -455,8 +457,8 @@ mod tests {
         assert_eq!(Reg::indirect_name(19), "R.9");
         assert_eq!(Reg::indirect_name(20), "R20");
         assert_eq!(Reg::indirect_name(65), "R65");
-        assert_eq!(Reg::numbered(3).unwrap().to_string(), "R3");
-        assert_eq!(Reg::dotted(3).unwrap().to_string(), "R.3");
+        assert_eq!(Reg::numbered(Digit::D3).to_string(), "R3");
+        assert_eq!(Reg::dotted(Digit::D3).to_string(), "R.3");
         assert_eq!(Reg::I.to_string(), "I");
         assert_eq!(Slot::Index.to_string(), "I");
     }
@@ -483,18 +485,17 @@ mod tests {
 
     #[test]
     fn addressing() {
-        assert_eq!(Reg::numbered(9).map(Reg::index), Some(9));
-        assert_eq!(Reg::dotted(0).map(Reg::index), Some(10));
-        assert_eq!(Reg::dotted(9).map(Reg::index), Some(19));
-        assert_eq!(Reg::numbered(10), None);
-        assert_eq!(Reg::dotted(3).unwrap().to_string(), "R.3");
+        assert_eq!(Reg::numbered(Digit::D9).index(), 9);
+        assert_eq!(Reg::dotted(Digit::D0).index(), 10);
+        assert_eq!(Reg::dotted(Digit::D9).index(), 19);
+        assert_eq!(Reg::dotted(Digit::D3).to_string(), "R.3");
         assert_eq!(Reg::I.to_string(), "I");
     }
 
     #[test]
     fn set_get_clear() {
         let mut m = Memory::default();
-        let reg = Reg::dotted(2).unwrap();
+        let reg = Reg::dotted(Digit::D2);
         let v = Real::from(7_u8);
         m.set(reg, v).unwrap();
         assert_eq!(m.get(reg).unwrap(), v);
@@ -504,8 +505,8 @@ mod tests {
         stats[0] = v;
         stats[5] = v;
         m.set_statistics(stats).unwrap();
-        assert_eq!(m.get(Reg::numbered(2).unwrap()).unwrap(), v);
-        assert_eq!(m.get(Reg::numbered(7).unwrap()).unwrap(), v);
+        assert_eq!(m.get(Reg::numbered(Digit::D2)).unwrap(), v);
+        assert_eq!(m.get(Reg::numbered(Digit::D7)).unwrap(), v);
         assert_eq!(m.statistics(), Ok(stats));
         m.clear();
         assert_eq!(m.index_register(), Real::ZERO);
@@ -516,7 +517,7 @@ mod tests {
     fn registers_hold_descriptors() {
         use crate::matrix::MatrixName;
         let mut m = Memory::default();
-        let reg = Reg::numbered(4).unwrap();
+        let reg = Reg::numbered(Digit::D4);
         let a = Value::Matrix(MatrixName::A);
         m.set_value(reg, a).unwrap();
         assert_eq!(m.get_value(reg), Ok(a));
@@ -527,7 +528,7 @@ mod tests {
             Err(Error::ImproperRegister)
         );
         // A descriptor in R2 to R7 stops the statistics; I reads as zero as a number.
-        m.set_value(Reg::numbered(7).unwrap(), a).unwrap();
+        m.set_value(Reg::numbered(Digit::D7), a).unwrap();
         assert_eq!(m.statistics(), Err(Error::ImproperMatrixOperation));
         m.set_value(Reg::I, a).unwrap();
         assert_eq!(m.index_value(), a);
@@ -537,12 +538,12 @@ mod tests {
         assert_eq!(m.get(reg), Ok(Real::ONE));
         m.clear();
         assert_eq!(
-            m.get_value(Reg::numbered(7).unwrap()),
+            m.get_value(Reg::numbered(Digit::D7)),
             Ok(Value::Number(Real::ZERO))
         );
         assert_eq!(m.index_value(), Value::Number(Real::ZERO));
         // Overwriting the statistics registers replaces descriptors too.
-        m.set_value(Reg::numbered(3).unwrap(), a).unwrap();
+        m.set_value(Reg::numbered(Digit::D3), a).unwrap();
         m.set_statistics([Real::ONE; STAT_COUNT]).unwrap();
         assert_eq!(m.statistics(), Ok([Real::ONE; STAT_COUNT]));
     }
@@ -609,14 +610,14 @@ mod tests {
         assert_eq!(serde_json::from_str::<Reg>("20").unwrap(), Reg::I);
         assert_eq!(
             serde_json::from_str::<Reg>("19").unwrap(),
-            Reg::dotted(9).unwrap()
+            Reg::dotted(Digit::D9)
         );
         assert!(serde_json::from_str::<Reg>("21").is_err());
         assert!(serde_json::from_str::<Reg>("255").is_err());
-        let json = serde_json::to_string(&Reg::numbered(4).unwrap()).unwrap();
+        let json = serde_json::to_string(&Reg::numbered(Digit::D4)).unwrap();
         assert_eq!(
             serde_json::from_str::<Reg>(&json).unwrap(),
-            Reg::numbered(4).unwrap()
+            Reg::numbered(Digit::D4)
         );
     }
 }

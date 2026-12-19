@@ -2385,7 +2385,7 @@ mod tests {
     }
 
     fn slot(n: u8) -> RegArg {
-        RegArg::Direct(Reg::numbered(n).unwrap())
+        RegArg::Direct(Reg::numbered(Digit::new(n).unwrap()))
     }
 
     /// `format` gives the display's text for X whatever X holds: each display format, a
@@ -2652,7 +2652,7 @@ mod tests {
         let mut c = Calculator::new();
         // ISG: 0.00602 -> 2.00602 -> ... -> 8.00602 skips (8 > 6).
         c.memory
-            .set(Reg::numbered(1).unwrap(), Real::from_scaled(false, 602, -5))
+            .set(Reg::numbered(Digit::D1), Real::from_scaled(false, 602, -5))
             .unwrap();
         let skips: Vec<bool> = (0..4)
             .map(|_| c.loop_step(slot(1), true).unwrap())
@@ -2661,7 +2661,7 @@ mod tests {
         // DSE: 6.00002 -> 4 -> 2 -> 0 skips (0 <= 0).
         c.memory
             .set(
-                Reg::numbered(1).unwrap(),
+                Reg::numbered(Digit::D1),
                 Real::from_scaled(false, 600_002, -5),
             )
             .unwrap();
@@ -2672,13 +2672,13 @@ mod tests {
         // Digits beyond yy do not change the limit (10) or the step (2).
         c.memory
             .set(
-                Reg::numbered(1).unwrap(),
+                Reg::numbered(Digit::D1),
                 Real::from_scaled(false, 10_021, -6),
             )
             .unwrap();
         assert_eq!(c.loop_step(slot(1), true), Ok(false));
         assert_eq!(
-            c.memory.get(Reg::numbered(1).unwrap()),
+            c.memory.get(Reg::numbered(Digit::D1)),
             Ok(Real::from_scaled(false, 2_010_021, -6))
         );
         // A missing register fails and changes nothing.
@@ -2838,7 +2838,7 @@ mod tests {
         assert_eq!(back.x_value(), Value::Matrix(MatrixName::A));
         assert_eq!(back.index_value(), Value::Matrix(MatrixName::B));
         assert_eq!(
-            back.register_value(Reg::numbered(4).unwrap()),
+            back.register_value(Reg::numbered(Digit::D4)),
             Ok(Value::Matrix(MatrixName::B))
         );
         assert_eq!(back.result_matrix(), MatrixName::C);
