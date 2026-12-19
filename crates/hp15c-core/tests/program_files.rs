@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{assert_display, key_in_program, run_to_stop};
+use common::{Numbers, assert_display, key_in_program, reg, run_to_stop};
 use hp15c_core::{
     ArithOp, Calculator, Digit, DimArg, DyadicFn, FlagArg, FormatArg, FormatKind, Key, Label,
     MatrixFn, MatrixName, MonadicFn, Op, ProgramTextError, ProgramTextErrorKind as Kind, Reg,
@@ -569,10 +569,7 @@ fn successful_load_keeps_the_rest_of_the_state() {
     assert!(calc.is_program_mode());
     assert!(calc.display().annunciators.user);
     assert_eq!((calc.x(), calc.y()), (x, y));
-    assert_eq!(
-        calc.register(Reg::numbered(Digit::D3)).unwrap().to_f64(),
-        7.0
-    );
+    assert_eq!(reg(&calc, 3, false), 7.0);
 }
 
 #[test]

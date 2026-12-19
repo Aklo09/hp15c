@@ -8,7 +8,7 @@
 
 mod common;
 
-use common::{assert_display, assert_parts, key_in_program, run_pauses, run_to_stop};
+use common::{Numbers, assert_display, assert_parts, key_in_program, run_pauses, run_to_stop};
 use hp15c_core::{Calculator, MatrixName};
 
 /// Problem 2, p. 136: the linear fractional transformation w = (2z + 1) / (5z + 3), for

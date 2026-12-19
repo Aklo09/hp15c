@@ -267,6 +267,7 @@ impl eframe::App for App {
 mod tests {
     use super::*;
     use eframe::egui::Event;
+    use hp15c_core::StackRegister;
 
     fn press_all(app: &mut App, keys: &str) {
         for key in keys.split_whitespace() {
@@ -288,10 +289,10 @@ mod tests {
         for action in keyboard::keys_from_events(&events) {
             app.apply(action, 0.0);
         }
-        assert_eq!(app.calculator().x_value(), {
+        assert_eq!(app.calculator().stack(StackRegister::X), {
             let mut c = Calculator::new();
             c.press_keys("1 2 +").unwrap();
-            c.x_value()
+            c.stack(StackRegister::X)
         });
     }
 

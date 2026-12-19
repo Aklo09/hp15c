@@ -2,7 +2,69 @@
 
 #![allow(dead_code)]
 
-use hp15c_core::{Calculator, Digit, Reg, RunState};
+use hp15c_core::{Calculator, Digit, Real, Reg, RunState, StackRegister, Value};
+
+/// Reads stack registers and I as numbers, the way the tests state their expected values.
+///
+/// # Panics
+///
+/// Each method panics, naming the register, if it holds a matrix descriptor. A test that
+/// expects a descriptor reads it with [`Calculator::stack`] or [`Calculator::register`].
+pub trait Numbers {
+    /// X as a number.
+    fn x(&self) -> Real;
+    /// Y as a number.
+    fn y(&self) -> Real;
+    /// Z as a number.
+    fn z(&self) -> Real;
+    /// T as a number.
+    fn t(&self) -> Real;
+    /// LASTx as a number.
+    fn last_x(&self) -> Real;
+    /// The index register I as a number.
+    fn index_register(&self) -> Real;
+}
+
+/// The number in `value`, or a panic naming `what` if it is a matrix descriptor.
+#[track_caller]
+fn number_of(value: Value, what: impl std::fmt::Display) -> Real {
+    match value {
+        Value::Number(n) => n,
+        Value::Matrix(name) => panic!("{what} holds the matrix descriptor {name:?}, not a number"),
+    }
+}
+
+impl Numbers for Calculator {
+    #[track_caller]
+    fn x(&self) -> Real {
+        number_of(self.stack(StackRegister::X), StackRegister::X)
+    }
+
+    #[track_caller]
+    fn y(&self) -> Real {
+        number_of(self.stack(StackRegister::Y), StackRegister::Y)
+    }
+
+    #[track_caller]
+    fn z(&self) -> Real {
+        number_of(self.stack(StackRegister::Z), StackRegister::Z)
+    }
+
+    #[track_caller]
+    fn t(&self) -> Real {
+        number_of(self.stack(StackRegister::T), StackRegister::T)
+    }
+
+    #[track_caller]
+    fn last_x(&self) -> Real {
+        number_of(self.stack(StackRegister::LastX), StackRegister::LastX)
+    }
+
+    #[track_caller]
+    fn index_register(&self) -> Real {
+        number_of(self.register(Reg::I).expect("I always exists"), Reg::I)
+    }
+}
 
 /// Presses `keys` on `calc` and asserts that the display then shows `expected`.
 #[track_caller]
@@ -42,7 +104,15 @@ pub fn reg(calc: &Calculator, n: u8, dotted: bool) -> f64 {
     } else {
         Reg::numbered(n)
     };
-    calc.register(r).expect("register exists").to_f64()
+    number_of(calc.register(r).expect("register exists"), r).to_f64()
+}
+
+/// The value of data register `n` in indirect numbering (0 to 9 are R0 to R9, 10 to 19 are
+/// R.0 to R.9, 20 and up are R20 and up) as an `f64`.
+#[track_caller]
+pub fn indirect(calc: &Calculator, n: u8) -> f64 {
+    let value = calc.register_by_number(n).expect("register exists");
+    number_of(value, Reg::indirect_name(n)).to_f64()
 }
 
 /// Asserts both displayed parts of X in complex mode: the real part now, then the

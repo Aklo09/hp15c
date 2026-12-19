@@ -21,7 +21,7 @@
 
 mod common;
 
-use common::{assert_display, key_in_program, run_to_stop};
+use common::{Numbers, assert_display, indirect, key_in_program, run_to_stop};
 use hp15c_core::{Calculator, RunState};
 
 type Lines<'a> = &'a [(&'a str, &'a str)];
@@ -223,20 +223,10 @@ fn system_reduced_to_one_equation_pp17_18() {
     keys(&mut c, "g 8");
     keys(&mut c, "1 STO 0");
     assert_eq!(run(&mut c, ".11 CHS ENTER .2 CHS f / sqrt"), "-0.1497");
-    assert_close(
-        c.register_by_number(1).unwrap().to_f64(),
-        2.8319,
-        5e-5,
-        "y, n = 0",
-    );
+    assert_close(indirect(&c, 1), 2.8319, 5e-5, "y, n = 0");
     keys(&mut c, "3 STO 0");
     assert_eq!(run(&mut c, "1 CHS ENTER 2 CHS f / sqrt"), "-0.4198");
-    assert_close(
-        c.register_by_number(1).unwrap().to_f64(),
-        8.6361,
-        5e-5,
-        "y, n = 1",
-    );
+    assert_close(indirect(&c, 1), 8.6361, 5e-5, "y, n = 1");
 }
 
 // ---------------------------------------------------------------------------------------
@@ -414,12 +404,7 @@ fn field_intensity_by_repeated_estimation_pp22_24() {
     assert_close(distance, 0.0457, 1e-3, "distance in X");
     // Revise e by 90 percent of the distance: -0.25 + 0.0411.
     keys(&mut c, ".9 * STO + 9");
-    assert_close(
-        c.register_by_number(9).unwrap().to_f64(),
-        -0.25 + 0.9 * distance,
-        1e-9,
-        "e",
-    );
+    assert_close(indirect(&c, 9), -0.25 + 0.9 * distance, 1e-9, "e");
     assert_eq!(run(&mut c, "RCL 4 ENTER ENTER f ex"), "-0.2043");
     // BSP clears X without lifting the stack, so RCL 5 puts the other estimate in X and
     // keeps the first in Y.

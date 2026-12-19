@@ -9,7 +9,7 @@
 
 mod common;
 
-use common::{assert_display, key_in_program, run_to_stop, shown_line};
+use common::{Numbers, assert_display, indirect, key_in_program, run_to_stop, shown_line};
 use hp15c_core::{Calculator, Digit, Notation, Op, RunState};
 
 type Lines<'a> = &'a [(&'a str, &'a str)];
@@ -603,7 +603,7 @@ fn solve_in_a_program_skips_without_a_root_p192() {
     let mut c = with(&[SOLVE_IN_A_PROGRAM, QUADRATIC]);
     c.press_keys("9 9 STO 1").unwrap();
     assert_eq!(run(&mut c, "f sqrt"), "5.0000");
-    assert_eq!(c.register_by_number(1).unwrap().to_f64(), 5.0);
+    assert_eq!(indirect(&c, 1), 5.0);
     assert_eq!(c.run_state(), RunState::Stopped);
 
     // With |x| + 1 at label 0 there is no root: the STO 1 is skipped and there is no
@@ -619,7 +619,7 @@ fn solve_in_a_program_skips_without_a_root_p192() {
     c.press_keys("9 9 STO 1").unwrap();
     let shown = run(&mut c, "f sqrt");
     assert_ne!(shown, " Error  8");
-    assert_eq!(c.register_by_number(1).unwrap().to_f64(), 99.0);
+    assert_eq!(indirect(&c, 1), 99.0);
     assert_close(c.x().to_f64(), 0.0, 1e-4, "X");
     assert_close(c.z().to_f64(), 1.0, 1e-8, "Z");
 }
@@ -988,9 +988,9 @@ fn single_step_through_a_solve() {
     assert!(evaluations > 3);
     assert_eq!(c.x().to_f64(), 4.0);
     assert_eq!(c.z().to_f64(), 0.0);
-    assert_eq!(c.register_by_number(1).unwrap().to_f64(), 0.0);
+    assert_eq!(indirect(&c, 1), 0.0);
     c.press_keys("SST").unwrap();
-    assert_eq!(c.register_by_number(1).unwrap().to_f64(), 4.0);
+    assert_eq!(indirect(&c, 1), 4.0);
 }
 
 /// Error 4 for a missing label, from the keyboard and from a program, and Error 1 for a
@@ -1441,9 +1441,9 @@ fn single_step_through_an_integral() {
     // x is a polynomial in u: three iterations, 1 + 2 + 4 samples.
     assert_eq!(runs, 7);
     assert_eq!(c.x().to_f64(), 0.5);
-    assert_eq!(c.register_by_number(1).unwrap().to_f64(), 0.0);
+    assert_eq!(indirect(&c, 1), 0.0);
     c.press_keys("SST").unwrap();
-    assert_eq!(c.register_by_number(1).unwrap().to_f64(), 0.5);
+    assert_eq!(indirect(&c, 1), 0.5);
 }
 
 /// Page 203: a ∫ in a program continues at the next line, with the results in X to T.
@@ -1463,8 +1463,8 @@ fn integral_as_a_program_line_p203() {
     run(&mut c, "f sqrt");
     assert_eq!(c.run_state(), RunState::Stopped);
     // The lines after the ∫ ran: R1 is the integral and R2 its uncertainty.
-    assert_eq!(c.register_by_number(1).unwrap().to_f64(), 4.5);
-    let uncertainty = c.register_by_number(2).unwrap().to_f64();
+    assert_eq!(indirect(&c, 1), 4.5);
+    let uncertainty = indirect(&c, 2);
     assert!(uncertainty > 0.0 && uncertainty < 1e-3, "{uncertainty}");
     assert_eq!(c.x().to_f64(), uncertainty);
     assert_eq!([c.z().to_f64(), c.t().to_f64()], [3.0, 0.0]);
@@ -2175,7 +2175,7 @@ fn measured_integrals() {
         c.press_keys(&format!("0 STO 0 0 ENTER {upper}")).unwrap();
         let shown = run(&mut c, &format!("f * {label}"));
         assert!(!shown.starts_with(" Error"), "run {run_number}: {shown}");
-        let runs_counted = c.register_by_number(0).unwrap().to_f64();
+        let runs_counted = indirect(&c, 0);
         assert_eq!(
             runs_counted, count as f64,
             "run {run_number}: samples (measured on an original HP-15C)"

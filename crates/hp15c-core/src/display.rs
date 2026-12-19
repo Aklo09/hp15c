@@ -471,8 +471,9 @@ fn eng(x: Real, digit: Digit) -> String {
 /// right-aligned in the other 6 of the 10 digit cells, such as `001-42,21,11`,
 /// `002- 43 32`, `004-     2`, `001-42,21, .2` and `001-  44 .3`. A decimal point or a
 /// comma shares the cell before it and takes none, so a field `.n` is a blank cell with
-/// the point, then `n` (see [`Listing::display_cells`]). Line 000, or a line without a
-/// listing, shows only `000-`.
+/// the point, then `n` (see
+/// [`Listing::display_cells`](crate::listing::Listing::display_cells)). Line 000, or a line
+/// without a listing, shows only `000-`.
 ///
 /// The text uses the power-up convention;
 /// [`Calculator::display`](crate::Calculator::display) applies the [`RadixMark`].

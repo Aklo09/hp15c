@@ -13,7 +13,8 @@
 
 mod common;
 
-use common::{assert_display, assert_stack, key_in_program, reg, run_to_stop};
+use common::{Numbers, assert_display, assert_stack, key_in_program, reg, run_to_stop};
+use hp15c_core::StackRegister::{LastX, T, X, Y, Z};
 use hp15c_core::{
     Calculator, Digit, ElementArg, Error, MatrixName, Op, ProgramTextErrorKind, Real, Reg,
     RunState, Value,
@@ -33,12 +34,7 @@ fn seven() -> Real {
 
 /// X, Y, Z and T.
 fn stack(calc: &Calculator) -> [Value; 4] {
-    [
-        calc.x_value(),
-        calc.y_value(),
-        calc.z_value(),
-        calc.t_value(),
-    ]
+    [calc.stack(X), calc.stack(Y), calc.stack(Z), calc.stack(T)]
 }
 
 /// Everything a failed operation must leave alone: the stack, LASTx, the storage
@@ -47,13 +43,13 @@ fn snapshot(calc: &Calculator) -> String {
     let mut s = format!(
         "{:?} {:?} I={:?} result={:?} dd={}",
         stack(calc),
-        calc.last_x_value(),
-        calc.index_value(),
+        calc.stack(LastX),
+        calc.register(Reg::I).unwrap(),
         calc.result_matrix(),
         calc.highest_register(),
     );
     for n in 0..=calc.highest_register() {
-        s += &format!(" {:?}", calc.register_value_by_number(n));
+        s += &format!(" {:?}", calc.register_by_number(n));
     }
     for name in MatrixName::ALL {
         let m = calc.matrix(name);
@@ -143,7 +139,7 @@ fn recall_matrix_and_dimensions() {
     let mut calc = with_a(2, 3);
     // B has not been dimensioned: `b 0 0`.
     assert_display(&mut calc, "RCL f CHS ex", "b     0  0");
-    assert_eq!(calc.x_value(), B);
+    assert_eq!(calc.stack(X), B);
     // RCL DIM A: columns in X, rows in Y.
     assert_display(&mut calc, "RCL f SIN sqrt", "3.0000");
     assert_display(&mut calc, "x<>y", "2.0000");
@@ -166,26 +162,19 @@ fn recall_matrix_and_dimensions() {
     assert_display(&mut with_a(46, 1), "RCL CHS sqrt", "A    46  1");
 }
 
-/// The number accessors give zero (or Error 1, for registers) when a descriptor is there.
+/// The accessors give the descriptor itself, not a number, when a register holds one.
 #[test]
-fn number_accessors_with_a_descriptor() {
+fn accessors_give_the_descriptor() {
     let mut calc = with_a(2, 3);
     calc.press_keys("RCL CHS sqrt STO 4").unwrap();
-    assert_eq!(calc.x_value(), A);
-    assert_eq!(calc.x().to_f64(), 0.0);
+    assert_eq!(calc.stack(X), A);
     assert_eq!(calc.y().to_f64(), 3.0);
     let r4 = Reg::numbered(Digit::D4);
-    assert_eq!(calc.register_value(r4), Ok(A));
-    assert_eq!(calc.register(r4), Err(Error::ImproperMatrixOperation));
-    assert_eq!(calc.register_value_by_number(4), Ok(A));
-    assert_eq!(
-        calc.register_by_number(4),
-        Err(Error::ImproperMatrixOperation)
-    );
+    assert_eq!(calc.register(r4), Ok(A));
+    assert_eq!(calc.register_by_number(4), Ok(A));
     let r5 = Reg::numbered(Digit::D5);
-    assert_eq!(calc.register(r5).unwrap().to_f64(), 0.0);
-    assert_eq!(calc.register_value(r5), Ok(num(0.0)));
-    assert_eq!(calc.index_value(), num(0.0));
+    assert_eq!(calc.register(r5), Ok(num(0.0)));
+    assert_eq!(calc.register(Reg::I).unwrap(), num(0.0));
     assert_eq!(calc.register_by_number(66), Err(Error::ImproperRegister));
 }
 
@@ -328,7 +317,7 @@ fn matrix_0_and_matrix_1() {
     assert_eq!(common::reg(&calc, 2, false), 9.0);
     // It replaces a descriptor in R0 too.
     calc.press_keys("RCL CHS sqrt STO 0 f CHS 1").unwrap();
-    assert_eq!(calc.register_value(Reg::numbered(Digit::D0)), Ok(num(1.0)));
+    assert_eq!(calc.register(Reg::numbered(Digit::D0)), Ok(num(1.0)));
 }
 
 /// Copying A into B, p. 150, and storing a number in every element, p. 147.
@@ -441,32 +430,32 @@ fn descriptors_move_through_the_stack_and_registers() {
     assert_eq!(stack(&calc), [num(7.0), B, C, A]);
     // CLx and ← put the number 0 in X.
     calc.press_keys("RCL CHS sqrt g BSP").unwrap();
-    assert_eq!(calc.x_value(), num(0.0));
+    assert_eq!(calc.stack(X), num(0.0));
     calc.press_keys("RCL CHS sqrt BSP").unwrap();
-    assert_eq!(calc.x_value(), num(0.0));
+    assert_eq!(calc.stack(X), num(0.0));
 
     // STO and RCL with data registers and I.
     calc.press_keys("RCL CHS ex STO 3 STO TAN STO . 2 RCL CHS yx")
         .unwrap();
-    assert_eq!(calc.register_value(Reg::numbered(Digit::D3)), Ok(B));
-    assert_eq!(calc.register_value(Reg::dotted(Digit::D2)), Ok(B));
-    assert_eq!(calc.index_value(), B);
+    assert_eq!(calc.register(Reg::numbered(Digit::D3)), Ok(B));
+    assert_eq!(calc.register(Reg::dotted(Digit::D2)), Ok(B));
+    assert_eq!(calc.register(Reg::I).unwrap(), B);
     calc.press_keys("RCL 3").unwrap();
-    assert_eq!(calc.x_value(), B);
+    assert_eq!(calc.stack(X), B);
     calc.press_keys("RCL . 2").unwrap();
-    assert_eq!(calc.x_value(), B);
+    assert_eq!(calc.stack(X), B);
     calc.press_keys("RCL TAN").unwrap();
-    assert_eq!(calc.x_value(), B);
+    assert_eq!(calc.stack(X), B);
     // x<> exchanges a descriptor and a number.
     calc.press_keys("9 f 4 3").unwrap();
-    assert_eq!(calc.x_value(), B);
-    assert_eq!(calc.register_value(Reg::numbered(Digit::D3)), Ok(num(9.0)));
+    assert_eq!(calc.stack(X), B);
+    assert_eq!(calc.register(Reg::numbered(Digit::D3)), Ok(num(9.0)));
     // CLEAR REG sets descriptors in registers and in I to the number 0.
     calc.press_keys("STO 4").unwrap();
-    assert_eq!(calc.register_value(Reg::numbered(Digit::D4)), Ok(B));
+    assert_eq!(calc.register(Reg::numbered(Digit::D4)), Ok(B));
     calc.press_keys("f x<>y").unwrap();
-    assert_eq!(calc.register_value(Reg::numbered(Digit::D4)), Ok(num(0.0)));
-    assert_eq!(calc.index_value(), num(0.0));
+    assert_eq!(calc.register(Reg::numbered(Digit::D4)), Ok(num(0.0)));
+    assert_eq!(calc.register(Reg::I).unwrap(), num(0.0));
 }
 
 /// Recalling or storing descriptors leaves LASTx alone (p. 175).
@@ -477,7 +466,7 @@ fn recalling_and_storing_descriptors_leaves_lastx() {
     assert_eq!(calc.last_x().to_f64(), 5.0);
     calc.press_keys("RCL CHS sqrt STO 1 x<>y RCL 1 ENTER STO CHS ex")
         .unwrap();
-    assert_eq!(calc.last_x_value(), num(5.0));
+    assert_eq!(calc.stack(LastX), num(5.0));
 }
 
 /// A descriptor in LASTx comes back with LSTx. No operation puts one there before the
@@ -489,12 +478,12 @@ fn lstx_recalls_a_descriptor() {
     let mut state = serde_json::to_value(&calc).unwrap();
     state["stack"]["last_x"] = serde_json::json!("A");
     let mut calc: Calculator = serde_json::from_value(state).unwrap();
-    assert_eq!(calc.last_x_value(), A);
-    assert_eq!(calc.last_x().to_f64(), 0.0);
+    assert_eq!(calc.stack(LastX), A);
+    assert_eq!(calc.stack(LastX).as_number(), None);
     assert_display(&mut calc, "g ENTER", "A     2  2");
-    assert_eq!(calc.x_value(), A);
+    assert_eq!(calc.stack(X), A);
     // LSTx lifts the stack like any recall, and a function on it is Error 1.
-    assert_eq!(calc.y_value(), num(2.0));
+    assert_eq!(calc.stack(Y), num(2.0));
     assert_fails(&mut calc, "g sqrt", 1);
 }
 
@@ -724,8 +713,8 @@ fn functions_with_a_descriptor_are_error_1() {
     }
     // CLEAR Σ uses no register as a number, so it works and clears R3.
     calc.press_keys("f GSB").unwrap();
-    assert_eq!(calc.register_value(Reg::numbered(Digit::D3)), Ok(num(0.0)));
-    assert_eq!(calc.x_value(), num(0.0));
+    assert_eq!(calc.register(Reg::numbered(Digit::D3)), Ok(num(0.0)));
+    assert_eq!(calc.stack(X), num(0.0));
 }
 
 /// Register arithmetic, ISG, DSE and the index register meet a descriptor (Appendix A).
@@ -768,10 +757,10 @@ fn registers_holding_descriptors_are_error_1() {
     }
     // I itself can be stored, recalled and exchanged.
     calc.press_keys("RCL TAN").unwrap();
-    assert_eq!(calc.x_value(), A);
+    assert_eq!(calc.stack(X), A);
     calc.press_keys("7 f 4 TAN").unwrap();
-    assert_eq!(calc.x_value(), A);
-    assert_eq!(calc.index_value(), num(7.0));
+    assert_eq!(calc.stack(X), A);
+    assert_eq!(calc.register(Reg::I).unwrap(), num(7.0));
     assert_eq!(calc.index_register().to_f64(), 7.0);
 }
 
@@ -792,7 +781,7 @@ fn errors_in_running_programs() {
     run_to_stop(&mut calc);
     assert_eq!(calc.display().text, " Error  1");
     assert_eq!(calc.current_line(), 3);
-    assert_eq!(calc.x_value(), A);
+    assert_eq!(calc.stack(X), A);
 
     // DIM that needs too much memory stops the program with Error 10.
     let mut calc = Calculator::new();
@@ -1059,7 +1048,7 @@ fn section_12_introductory_example_dimensions() {
     // RCL MATRIX B and RCL MATRIX A enter the descriptors, p. 140.
     assert_display(&mut calc, "RCL CHS ex", "b     2  1");
     assert_display(&mut calc, "RCL CHS sqrt", "A     2  2");
-    assert_eq!(calc.y_value(), B);
+    assert_eq!(calc.stack(Y), B);
     // f MATRIX 0 clears all matrices.
     calc.press_keys("f CHS 0").unwrap();
     assert_display(&mut calc, "RCL CHS sqrt", "A     0  0");
@@ -1091,7 +1080,7 @@ fn result_and_matrix_instructions_run_in_a_program() {
     run_to_stop(&mut calc);
     assert_eq!(calc.display().text, "C     0  0");
     assert_eq!(calc.result_matrix(), MatrixName::C);
-    assert_eq!(calc.x_value(), C);
+    assert_eq!(calc.stack(X), C);
     assert_eq!(common::reg(&calc, 0, false), 1.0);
     assert_eq!(common::reg(&calc, 1, false), 1.0);
     for name in MatrixName::ALL {
@@ -1125,9 +1114,9 @@ fn serde_round_trip_and_checks() {
         .unwrap();
     let state = serde_json::to_value(&calc).unwrap();
     let back: Calculator = serde_json::from_value(state.clone()).unwrap();
-    assert_eq!(back.x_value(), A);
-    assert_eq!(back.index_value(), B);
-    assert_eq!(back.register_value(Reg::numbered(Digit::D4)), Ok(B));
+    assert_eq!(back.stack(X), A);
+    assert_eq!(back.register(Reg::I).unwrap(), B);
+    assert_eq!(back.register(Reg::numbered(Digit::D4)), Ok(B));
     assert_eq!(back.result_matrix(), MatrixName::C);
     assert_eq!(back.matrix(MatrixName::A).elements(), [Real::from(5_u8); 6]);
     assert_eq!(back.display().text, "A     2  3");
@@ -1270,11 +1259,11 @@ fn g_forms_move_the_stack_as_the_diagrams_say() {
     calc.press_keys("5 ENTER 4 ENTER 2 ENTER 3").unwrap();
     assert_stack(&calc, [3.0, 2.0, 4.0, 5.0]);
     calc.press_keys("2 ENTER 3 +").unwrap();
-    let last_x = calc.last_x_value();
+    let last_x = calc.stack(LastX);
     calc.press_keys("5 ENTER 4 ENTER 2 ENTER 3").unwrap();
     assert_display(&mut calc, "RCL g sqrt", "6.0000");
     assert_stack(&calc, [6.0, 4.0, 5.0, 5.0]);
-    assert_eq!(calc.last_x_value(), last_x);
+    assert_eq!(calc.stack(LastX), last_x);
     // The result lifts the next number.
     calc.press_keys("7").unwrap();
     assert_stack(&calc, [7.0, 6.0, 4.0, 5.0]);
@@ -1284,7 +1273,7 @@ fn g_forms_move_the_stack_as_the_diagrams_say() {
     assert_stack(&calc, [2.0, 1.0, 9.0, 4.0]);
     assert_display(&mut calc, "STO g sqrt", "9.0000");
     assert_stack(&calc, [9.0, 4.0, 4.0, 4.0]);
-    assert_eq!(calc.last_x_value(), last_x);
+    assert_eq!(calc.stack(LastX), last_x);
     assert_eq!(
         elements(&calc, MatrixName::A),
         [1.0, 9.0, 3.0, 4.0, 5.0, 6.0]
@@ -1602,7 +1591,7 @@ fn descriptor_in_i_selects_the_matrix() {
     let mut calc = with_a_one_to_six();
     calc.press_keys(&dim_keys(2, 2, "ex")).unwrap();
     calc.press_keys("RCL CHS ex STO TAN").unwrap();
-    assert_eq!(calc.index_value(), B);
+    assert_eq!(calc.register(Reg::I).unwrap(), B);
     calc.press_keys("2 STO 0 1 STO 1").unwrap();
     assert_display(&mut calc, "7 STO COS", "7.0000");
     assert_eq!(elements(&calc, MatrixName::B), [0.0, 0.0, 7.0, 0.0]);
@@ -1671,7 +1660,7 @@ fn g_forms_with_a_number_in_i() {
     calc.press_keys("2 ENTER 2 f SIN sqrt 5 STO TAN").unwrap();
     assert_display(&mut calc, "7 ENTER 1 ENTER 1 STO g COS", "7.0000");
     assert_eq!(elements(&calc, MatrixName::A), [0.0; 4]);
-    assert_eq!(calc.register_by_number(5).map(|r| r.to_f64()), Ok(7.0));
+    assert_eq!(calc.register_by_number(5), Ok(num(7.0)));
     // The stack dropped twice and LASTx is untouched.
     assert_stack(&calc, [7.0, 5.0, 5.0, 5.0]);
     assert_eq!(calc.last_x().to_f64(), 0.0);
@@ -1732,11 +1721,12 @@ fn g_forms_with_a_number_in_i_accept_descriptors() {
 fn dim_i_and_rcl_dim_i() {
     let mut calc = Calculator::new();
     calc.press_keys("RCL CHS 10x STO TAN").unwrap();
-    assert_eq!(calc.index_value(), C);
+    assert_eq!(calc.register(Reg::I).unwrap(), C);
     // Y rows, X columns, as DIM C: 3 rows, 2 columns.
     assert_display(&mut calc, "3 ENTER 2 f SIN TAN", "2.0000");
     assert_eq!(dims(&calc, MatrixName::C), (3, 2));
-    assert_stack(&calc, [2.0, 3.0, 0.0, 0.0]);
+    // The RCL left the descriptor C in Z.
+    assert_eq!(stack(&calc), [num(2.0), num(3.0), C, num(0.0)]);
     // RCL DIM I recalls rows then columns, as RCL DIM C.
     assert_display(&mut calc, "RCL SIN TAN", "2.0000");
     assert_stack(&calc, [2.0, 3.0, 2.0, 3.0]);
@@ -2117,11 +2107,11 @@ fn transpose_p151() {
     let mut calc = with(&[(MB, 2, 3, &["1", "2", "3", "4", "5", "9"])]);
     // A descriptor in X, a number in Y and something in LASTx stay as they are.
     calc.press_keys("5 ENTER RCL f CHS ex").unwrap();
-    let before = (stack(&calc), calc.last_x_value());
+    let before = (stack(&calc), calc.stack(LastX));
     assert_display(&mut calc, "f CHS 4", "b     3  2");
     assert_eq!(dims(&calc, MB), (3, 2));
     assert_elements(&calc, MB, &[1.0, 4.0, 2.0, 5.0, 3.0, 9.0]);
-    assert_eq!((stack(&calc), calc.last_x_value()), before);
+    assert_eq!((stack(&calc), calc.stack(LastX)), before);
     // Transposing again restores B.
     assert_display(&mut calc, "f CHS 4", "b     2  3");
     assert_elements(&calc, MB, &[1.0, 2.0, 3.0, 4.0, 5.0, 9.0]);
@@ -2139,7 +2129,7 @@ fn scalar_with_a_matrix_pp152_153() {
     assert_display(&mut calc, "1", "1");
     assert_display(&mut calc, "-", "b     2  3");
     assert_elements(&calc, MB, &[1.0, 3.0, 5.0, 7.0, 9.0, 17.0]);
-    assert_eq!(calc.x_value(), B);
+    assert_eq!(calc.stack(X), B);
 }
 
 /// B − A into C, pp. 153-154.
@@ -2252,7 +2242,7 @@ fn lu_decomposition_and_determinant_afh() {
         // The determinant replaces X, the descriptor of A moves to LASTx.
         calc.press_keys("f CHS 9").unwrap();
         assert_eq!(calc.x().to_f64(), det, "determinant of {values:?}");
-        assert_eq!(calc.last_x_value(), A);
+        assert_eq!(calc.stack(LastX), A);
         assert_elements(&calc, MC, &lu);
         assert!(calc.matrix(MC).is_lu());
         assert_eq!(calc.matrix(MC).pivots(), pivots);
@@ -2311,7 +2301,7 @@ fn reciprocal_of_a_matrix() {
     assert_display(&mut calc, "1/x", "b     2  2");
     assert_elements(&calc, MB, &[-1.0, 3.0, 1.0, -2.0]);
     // LASTx has the descriptor of A, X that of B, Y Z T are as they were.
-    assert_eq!(calc.last_x_value(), A);
+    assert_eq!(calc.stack(LastX), A);
     assert_eq!(stack(&calc), [B, num(8.0), num(8.0), num(7.0)]);
     assert!(!calc.matrix(MA).is_lu());
     // The inverse of an LU form equals the inverse of the original.
@@ -2489,7 +2479,7 @@ fn scalar_and_matrix_in_stack_order() {
         let mut calc = base.clone();
         calc.press_keys(&result_keys(MB)).unwrap();
         calc.press_keys(&keys).unwrap();
-        assert_eq!(calc.x_value(), B, "{keys}");
+        assert_eq!(calc.stack(X), B, "{keys}");
         assert_eq!(dims(&calc, MB), (2, 2));
         assert_elements(&calc, MB, &expected);
         assert_eq!(elements(&calc, MA), [1.0, 2.0, 4.0, 8.0], "{keys}");
@@ -2520,7 +2510,7 @@ fn result_matrix_aliasing_that_is_allowed() {
     // R = X.
     let mut calc = ab(&result_keys(MA));
     calc.press_keys("-").unwrap();
-    assert_eq!(calc.x_value(), A);
+    assert_eq!(calc.stack(X), A);
     assert_eq!(elements(&calc, MA), [18.0, 9.0, 9.0, 27.0]);
     // R = Y.
     let mut calc = ab(&result_keys(MB));
@@ -2572,9 +2562,9 @@ fn chs_on_a_matrix() {
     calc.press_keys(&format!("{} f CHS 9", rcl(MA))).unwrap();
     assert!(calc.matrix(MA).is_lu());
     calc.press_keys(&format!("7 {}", rcl(MA))).unwrap();
-    let before = (stack(&calc), calc.last_x_value());
+    let before = (stack(&calc), calc.stack(LastX));
     assert_display(&mut calc, "CHS", "A     2  2");
-    assert_eq!((stack(&calc), calc.last_x_value()), before);
+    assert_eq!((stack(&calc), calc.stack(LastX)), before);
     assert_elements(&calc, MA, &[-2.0, -3.0, -0.5, 0.5]);
     assert!(!calc.matrix(MA).is_lu());
     assert!(calc.matrix(MA).pivots().is_empty());
@@ -2814,8 +2804,8 @@ fn residual() {
     assert_elements(&calc, MD, &expected);
     assert!(!calc.matrix(MD).is_lu());
     assert!(calc.matrix(MD).pivots().is_empty());
-    assert_eq!(calc.last_x_value(), B);
-    assert_eq!(calc.x_value(), Value::Matrix(MD));
+    assert_eq!(calc.stack(LastX), B);
+    assert_eq!(calc.stack(X), Value::Matrix(MD));
     // A and B are unchanged.
     assert_eq!(elements(&calc, MA), [1.0, 2.0, 3.0, 4.0]);
     assert_eq!(elements(&calc, MB), [5.0, 6.0, 7.0, 8.0]);
@@ -2854,14 +2844,14 @@ fn norms() {
     calc.press_keys(&rcl(MA)).unwrap();
     let before = stack(&calc);
     assert_display(&mut calc, "f CHS 7", "18.0000");
-    assert_eq!(calc.last_x_value(), A);
+    assert_eq!(calc.stack(LastX), A);
     assert_eq!(stack(&calc)[1..], before[1..]);
     // The Frobenius norm is √136.
     calc.press_keys(&rcl(MA)).unwrap();
     let before = stack(&calc);
     assert_display(&mut calc, "f CHS 8", "11.6619");
     assert_eq!(calc.x().to_string(), "1.166190379E1");
-    assert_eq!(calc.last_x_value(), A);
+    assert_eq!(calc.stack(LastX), A);
     assert_eq!(stack(&calc)[1..], before[1..]);
     // The matrix itself is not touched.
     assert_eq!(elements(&calc, MA), [1.0, -2.0, 3.0, 4.0, 5.0, -9.0]);
@@ -2897,7 +2887,7 @@ fn norms_skip_the_next_line_with_a_number() {
         calc.press_keys("3 ENTER 5").unwrap();
         let before = stack(&calc);
         assert_display(&mut calc, &format!("f CHS {digit}"), "5.0000");
-        assert_eq!(calc.last_x_value(), num(5.0));
+        assert_eq!(calc.stack(LastX), num(5.0));
         assert_eq!(stack(&calc), before);
 
         // Program: MATRIX n, then the line 9.
@@ -2914,7 +2904,7 @@ fn norms_skip_the_next_line_with_a_number() {
         assert_eq!(calc.x().to_f64(), 9.0);
         let norm = if digit == 7 { 7.0 } else { 30f64.sqrt() };
         assert!((calc.y().to_f64() - norm).abs() < 1e-9, "{}", calc.y());
-        assert_eq!(calc.last_x_value(), A);
+        assert_eq!(calc.stack(LastX), A);
     }
 }
 
@@ -2988,7 +2978,7 @@ fn stack_and_lastx_effects() {
             let (re, im, last) = (
                 stack(&calc),
                 complex.then(|| imaginary(&calc)),
-                calc.last_x_value(),
+                calc.stack(LastX),
             );
             calc.press_keys(op).unwrap();
             let after = stack(&calc);
@@ -2997,20 +2987,20 @@ fn stack_and_lastx_effects() {
             match effect {
                 Effect::Binary => {
                     assert_eq!(after, [c, re[2], re[3], re[3]], "{context}");
-                    assert_eq!(calc.last_x_value(), re[0], "{context}");
+                    assert_eq!(calc.stack(LastX), re[0], "{context}");
                 }
                 Effect::Reciprocal => {
                     assert_eq!(after, [c, re[1], re[2], re[3]], "{context}");
-                    assert_eq!(calc.last_x_value(), re[0], "{context}");
+                    assert_eq!(calc.stack(LastX), re[0], "{context}");
                 }
                 Effect::Number => {
                     assert!(after[0].as_number().is_some(), "{context}");
                     assert_eq!(after[1..], re[1..], "{context}");
-                    assert_eq!(calc.last_x_value(), re[0], "{context}");
+                    assert_eq!(calc.stack(LastX), re[0], "{context}");
                 }
                 Effect::Keep => {
                     assert_eq!(after, re, "{context}");
-                    assert_eq!(calc.last_x_value(), last, "{context}");
+                    assert_eq!(calc.stack(LastX), last, "{context}");
                 }
             }
             if let Some(i) = im {
@@ -3024,7 +3014,7 @@ fn stack_and_lastx_effects() {
             // Stack lift stays enabled: the next number goes above the result.
             calc.press_keys("6").unwrap();
             assert_eq!(calc.x(), Real::from(6_u8), "{context}");
-            assert_eq!(calc.y_value(), after[0], "{context}");
+            assert_eq!(calc.stack(Y), after[0], "{context}");
         }
     }
 }
@@ -3260,18 +3250,18 @@ fn complex_transforms_leave_the_stack_alone() {
             calc.press_keys(&rcl(MA)).unwrap();
             let before = (
                 stack(&calc),
-                calc.last_x_value(),
+                calc.stack(LastX),
                 calc.result_matrix(),
                 elements(&calc, MB),
                 complex.then(|| imaginary(&calc)),
             );
             calc.press_keys(keys).unwrap();
-            assert_eq!(calc.x_value(), A, "{keys}");
+            assert_eq!(calc.stack(X), A, "{keys}");
             assert!(!calc.matrix(MA).is_lu(), "{keys}");
             assert!(calc.matrix(MA).pivots().is_empty(), "{keys}");
             let after = (
                 stack(&calc),
-                calc.last_x_value(),
+                calc.stack(LastX),
                 calc.result_matrix(),
                 elements(&calc, MB),
                 complex.then(|| imaginary(&calc)),

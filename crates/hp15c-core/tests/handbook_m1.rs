@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{assert_display, assert_stack, reg, run_table};
+use common::{Numbers, assert_display, assert_stack, reg, run_table};
 use hp15c_core::{AngleMode, Calculator, Error, Key, RadixMark, Real};
 
 #[test]

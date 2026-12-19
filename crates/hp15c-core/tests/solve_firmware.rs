@@ -16,6 +16,7 @@
 
 mod common;
 
+use common::Numbers;
 use hp15c_core::{Calculator, Real, RunState};
 
 /// How a run ends.

@@ -58,8 +58,7 @@ impl Reg {
     /// The name of data register `n` in indirect numbering, as the calculator writes it:
     /// `R0` to `R9`, `R.0` to `R.9` for 10 to 19, and `R20` and up for the registers a
     /// `DIM` adds. Use it to label what
-    /// [`Calculator::register_value_by_number`](crate::Calculator::register_value_by_number)
-    /// reads.
+    /// [`Calculator::register_by_number`](crate::Calculator::register_by_number) reads.
     ///
     /// It is an associated function because a `Reg` cannot hold R20 and up. A `Reg`'s
     /// own text comes from its [`Display`](std::fmt::Display) implementation.
@@ -229,8 +228,8 @@ const DEFAULT_HIGHEST: u8 = 19;
 
 /// The data registers and the index register I.
 ///
-/// Each holds a [`Value`]: a number or a matrix descriptor. [`Memory::get`] reads a number
-/// and [`Memory::get_value`] either kind.
+/// Each holds a [`Value`]: a number or a matrix descriptor, read with
+/// [`Memory::get_value`].
 ///
 /// Data registers are numbered 0 to `dd` in indirect numbering: 0 to 9 are R0 to R9, 10
 /// to 19 are R.0 to R.9, and 20 to 65 are R20 to R65. `dd` is the highest allocated
@@ -299,6 +298,7 @@ impl Memory {
     /// Returns [`Error::ImproperRegister`] if the register is above the highest
     /// allocated one, and [`Error::ImproperMatrixOperation`] if it holds a matrix
     /// descriptor.
+    #[cfg(test)]
     pub fn get(&self, reg: Reg) -> Result<Real, Error> {
         self.read_number(reg.into())
     }
@@ -349,6 +349,7 @@ impl Memory {
 
     /// Reads a register by slot as a number. Fails with [`Error::ImproperRegister`] above
     /// `dd` and with [`Error::ImproperMatrixOperation`] for a descriptor.
+    #[cfg(test)]
     pub(crate) fn read_number(&self, slot: Slot) -> Result<Real, Error> {
         self.read(slot)?.number()
     }

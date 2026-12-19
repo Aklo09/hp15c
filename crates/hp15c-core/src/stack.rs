@@ -4,6 +4,37 @@
 use crate::error::Error;
 use crate::matrix::Value;
 use crate::number::Real;
+use std::fmt;
+
+/// One of the five real stack registers, for [`Calculator::stack`].
+///
+/// [`Calculator::stack`]: crate::Calculator::stack
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StackRegister {
+    /// Register X, the displayed one.
+    X,
+    /// Register Y.
+    Y,
+    /// Register Z.
+    Z,
+    /// Register T, the top of the stack.
+    T,
+    /// The LASTx register, which holds X from before the last operation.
+    LastX,
+}
+
+impl fmt::Display for StackRegister {
+    /// Formats as `X`, `Y`, `Z`, `T` or `LASTx`, as the calculator names them.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(match self {
+            StackRegister::X => "X",
+            StackRegister::Y => "Y",
+            StackRegister::Z => "Z",
+            StackRegister::T => "T",
+            StackRegister::LastX => "LASTx",
+        })
+    }
+}
 
 /// The imaginary parts of the stack in complex mode: imaginary X, Y, Z and T and
 /// imaginary LASTx.
@@ -136,16 +167,19 @@ impl Stack {
     }
 
     /// Register Z as a number, or zero if it holds a matrix descriptor.
+    #[cfg(test)]
     pub fn z(&self) -> Real {
         self.z.number_or_zero()
     }
 
     /// Register T as a number, or zero if it holds a matrix descriptor.
+    #[cfg(test)]
     pub fn t(&self) -> Real {
         self.t.number_or_zero()
     }
 
     /// The LASTx register as a number, or zero if it holds a matrix descriptor.
+    #[cfg(test)]
     pub fn last_x(&self) -> Real {
         self.last_x.number_or_zero()
     }

@@ -128,7 +128,7 @@ crates/hp15c-core/src/
   parser.rs     Key presses → Op (f/g prefixes, pending STO/RCL/HYP arguments)
   pending.rs    Pending: the waiting instruction as Calculator::pending() reports it
   entry.rs      digit entry (digits, ., EEX, CHS, ←)
-  stack.rs      X Y Z T, LASTx, stack lift
+  stack.rs      X Y Z T, LASTx (StackRegister), stack lift
   program.rs    program memory: the lines, the current line, editing, label search
   exec.rs       running programs: RunState, step(), the return stack, driving SOLVE and ∫
   program_text.rs  saving and loading programs as text
@@ -151,7 +151,7 @@ crates/hp15c-app/src/         the prototype front end (eframe/egui; Milestone 8)
   panel.rs      the side panel: stack, registers, pending instruction, program listing
   fonts.rs      DejaVu Sans (assets/) as a fallback for the label symbols
 crates/hp15c-core/tests/
-  common/mod.rs        assert_display / assert_stack helpers
+  common/mod.rs        assert_display / assert_stack helpers, and Numbers: registers read as numbers
   handbook_m1.rs, handbook_m2.rs, handbook_m3.rs, handbook_m4.rs,
   handbook_m5.rs, handbook_m6.rs, handbook_programs.rs,
   handbook_complex_programs.rs, handbook_matrix_programs.rs,

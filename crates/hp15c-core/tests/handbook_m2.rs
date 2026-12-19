@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{assert_display, assert_stack, reg, run_table};
+use common::{Numbers, assert_display, assert_stack, reg, run_table};
 use hp15c_core::{Calculator, Real};
 
 /// `9.999999999E99` as the calculator clamps an overflow.
