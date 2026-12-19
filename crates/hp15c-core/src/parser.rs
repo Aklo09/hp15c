@@ -421,7 +421,9 @@ impl Parser {
                 let reg = match key {
                     Key::Tan if !dot => Some(RegArg::Direct(Reg::I)),
                     Key::Cos if !dot => Some(RegArg::Indirect),
-                    _ if !dot && matrix_of(key).is_some() => matrix_of(key).map(RegArg::Matrix),
+                    _ if !dot && MatrixName::from_key(key).is_some() => {
+                        MatrixName::from_key(key).map(RegArg::Matrix)
+                    }
                     _ => key.digit().map(|n| digit_register(n, dot)),
                 };
                 if let Some(reg) = reg {
@@ -438,7 +440,7 @@ impl Parser {
                     Key::Add | Key::Subtract | Key::Multiply | Key::Divide if plain => {
                         self.pending = Some(Pending::Memory {
                             recall,
-                            arith: arith_of(key),
+                            arith: ArithOp::from_key(key),
                             dot,
                         });
                     }
@@ -449,7 +451,7 @@ impl Parser {
             Pending::RowCol { recall } => {
                 let arg = match key {
                     Key::Cos => ElementArg::Indirect,
-                    _ => ElementArg::Matrix(matrix_of(key)?),
+                    _ => ElementArg::Matrix(MatrixName::from_key(key)?),
                 };
                 Some(if recall {
                     Op::RclRowCol(arg)
@@ -459,7 +461,7 @@ impl Parser {
             }
             Pending::RclDim => dim_arg(key).map(Op::RclDim),
             Pending::Dim => dim_arg(key).map(Op::Dim),
-            Pending::MatrixOf { recall } => matrix_of(key).map(|name| {
+            Pending::MatrixOf { recall } => MatrixName::from_key(key).map(|name| {
                 if recall {
                     Op::RclMatrix(name)
                 } else {
@@ -467,7 +469,7 @@ impl Parser {
                 }
             }),
             Pending::MatrixFn => key.digit().map(|d| Op::Matrix(MatrixFn::from_digit(d))),
-            Pending::Result => matrix_of(key).map(Op::SetResult),
+            Pending::Result => MatrixName::from_key(key).map(Op::SetResult),
             Pending::Target { gsb, dot } => {
                 let make = |target| {
                     if gsb {
@@ -537,7 +539,7 @@ impl Parser {
                 }
                 None
             }
-            Pending::Test => Some(Op::Test(test_of(key.digit()?))),
+            Pending::Test => Some(Op::Test(Test::from_digit(key.digit()?))),
             Pending::Flag(kind) => {
                 let flag = if key == Key::Tan {
                     FlagArg::Indirect
@@ -558,7 +560,9 @@ impl Parser {
                         self.pending = Some(Pending::Register { kind, dot: true });
                         return None;
                     }
-                    _ if !dot && matrix_of(key).is_some() => RegArg::Matrix(matrix_of(key)?),
+                    _ if !dot && MatrixName::from_key(key).is_some() => {
+                        RegArg::Matrix(MatrixName::from_key(key)?)
+                    }
                     _ => digit_register(key.digit()?, dot),
                 };
                 Some(match kind {
@@ -579,7 +583,9 @@ impl Parser {
             Key::Eex => Some(Op::Eex),
             Key::Chs => Some(Op::Chs),
             Key::Enter => Some(Op::Enter),
-            Key::Add | Key::Subtract | Key::Multiply | Key::Divide => arith_of(key).map(Op::Arith),
+            Key::Add | Key::Subtract | Key::Multiply | Key::Divide => {
+                ArithOp::from_key(key).map(Op::Arith)
+            }
             Key::Sqrt | Key::Ex | Key::TenX | Key::Yx | Key::Reciprocal => {
                 if self.user {
                     label_call(key)
@@ -616,10 +622,11 @@ impl Parser {
     }
 
     fn gold(&mut self, key: Key) -> Option<Op> {
+        if let Some(kind) = FormatKind::from_key(key) {
+            self.pending = Some(Pending::Notation(kind));
+            return None;
+        }
         let pending = match key {
-            Key::D7 => Pending::Notation(FormatKind::Fix),
-            Key::D8 => Pending::Notation(FormatKind::Sci),
-            Key::D9 => Pending::Notation(FormatKind::Eng),
             Key::Gto => Pending::Hyp { inverse: false },
             Key::Sst => Pending::Label { dot: false },
             Key::Sin => Pending::Dim,
@@ -759,26 +766,7 @@ fn label_of(key: Key, dot: bool) -> Option<Label> {
     if dot {
         return None;
     }
-    match key {
-        Key::Sqrt => Some(Label::A),
-        Key::Ex => Some(Label::B),
-        Key::TenX => Some(Label::C),
-        Key::Yx => Some(Label::D),
-        Key::Reciprocal => Some(Label::E),
-        _ => None,
-    }
-}
-
-/// The matrix named by one of the keys A to E (√x, eˣ, 10ˣ, yˣ and 1/x).
-fn matrix_of(key: Key) -> Option<MatrixName> {
-    match key {
-        Key::Sqrt => Some(MatrixName::A),
-        Key::Ex => Some(MatrixName::B),
-        Key::TenX => Some(MatrixName::C),
-        Key::Yx => Some(MatrixName::D),
-        Key::Reciprocal => Some(MatrixName::E),
-        _ => None,
-    }
+    MatrixName::from_key(key).map(Label::from)
 }
 
 /// The operand of `DIM` selected by COS, TAN or one of the matrix keys A to E.
@@ -786,24 +774,7 @@ fn dim_arg(key: Key) -> Option<DimArg> {
     match key {
         Key::Cos => Some(DimArg::Registers),
         Key::Tan => Some(DimArg::Indirect),
-        _ => matrix_of(key).map(DimArg::Matrix),
-    }
-}
-
-/// The test selected by `TEST n`.
-fn test_of(n: Digit) -> Test {
-    match n.get() {
-        0 => Test::XNeZero,
-        1 => Test::XGtZero,
-        2 => Test::XLtZero,
-        3 => Test::XGeZero,
-        4 => Test::XLeZero,
-        5 => Test::XEqY,
-        6 => Test::XNeY,
-        7 => Test::XGtY,
-        8 => Test::XLtY,
-        // A `Digit` is at most 9.
-        _ => Test::XGeY,
+        _ => MatrixName::from_key(key).map(DimArg::Matrix),
     }
 }
 
@@ -822,16 +793,6 @@ fn memory_op(recall: bool, arith: Option<ArithOp>, reg: RegArg, user: bool) -> O
         (false, Some(a), _) => Op::StoArith(a, reg),
         (true, None, None) => Op::Rcl(reg),
         (true, Some(a), _) => Op::RclArith(a, reg),
-    }
-}
-
-fn arith_of(key: Key) -> Option<ArithOp> {
-    match key {
-        Key::Add => Some(ArithOp::Add),
-        Key::Subtract => Some(ArithOp::Sub),
-        Key::Multiply => Some(ArithOp::Mul),
-        Key::Divide => Some(ArithOp::Div),
-        _ => None,
     }
 }
 

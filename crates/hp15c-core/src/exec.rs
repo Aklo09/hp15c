@@ -17,7 +17,7 @@ use crate::FormatKind;
 use crate::error::Error;
 use crate::math::integrate::{Digits, Integrator, Step as IntegrateStep};
 use crate::math::solve::{Solver, Step};
-use crate::matrix::{MatrixName, Value};
+use crate::matrix::Value;
 use crate::memory;
 use crate::number::Real;
 use crate::op::{Label, Op, Target};
@@ -452,13 +452,7 @@ impl Calculator {
             // The letter of a descriptor in I names the label; nothing else of the matrix
             // counts (Owner's Handbook p. 174).
             Target::Indirect => match self.memory.index_value() {
-                Value::Matrix(name) => match name {
-                    MatrixName::A => Label::A,
-                    MatrixName::B => Label::B,
-                    MatrixName::C => Label::C,
-                    MatrixName::D => Label::D,
-                    MatrixName::E => Label::E,
-                },
+                Value::Matrix(name) => Label::from(name),
                 Value::Number(_) => {
                     let index = self.index_magnitude()?;
                     if self.memory.index_register().is_negative() {
