@@ -14,7 +14,7 @@ const PROGRAM_KEY: &str = "program";
 /// Space between the display and the keyboard, at scale 1.
 const DISPLAY_GAP: f32 = 12.0;
 /// Width and height of the button that opens and closes the panel, large enough for a
-/// finger at any scale.
+/// finger. The button is smaller where the display leaves less room beside it.
 const PANEL_BUTTON: f32 = 40.0;
 /// The height the line about typed keys needs under the keyboard.
 const HINT_HEIGHT: f32 = 12.0;
@@ -205,6 +205,24 @@ impl App {
         }
     }
 
+    /// Loads the program in the Program text window's load box and keeps the outcome to
+    /// show.
+    ///
+    /// The driver is not reset. A load that succeeds lets go of a held key, which
+    /// [`Driver::tick`] then forgets; one that fails changes nothing, so a held key keeps
+    /// its 3-second timeout.
+    fn load_program_text(&mut self) {
+        self.program_text.result = Some(
+            self.calc
+                .load_program(&self.program_text.input)
+                .map(|()| loaded_message(self.calc.program_lines().len()))
+                .map_err(|e| e.to_string()),
+        );
+        if !self.calc.is_held() {
+            self.held = None;
+        }
+    }
+
     /// Resets the calculator as a Continuous Memory reset does.
     fn reset(&mut self) {
         self.calc = Calculator::new();
@@ -268,8 +286,9 @@ impl App {
     }
 
     /// Draws the display, the keyboard and the panel button in `rect`, which has the
-    /// calculator's shape, at time `now` (seconds). `open` says whether the panel shows,
-    /// and the button changes it.
+    /// calculator's shape, at time `now` (seconds), and applies the keys pressed on the
+    /// keyboard to the calculator. `open` says whether the panel shows, and the button
+    /// changes it.
     fn show_calculator(
         &mut self,
         ui: &mut Ui,
@@ -366,13 +385,7 @@ impl App {
                         );
                     });
                 if ui.button("Load").clicked() {
-                    self.driver.reset();
-                    self.program_text.result = Some(
-                        self.calc
-                            .load_program(&self.program_text.input)
-                            .map(|()| loaded_message(self.calc.program_lines().len()))
-                            .map_err(|e| e.to_string()),
-                    );
+                    self.load_program_text();
                 }
                 match &self.program_text.result {
                     Some(Ok(message)) => {
@@ -489,7 +502,7 @@ impl eframe::App for App {
 mod tests {
     use super::*;
     use eframe::egui::Event;
-    use hp15c_core::StackRegister;
+    use hp15c_core::{MatrixName, Real, StackRegister};
 
     fn press_all(app: &mut App, keys: &str) {
         for key in keys.split_whitespace() {
@@ -594,6 +607,42 @@ mod tests {
         // The pointer button coming up later does nothing.
         app.apply(KeyAction::PointerUp, 1.0);
         assert_eq!(app.calculator().display(), Calculator::new().display());
+    }
+
+    #[test]
+    fn a_failed_load_keeps_the_hold_timeout() {
+        let mut app = waiting_to_store();
+        app.apply(KeyAction::PointerDown(Key::Sqrt), 0.0);
+        assert_eq!(app.calculator().display().text, "A  1,1");
+        app.program_text.input = "99".to_owned();
+        app.load_program_text();
+        assert!(matches!(app.program_text.result, Some(Err(_))));
+        assert!(app.calculator().is_held());
+        assert_eq!(app.held, Some((Key::Sqrt, Source::Pointer)));
+        // The hold still times out after 3 seconds.
+        assert_eq!(app.driver.tick(&mut app.calc, 3.0), Wake::Idle);
+        assert_eq!(app.calculator().display().text, "null");
+    }
+
+    #[test]
+    fn a_load_lets_go_of_the_held_key() {
+        let mut app = waiting_to_store();
+        app.apply(KeyAction::PointerDown(Key::Sqrt), 0.0);
+        app.program_text.input = "43 11".to_owned();
+        app.load_program_text();
+        assert_eq!(
+            app.program_text.result,
+            Some(Ok("Loaded 1 line".to_owned()))
+        );
+        assert!(!app.calculator().is_held());
+        assert_eq!(app.held, None);
+        assert_eq!(app.driver.tick(&mut app.calc, 3.0), Wake::Idle);
+        // The pointer button coming up later stores nothing.
+        app.apply(KeyAction::PointerUp, 4.0);
+        assert_eq!(
+            app.calculator().matrix(MatrixName::A).get(1, 1),
+            Some(Real::ZERO)
+        );
     }
 
     #[test]

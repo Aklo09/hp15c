@@ -1,7 +1,8 @@
 //! The readable forms of an [`Op`]: its name, the keys that type it, their labels and the
 //! keycodes of its program line.
 //!
-//! The name of a [`Pending`] instruction comes from the same tables.
+//! The name of a [`Pending`] instruction has a table of its own, written in the same
+//! symbols.
 
 use crate::digit::Digit;
 use crate::invariant::Invariant;
@@ -22,8 +23,9 @@ impl fmt::Display for Op {
     ///
     /// Every instruction has a name, programmable or not. `GTO CHS nnn` shows the last
     /// three digits of its line number, as [`Op::keys`] does. A "User" form (see
-    /// [`Op::is_user_form`]) starts with `USER`, as in `USER STO A`. The name never says
-    /// how the instruction is keyed in; [`Op::keys`] does.
+    /// [`Op::is_user_form`]) starts with `USER`, as in `USER STO A`. Apart from the `g`
+    /// of `STO g A` and `RCL g (i)`, the name does not say how the instruction is keyed
+    /// in; [`Op::keys`] does.
     ///
     /// # Examples
     ///
@@ -132,8 +134,10 @@ impl fmt::Display for Pending {
     ///
     /// The name is the start of the name of the instruction its argument completes:
     /// `STO + .` becomes `STO + .3`, and `GTO CHS 01` becomes `GTO CHS 012`. Like
-    /// [`Op`]'s, it never says how the instruction was keyed in, so `f GTO` and the
-    /// `GTO f` of a `GTO f SIN` are both shown by what they wait for (`HYP`, `DIM`).
+    /// [`Op`]'s, and apart from the `g` of `STO g` and `RCL g`, it does not say how the
+    /// instruction was keyed in, so `f GTO` is shown by what it waits for (`HYP`).
+    /// `GTO f` still shows `GTO`; the following `SIN` cancels the `GTO` and starts `DIM`,
+    /// which then shows as `DIM`.
     ///
     /// # Examples
     ///
@@ -493,7 +497,9 @@ impl Op {
     /// instruction has keys, programmable or not. `GTO CHS nnn` uses the last three
     /// digits of its line number.
     ///
-    /// Feeding the keys to the calculator gives back exactly this instruction.
+    /// Feeding the keys to the calculator gives back exactly this instruction, except
+    /// for an [`Op::GotoLine`] of 1000 or more, whose keys give the line number modulo
+    /// 1000: `GotoLine(1005)` keys as `GTO CHS 005`, which reads back as `GotoLine(5)`.
     ///
     /// # Examples
     ///

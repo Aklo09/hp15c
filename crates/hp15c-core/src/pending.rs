@@ -109,7 +109,7 @@ pub enum Pending {
         /// Whether `.` was typed.
         dot: bool,
     },
-    /// `∫xy` (`f *`), then an optional `.`.
+    /// `∫` (the `∫ˣᵧ` key, `f *`), then an optional `.`.
     Integrate {
         /// Whether `.` was typed.
         dot: bool,

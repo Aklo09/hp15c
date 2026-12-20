@@ -424,12 +424,11 @@ impl Memory {
     }
 
     /// Sets the highest allocated data register to `dd`. Registers above `dd` are
-    /// discarded and new ones start at zero.
+    /// discarded and new ones start at zero. A `dd` of 0 is treated as 1.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InsufficientMemory`] if `dd` is above 65. A `dd` of 0 is treated
-    /// as 1.
+    /// Returns [`Error::InsufficientMemory`] if `dd` is above 65.
     pub fn resize(&mut self, dd: u8) -> Result<(), Error> {
         if dd > MAX_HIGHEST {
             return Err(Error::InsufficientMemory);

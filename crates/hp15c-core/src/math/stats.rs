@@ -172,7 +172,8 @@ impl Sums {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::ImproperStatistics`] if `n ≤ 1` or all x are equal.
+    /// Returns [`Error::ImproperStatistics`] if `n ≤ 1`, or if `n Σx² − (Σx)²` is not
+    /// positive (all x equal; rounding can also cause this for distinct, nearly equal x).
     pub fn regression(self) -> Result<Arith<(Real, Real)>, Error> {
         let mut ops = Ops::default();
         let (intercept, slope) = self.line(&mut ops)?;

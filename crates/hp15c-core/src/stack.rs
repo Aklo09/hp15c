@@ -220,8 +220,8 @@ impl ImaginaryStack {
 ///
 /// When lift is enabled, keying in or recalling a number pushes the stack up (T is lost).
 /// When it is disabled, the new number overwrites X. Only [`Stack::push`],
-/// [`Stack::push_value`] and [`Stack::set_lift`] change the flag; the other methods leave
-/// it as it is.
+/// [`Stack::push_value`] (and so [`Stack::recall_last_x`]) and [`Stack::set_lift`] change
+/// the flag; the other methods leave it as it is.
 ///
 /// In complex mode the stack also holds an [`ImaginaryStack`], which every method here
 /// moves along with the real registers, as the method docs say. Outside complex mode
@@ -328,8 +328,9 @@ impl Stack {
     ///
     /// Enables lift afterwards. Used for keying in and for RCL.
     ///
-    /// The imaginary stack lifts with the real one. After the lift, imaginary X becomes
-    /// zero unless the previous operation was `←` or CLx (see [`Stack::set_clear_imaginary`]).
+    /// The imaginary stack lifts with the real one when lift is enabled. Whether it lifts
+    /// or not, imaginary X then becomes zero if the last operation that was not neutral
+    /// was neither `←` nor CLx (see [`Stack::set_clear_imaginary`]).
     pub fn push(&mut self, value: Real) {
         self.push_value(Value::Number(value));
     }
@@ -641,8 +642,9 @@ impl Stack {
 
     /// Sets the stack-lift flag.
     ///
-    /// The other methods, except [`Stack::push`], leave the flag alone; the caller sets
-    /// it after each instruction.
+    /// The other methods, except [`Stack::push`], [`Stack::push_value`] and
+    /// [`Stack::recall_last_x`] (which calls it), leave the flag alone; the caller sets it
+    /// after each instruction.
     pub fn set_lift(&mut self, enabled: bool) {
         self.lift = enabled;
     }

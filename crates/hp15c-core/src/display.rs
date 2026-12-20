@@ -155,8 +155,7 @@ impl RadixMark {
 }
 
 /// The signed digit count `n` that the uncertainty of ∫ uses, from
-/// [`MIN_DIGITS`](crate::math::integrate::MIN_DIGITS) (−6) to
-/// [`MAX_DIGITS`](crate::math::integrate::MAX_DIGITS) (9).
+/// [`MIN_DIGITS`] (−6) to [`MAX_DIGITS`] (9).
 ///
 /// FIX, SCI and ENG with a digit n set it to n. With `I` they set it to the integer part
 /// of I limited to that range, while [`Notation`] keeps only 0 to 9 of it for the
@@ -595,7 +594,7 @@ fn eng(x: Real, digit: Digit) -> String {
 /// `001-  44 .3`. A decimal point or a comma shares the cell before it and takes none, so
 /// a field `.n` is a blank cell with the point, then `n` (see
 /// [`Listing::display_cells`](crate::listing::Listing::display_cells)). Line 000, or a
-/// line without a listing, shows only `000-`.
+/// line without a listing, shows only its number and the dash, such as `000-` or `005-`.
 ///
 /// The text uses the power-up convention;
 /// [`Calculator::display`](crate::Calculator::display) applies the [`RadixMark`].

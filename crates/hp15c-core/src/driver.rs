@@ -47,7 +47,7 @@ pub enum Wake {
 /// time takes it as `now`, in seconds from any clock that does not go backwards, and
 /// every method except [`Driver::reset`] takes the calculator by `&mut`. A front end
 /// creates one driver per calculator and calls [`Driver::reset`] when it replaces the
-/// calculator or loads a program.
+/// calculator.
 ///
 /// A program runs up to 500 instructions per [`Driver::tick`]. After a `PSE` it stays
 /// paused until a second has passed. A key held for 3 seconds calls
@@ -109,9 +109,10 @@ impl Driver {
 
     /// Puts `key` down at time `now` and keeps it there until [`Driver::release`].
     ///
-    /// It ends any key that was held, and stops a running or paused program. The driver
-    /// tells the calculator when the key has been down for 3 seconds, as [`Driver::tick`]
-    /// describes. See [`Calculator::hold`].
+    /// It ends any key that was held, and stops a running or paused program. If the key
+    /// only stops a program, the calculator does not hold it, and the driver does not
+    /// time it. Otherwise the driver tells the calculator when the key has been down for
+    /// 3 seconds, as [`Driver::tick`] describes. See [`Calculator::hold`].
     ///
     /// # Examples
     ///
@@ -135,7 +136,7 @@ impl Driver {
     pub fn hold(&mut self, calc: &mut Calculator, key: Key, now: f64) {
         calc.hold(key);
         self.resume_at = None;
-        self.held_since = Some(now);
+        self.held_since = calc.is_held().then_some(now);
     }
 
     /// Lets go of the held key. It does nothing when no key is held.
@@ -163,7 +164,9 @@ impl Driver {
 
     /// Forgets the pause and the hold, without touching the calculator.
     ///
-    /// Call it after replacing the calculator or loading a program.
+    /// Call it after replacing the calculator. Loading a program does not need it:
+    /// [`Driver::tick`] forgets a hold that the calculator let go of, and ends a pause
+    /// that the load stopped.
     ///
     /// # Examples
     ///
@@ -183,11 +186,12 @@ impl Driver {
 
     /// Advances the calculator to time `now`; call it once per frame.
     ///
-    /// First, if the held key has been down for 3 seconds, it calls
-    /// [`Calculator::hold_timeout`] once for that hold. Then, while a program runs, it
-    /// executes up to 500 instructions. On a `PSE` it leaves the program alone until one
-    /// second after the pause began, then continues it. It does nothing to a calculator
-    /// that is idle.
+    /// First, if the calculator no longer holds the key that [`Driver::hold`] put down
+    /// (see [`Calculator::is_held`]), it forgets that hold. Otherwise, if the key has
+    /// been down for 3 seconds, it calls [`Calculator::hold_timeout`] once for that
+    /// hold. Then, while a program runs, it executes up to 500 instructions. On a `PSE`
+    /// it leaves the program alone until one second after the pause began, then continues
+    /// it. It does nothing to a calculator that is idle.
     ///
     /// Returns when to call again: [`Wake::NextFrame`] while a program runs, otherwise
     /// the earlier of the pause end and the hold's 3-second deadline as [`Wake::At`],
@@ -210,6 +214,9 @@ impl Driver {
     /// # Ok::<(), hp15c_core::ParseKeyError>(())
     /// ```
     pub fn tick(&mut self, calc: &mut Calculator, now: f64) -> Wake {
+        if !calc.is_held() {
+            self.held_since = None;
+        }
         if self
             .held_since
             .is_some_and(|since| now >= since + HOLD_SECS)
@@ -311,6 +318,31 @@ mod tests {
         assert_eq!(driver.tick(&mut calc, 0.0), Wake::NextFrame);
         assert_eq!(driver.tick(&mut calc, 1.0), Wake::NextFrame);
         assert_eq!(calc.run_state(), RunState::Running);
+    }
+
+    #[test]
+    fn a_held_key_that_only_stops_a_program_has_no_timeout() {
+        let mut calc = Calculator::new();
+        let mut driver = Driver::default();
+        // LBL A, GTO A: loops for ever.
+        calc.press_keys("g R/S f SST sqrt GTO sqrt g R/S f sqrt")
+            .unwrap();
+        assert_eq!(driver.tick(&mut calc, 0.0), Wake::NextFrame);
+        driver.hold(&mut calc, Key::D5, 0.0);
+        assert!(!calc.is_held());
+        assert_eq!(driver.tick(&mut calc, 1.0), Wake::Idle);
+    }
+
+    #[test]
+    fn loading_a_program_ends_the_hold_without_a_reset() {
+        let mut calc = Calculator::new();
+        let mut driver = Driver::default();
+        calc.load_program("7\n8").unwrap();
+        driver.hold(&mut calc, Key::Sst, 0.0);
+        assert_eq!(driver.tick(&mut calc, 1.0), Wake::At(3.0));
+        calc.load_program("43 11").unwrap();
+        assert_eq!(driver.tick(&mut calc, 2.0), Wake::Idle);
+        assert_eq!(driver.tick(&mut calc, 5.0), Wake::Idle);
     }
 
     #[test]

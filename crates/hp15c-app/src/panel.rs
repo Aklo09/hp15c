@@ -18,7 +18,7 @@ fn format_real(calc: &Calculator, value: Real) -> String {
 }
 
 /// The stack as `(name, text)` rows, T first, then Z, Y, X and LASTx. In Complex mode
-/// each text ends with the imaginary part, as `value  i value`.
+/// each text ends with the imaginary part, as `value   i value`.
 pub fn stack_rows(calc: &Calculator) -> Vec<(String, String)> {
     let reals = [
         StackRegister::T,
@@ -81,7 +81,7 @@ pub fn flag_hint(n: u8) -> &'static str {
 }
 
 /// One listing row: the line number, the keycodes as the calculator shows them and the
-/// instruction name, for example `003 42,21,11  LBL A`. Line 0 is `000`.
+/// instruction name, for example `003 42,21,11  LBL A`.
 pub fn program_row(line: usize, op: Op) -> String {
     let codes = op.listing().map(|l| l.to_string()).unwrap_or_default();
     format!("{line:03} {codes:>8}  {op}")
@@ -238,7 +238,8 @@ fn program_heading(ui: &mut Ui, calc: &Calculator) {
     ui.heading(format!("Program{mode}"));
 }
 
-/// Draws the program lines from 000 and returns the current one.
+/// Draws the program lines from 000, a row of its own that reads just `000`, and returns
+/// the current one.
 fn program_lines(ui: &mut Ui, calc: &Calculator) -> Option<egui::Response> {
     let lines = calc.program_lines();
     let rows = std::iter::once("000".to_owned()).chain(

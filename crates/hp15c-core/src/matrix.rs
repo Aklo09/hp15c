@@ -4,7 +4,7 @@
 //! of one of the matrices. A [`Matrix`] has its own rows, columns and elements; the
 //! calculator keeps the five of them in [`Matrices`], together with the result matrix.
 //! Every element takes one register of the pool shared with data registers, program
-//! memory and the complex stack, at most [`MAX_ELEMENTS`] in all (Owner's Handbook
+//! memory and the complex stack, at most 64 in all (Owner's Handbook
 //! pp. 140 and 218). Single elements are read and written through R0 and R1, or through
 //! the stack, by the STO and RCL forms in [`Op`](crate::Op).
 
@@ -558,7 +558,7 @@ impl Matrix {
 /// [`Matrices::count_with`]) before it changes a dimension.
 ///
 /// With the `serde` feature, deserializing fails if a matrix is invalid (see
-/// [`Matrix`]) or the matrices hold more than [`MAX_ELEMENTS`] elements together.
+/// [`Matrix`]) or the matrices hold more than 64 elements together.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "MatricesRepr"))]

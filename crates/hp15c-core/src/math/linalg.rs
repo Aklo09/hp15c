@@ -27,7 +27,8 @@
 //!   zero to 10 digits. That is what is stored, and later steps use the stored values. A
 //!   quotient or a square root is exact and rounded the same way.
 //! - Scalar × matrix and matrix + matrix are single exact operations, not sums. The
-//!   caller does them with [`Real`] arithmetic.
+//!   caller does them with [`Real`] arithmetic, except that [`scaled_inverse`] multiplies
+//!   its inverse by a scalar itself.
 //!
 //! The order of the terms and the intermediate rounding of each operation are described
 //! on its function: [`multiply`], [`residual`], [`row_norm`], [`frobenius_norm`],
@@ -985,7 +986,7 @@ pub fn solve(
 }
 
 /// Returns `scale · A⁻¹` for the matrix `A` given by its LU decomposition and pivot
-/// record. The inverse is `scale = 1`.
+/// record. With `scale = 1` the result is the inverse itself.
 ///
 /// The result is not computed by solving with the identity. It is formed from U⁻¹ and L⁻¹
 /// with rounded 10-digit entries, which are multiplied:
