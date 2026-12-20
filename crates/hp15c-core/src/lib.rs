@@ -1922,25 +1922,25 @@ impl Calculator {
             }
             Op::ToPolar if self.flags.complex() => {
                 let z = math::complex::Complex::new(self.stack.number_x()?, self.imaginary_x());
-                let result = math::complex::to_polar(z, self.angle)?;
+                let result = math::complex::to_polar(z, self.angle);
                 let z = self.checked(result);
                 self.stack.complex_unary_result(z.re, z.im);
             }
             Op::ToRect if self.flags.complex() => {
                 let z = math::complex::Complex::new(self.stack.number_x()?, self.imaginary_x());
-                let result = math::complex::to_rect(z, self.angle)?;
+                let result = math::complex::to_rect(z, self.angle);
                 let z = self.checked(result);
                 self.stack.complex_unary_result(z.re, z.im);
             }
             Op::ToPolar => {
                 let (x, y) = (self.stack.number_x()?, self.stack.number_y()?);
-                let polar = math::conv::to_polar(x, y, self.angle)?;
+                let polar = math::conv::to_polar(x, y, self.angle);
                 let (r, theta) = self.checked(polar);
                 self.stack.pair_result(r, theta);
             }
             Op::ToRect => {
                 let (r, theta) = (self.stack.number_x()?, self.stack.number_y()?);
-                let rect = math::conv::to_rect(r, theta, self.angle)?;
+                let rect = math::conv::to_rect(r, theta, self.angle);
                 let (x, y) = self.checked(rect);
                 self.stack.pair_result(x, y);
             }

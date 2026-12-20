@@ -24,8 +24,7 @@
 //! # Ok::<(), hp15c_core::ParseRealError>(())
 //! ```
 
-use super::sci::{from_radians, sin_cos};
-use crate::error::Error;
+use super::sci::{from_radians, rounded, sin_cos};
 use crate::invariant::Invariant;
 use crate::number::{Arith, Real};
 use crate::op::AngleMode;
@@ -43,11 +42,6 @@ const EXACT_DECIMALS: i32 = 20;
 /// and not −180°. A point just below that axis rounds to −180°.
 /// The origin gives `(0, 0)`. `overflow` is set if `r` is out of the range.
 ///
-/// # Errors
-///
-/// Never fails. The `Result` is that of [`Real::from_f64`], which fails only for NaN,
-/// and no finite argument gives NaN here.
-///
 /// # Examples
 ///
 /// ```
@@ -55,20 +49,19 @@ const EXACT_DECIMALS: i32 = 20;
 /// use hp15c_core::{AngleMode, Real};
 ///
 /// let (x, y) = (Real::from(3_u8), Real::from(4_u8));
-/// let (r, theta) = to_polar(x, y, AngleMode::Deg)?.value;
+/// let (r, theta) = to_polar(x, y, AngleMode::Deg).value;
 /// assert_eq!(r, Real::from(5_u8));
 /// assert_eq!(theta.to_string(), "5.313010235E1");
 ///
 /// // The negative x axis is at +180°.
-/// let (_, theta) = to_polar(-Real::ONE, Real::ZERO, AngleMode::Deg)?.value;
+/// let (_, theta) = to_polar(-Real::ONE, Real::ZERO, AngleMode::Deg).value;
 /// assert_eq!(theta, Real::from(180_u8));
-/// # Ok::<(), hp15c_core::Error>(())
 /// ```
-pub fn to_polar(x: Real, y: Real, mode: AngleMode) -> Result<Arith<(Real, Real)>, Error> {
+pub fn to_polar(x: Real, y: Real, mode: AngleMode) -> Arith<(Real, Real)> {
     let (xf, yf) = (x.to_f64(), y.to_f64());
-    let r = Real::from_f64(xf.hypot(yf))?;
-    let theta = from_radians(yf.atan2(xf), mode)?;
-    Ok(r.zip(theta))
+    let r = rounded(xf.hypot(yf));
+    let theta = from_radians(yf.atan2(xf), mode);
+    r.zip(theta)
 }
 
 /// Returns the rectangular form `(x, y)` of the point with radius `r` and angle `theta`
@@ -77,11 +70,6 @@ pub fn to_polar(x: Real, y: Real, mode: AngleMode) -> Result<Arith<(Real, Real)>
 /// The angle is reduced exactly, as [`sin`](super::sci::sin) and [`cos`](super::sci::cos)
 /// do, so right angles give exact results: `r = 1`, `θ = 90°` gives `x = 0`.
 ///
-/// # Errors
-///
-/// Never fails. The `Result` is that of [`Real::from_f64`], which fails only for NaN,
-/// and no finite argument gives NaN here.
-///
 /// # Examples
 ///
 /// ```
@@ -89,18 +77,17 @@ pub fn to_polar(x: Real, y: Real, mode: AngleMode) -> Result<Arith<(Real, Real)>
 /// use hp15c_core::{AngleMode, Real};
 ///
 /// // The cosine of 90° is exactly zero, not 6×10⁻¹⁷ as in binary floating point.
-/// let (x, y) = to_rect(Real::ONE, Real::from(90_u8), AngleMode::Deg)?.value;
+/// let (x, y) = to_rect(Real::ONE, Real::from(90_u8), AngleMode::Deg).value;
 /// assert_eq!((x, y), (Real::ZERO, Real::ONE));
 ///
-/// let (x, y) = to_rect(Real::from(2_u8), Real::from(30_u8), AngleMode::Deg)?.value;
+/// let (x, y) = to_rect(Real::from(2_u8), Real::from(30_u8), AngleMode::Deg).value;
 /// assert_eq!(x.to_string(), "1.732050808E0");
 /// assert_eq!(y, Real::ONE);
-/// # Ok::<(), hp15c_core::Error>(())
 /// ```
-pub fn to_rect(r: Real, theta: Real, mode: AngleMode) -> Result<Arith<(Real, Real)>, Error> {
+pub fn to_rect(r: Real, theta: Real, mode: AngleMode) -> Arith<(Real, Real)> {
     let (s, c) = sin_cos(theta, mode);
     let rf = r.to_f64();
-    Ok(Real::from_f64(rf * c)?.zip(Real::from_f64(rf * s)?))
+    rounded(rf * c).zip(rounded(rf * s))
 }
 
 /// Splits `|x|` into `(decimals, whole, fraction)` with
@@ -240,33 +227,22 @@ pub fn to_hours(x: Real) -> Arith {
 ///
 /// This does not depend on any angle mode.
 ///
-/// # Errors
-///
-/// Never fails. The `Result` is that of [`Real::from_f64`], which fails only for NaN,
-/// and no finite argument gives NaN here.
-///
 /// # Examples
 ///
 /// ```
 /// use hp15c_core::math::conv::to_radians;
 /// use hp15c_core::Real;
 ///
-/// let pi = to_radians(Real::from(180_u8))?.value;
+/// let pi = to_radians(Real::from(180_u8)).value;
 /// assert_eq!(pi.to_string(), "3.141592654E0");
-/// # Ok::<(), hp15c_core::Error>(())
 /// ```
-pub fn to_radians(x: Real) -> Result<Arith, Error> {
-    Real::from_f64(x.to_f64().to_radians())
+pub fn to_radians(x: Real) -> Arith {
+    rounded(x.to_f64().to_radians())
 }
 
 /// Converts an angle `x` in radians to degrees, rounded to 10 digits.
 ///
 /// This does not depend on any angle mode.
-///
-/// # Errors
-///
-/// Never fails. The `Result` is that of [`Real::from_f64`], which fails only for NaN,
-/// and no finite argument gives NaN here.
 ///
 /// # Examples
 ///
@@ -274,14 +250,13 @@ pub fn to_radians(x: Real) -> Result<Arith, Error> {
 /// use hp15c_core::math::conv::to_degrees;
 /// use hp15c_core::Real;
 ///
-/// assert_eq!(to_degrees(Real::ONE)?.value.to_string(), "5.729577951E1");
+/// assert_eq!(to_degrees(Real::ONE).value.to_string(), "5.729577951E1");
 /// // The held π is 4×10⁻¹⁰ too large, which rounding to 10 digits hides.
-/// let half_turn = to_degrees(hp15c_core::math::sci::pi())?.value;
+/// let half_turn = to_degrees(hp15c_core::math::sci::pi()).value;
 /// assert_eq!(half_turn, Real::from(180_u8));
-/// # Ok::<(), hp15c_core::Error>(())
 /// ```
-pub fn to_degrees(x: Real) -> Result<Arith, Error> {
-    Real::from_f64(x.to_f64().to_degrees())
+pub fn to_degrees(x: Real) -> Arith {
+    rounded(x.to_f64().to_degrees())
 }
 
 #[cfg(test)]
@@ -350,17 +325,17 @@ mod tests {
     #[test]
     fn polar_and_rectangular() {
         let deg = AngleMode::Deg;
-        let (rad, theta) = to_polar(r(false, 3, 0), r(false, 4, 0), deg).unwrap().value;
+        let (rad, theta) = to_polar(r(false, 3, 0), r(false, 4, 0), deg).value;
         assert_eq!(rad, r(false, 5, 0));
         assert_eq!(theta.to_string(), "5.313010235E1");
-        let rect = to_rect(r(false, 1, 0), r(false, 90, 0), deg).unwrap();
+        let rect = to_rect(r(false, 1, 0), r(false, 90, 0), deg);
         assert_eq!(rect.value, (Real::ZERO, r(false, 1, 0)));
         assert!(!rect.overflow);
-        let polar = to_polar(r(true, 1, 0), Real::ZERO, deg).unwrap();
+        let polar = to_polar(r(true, 1, 0), Real::ZERO, deg);
         assert_eq!(polar.value, (r(false, 1, 0), r(false, 180, 0)));
         // √2 × 9E99 is past the largest number: r clamps and the pair reports it.
         let big = r(false, 9, 99);
-        let polar = to_polar(big, big, deg).unwrap();
+        let polar = to_polar(big, big, deg);
         assert!(polar.overflow);
         assert_eq!(polar.value, (r(false, 9_999_999_999, 90), r(false, 45, 0)));
     }
