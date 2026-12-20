@@ -449,7 +449,7 @@ impl MatrixFn {
 /// [`Op::keys`] gives the keys that type it, and [`Op::listing`] gives the keycodes of
 /// its program line.
 ///
-/// The summary of each variant starts with the name of the instruction as the keys print
+/// The summary of most variants starts with the name of the instruction as the keys print
 /// it, and gives the keys that type it in brackets where the name does not show them.
 ///
 /// The enum is `#[non_exhaustive]`: new instructions can be added without a breaking

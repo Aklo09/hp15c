@@ -150,7 +150,8 @@ pub fn reciprocal(x: Real) -> Result<Arith, Error> {
 /// Returns `eˣ`, rounded to 10 digits.
 ///
 /// From `x = 230.2585093` up the result is above `9.999999999E99`, so it clamps and sets
-/// `overflow`. Below about `x = −227.96` the result is below `1E-99` and becomes 0.
+/// `overflow`. Below about `x = −227.9559` (`ln 1E-99`) the result is below `1E-99` and
+/// becomes 0.
 ///
 /// # Errors
 ///

@@ -18,14 +18,15 @@
 //! Inside the routine a value has 13 digits and is cut toward zero (written T below). A
 //! value stored in a 10-digit register is rounded half up (R10). A T(x + y) is the firmware's
 //! add: the exact sum cut to 13 digits, except that a term whose leading digit is 14 or more
-//! places below the other one's is dropped. A sum or product with no T is exact. The
-//! arithmetic is in `math/wide.rs`, shared with the matrix functions.
+//! places below the other one's is dropped. A sum or product with no T is exact. The width
+//! of the interval, ℓ = T(b − a), is itself cut. The arithmetic is in `math/wide.rs`,
+//! shared with the matrix functions and SOLVE.
 //!
 //! 1. **Nodes.** Iteration k samples 2^(k−1) new nodes. Iteration 1 is the midpoint
 //!    R10(T(a + b)/2). Iteration k ≥ 2 has the pairs i = 0 to 2^(k−2) − 1 at
 //!    u = ∓(2i + 1)/2^(k−1) of the substitution x = m + h(3u − u³)/2, with the low node
 //!    sampled first. With t = 1 − |u| and s = R10(T(R10(t²)·(3 − t)/4)), the low node is
-//!    L = T(a + R10(T(b − a)·s)) rounded to R10(L), and the high node R10(T(T(a + b) − L)),
+//!    L = T(a + R10(ℓ·s)) rounded to R10(L), and the high node R10(T(T(a + b) − L)),
 //!    mirrored from the unrounded L. The weight is w = T(1.5(1 − u²)). The ends are never
 //!    sampled.
 //! 2. **Sums,** reset in each iteration. S = T(S + T(w·(f_low + f_high))) per pair, with
@@ -35,9 +36,9 @@
 //!    f with the exponent m (m = −99 for f = 0), 0.5·10^−min(n, 10 − integer digits) in FIX n,
 //!    and 0.5·10^(m − 9) in FIX from 1E10 (Owner's Handbook pp. 245-248).
 //! 3. **Average.** Tₖ is the weighted average of all samples so far, as the recursion
-//!    Tₖ = A/(1 − 4⁻ᵏ) with A = T(P/2 + M), P = T(Tₖ₋₁ − T(Tₖ₋₁/4^(k−1))) and
-//!    M = S/2ᵏ, where P/2 and M have 14 digits. T₀ is 0. The calculator stores
-//!    T10 = R10(Tₖ) and keeps ε = Tₖ − T10.
+//!    Tₖ = T(A/(1 − 4⁻ᵏ)) with A = T(P/2 + M), P = T(Tₖ₋₁ − T(Tₖ₋₁/4^(k−1))) and
+//!    M = S/2ᵏ, where P/2 and M are cut to 14 digits and the quotient is exact before its
+//!    cut. T₀ is 0. The calculator stores T10 = R10(Tₖ) and keeps ε = Tₖ − T10.
 //! 4. **Uncertainty.** ΔTₖ = R10(R10(T(Pu + Mu)/2)/(1 − 4⁻ᵏ)) with Mu = R10(D/2^(k−1)) and
 //!    Pu = ΔTₖ₋₁(1 − 4^(1−k)) cut to 10 digits.
 //! 5. **Romberg table,** as the 10-digit offsets d₁ to d₃ of the columns from T10, where
@@ -46,13 +47,14 @@
 //!    dᵢ = R10(dᵢ₋₁ + T(T(T(δT + dᵢ₋₁) − dᵢ₋₁′)/(4ⁱ − 1))) with dᵢ₋₁′ of the iteration
 //!    before.
 //! 6. **Stopping,** from iteration 3. For i = 1 to min(k − 2, 3) in order, column i has
-//!    converged when |δT + dᵢ − dᵢ′| ≤ 3·(ΔTₖ + ½ ulp), scaled by |b − a|, where ulp is one unit
-//!    in the 10th digit of R(k, i)·(b − a). The first converged column ends the integration
+//!    converged when |δT + dᵢ − dᵢ′|·|ℓ| ≤ 3·(ΔTₖ·|ℓ| + ½ ulp), where ulp is one unit in the
+//!    10th digit of (T10 + dᵢ)·ℓ. The first converged column ends the integration
 //!    with the column min(i + 1, 3). The ½ is fitted: ¼ to ¾ all fit the measurements.
 //!    After [`MAX_ITERATIONS`] iterations it ends with the last column anyway.
-//! 7. **Result.** X = R10(T(T(T10 + d)·(b − a))) and
-//!    Y = R10(T(ΔT·|b − a|) + half a unit in the 10th digit of X). A Y below 1E−99 is 0, and
-//!    X and Y are limited to ±9.999999999E99.
+//! 7. **Result.** X = R10(T(T(T10 + d)·ℓ)) and Y = R10(T(T(ΔT·|ℓ|) + h)), where d is the
+//!    offset of the column that ended the integration and h is half a unit in the 10th
+//!    digit of X (0 for X = 0). A Y below 1E−99 is 0, and X and Y are limited to
+//!    ±9.999999999E99.
 //!
 //! # What is not known
 //!
@@ -99,8 +101,14 @@ const TOLERANCE: u128 = 3;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Digits {
-    /// FIX n: an absolute uncertainty of 0.5·10⁻ⁿ in every sample below 1E10 (less when the
-    /// integer part takes more than 10 − n digits).
+    /// FIX n: an absolute uncertainty of 0.5·10⁻ⁿ below 1E10, or more for a long integer
+    /// part.
+    ///
+    /// For a sample below 1E10 in magnitude it is 0.5·10^−min(n, 10 − d), where d is the
+    /// number of digits of its integer part (1 for 0 and for a magnitude below 10). It
+    /// grows once the integer part takes more than 10 − n digits: for FIX 9 it is 5E−10 for
+    /// 0.5, 5E−6 for 12345 and 5E−2 for 123456789. From 1E10 up in magnitude it is
+    /// 0.5·10^(m − 9) for a sample with exponent m.
     Fixed(i8),
     /// SCI n or ENG n: a relative uncertainty, 0.5·10^(m − n) for a sample with exponent m.
     Scientific(i8),

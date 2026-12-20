@@ -126,9 +126,10 @@ pub fn assert_parts(calc: &mut Calculator, re: &str, im: &str) {
     assert_eq!(calc.display().text, im, "imaginary part");
 }
 
-/// Lines one call to `step` may run, and how many calls the run helpers allow: together
-/// 1,000,000 lines.
+/// Lines one call to `step` may run. With [`MAX_CALLS`] it limits a run to 1,000,000
+/// lines.
 const LINES_PER_CALL: usize = 1_000;
+/// How many calls to `step` the run helpers make at most.
 const MAX_CALLS: usize = 1_000;
 
 /// Steps a running program to the end, treating every pause as "continue", and returns

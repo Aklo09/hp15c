@@ -190,7 +190,10 @@ impl Entry {
         !self.digits.is_empty()
     }
 
-    /// Returns the number as typed so far, rounded to 10 digits.
+    /// Returns the number as typed so far.
+    ///
+    /// At most 10 digits can be typed, so the mantissa is exact. A magnitude above
+    /// `9.999999999E99` is clamped to it, and one below `1E-99` becomes 0.
     pub fn value(&self) -> Real {
         self.value_checked().value
     }
@@ -220,10 +223,11 @@ impl Entry {
     /// The exponent has spaces before it, so that the mantissa digits, the spaces and the
     /// exponent characters fill the 10 digit cells (see
     /// [`crate::display::with_exponent`]). Examples: `12,345`, `12.`, `0,005`,
-    /// `1.23     05`, `-1.23     -05`, `12      00`. Leading zeros are shown. The point
-    /// shares a digit's cell, so leaving it out moves nothing. No point without `.`, also
-    /// after EEX, and the comma grouping during entry were measured on an original HP-15C
-    /// (2026-12-12, checks 37, 38 and 67 in `docs/checks-round3.md`).
+    /// `1.23     05`, `-1.23    -05`, `12      00`. Leading zeros are shown. The point
+    /// shares a digit's cell and the minus sign of the mantissa takes none, so neither
+    /// moves the exponent. No point without `.`, also after EEX, and the comma grouping
+    /// during entry were measured on an original HP-15C (2026-12-12, checks 37, 38 and 67
+    /// in `docs/checks-round3.md`).
     ///
     /// Once EEX has been pressed the display has room for seven mantissa digits beside
     /// the exponent, so the digits after the seventh are left out, cut and not rounded:

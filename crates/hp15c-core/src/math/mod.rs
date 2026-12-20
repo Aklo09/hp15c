@@ -1,9 +1,12 @@
 //! The calculator's mathematical functions, independent of any calculator state.
 //!
 //! Use them to compute with the HP-15C's 10-digit arithmetic without a
-//! [`Calculator`](crate::Calculator). Each function takes plain [`Real`] arguments (and
-//! an [`AngleMode`] or [`Notation`] where the result depends on one) and returns the
-//! result with an overflow flag, so other code can reuse them freely.
+//! [`Calculator`](crate::Calculator). Most functions take plain [`Real`] arguments (and
+//! an [`AngleMode`] or [`Notation`] where the result depends on one) and return the
+//! result with an overflow flag, so other code can reuse them freely. The exceptions are
+//! the functions of [`complex`], which take [`Complex`](complex::Complex) values, those
+//! of [`linalg`], which take slices of numbers and some of which return a `Vec<Real>` or
+//! a [`Real`] with no flag, and [`sci::pi`], which returns a [`Real`].
 //!
 //! The functions are grouped by topic:
 //!

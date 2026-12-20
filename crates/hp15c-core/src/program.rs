@@ -19,7 +19,7 @@ pub const MAX_BYTES: usize = 64 * BYTES_PER_REGISTER;
 ///
 /// With the `serde` feature, deserializing fails if the current line is past the last
 /// line, a line is not a valid programmable instruction, or the lines take more than
-/// [`MAX_BYTES`].
+/// 448 bytes (64 registers of 7 bytes).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "ProgramRepr"))]

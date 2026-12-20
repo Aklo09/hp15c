@@ -76,8 +76,10 @@ pub enum KeyAction {
 /// and are whole keystrokes ([`KeyAction::Press`]), since a character has no release.
 /// Enter and Backspace come from [`egui::Event::Key`]: going down and coming up are
 /// [`KeyAction::KeyDown`] and [`KeyAction::KeyUp`]. Each PC key is handled in one of the
-/// two ways only, so nothing is pressed twice. Key repeats and key-down events with
-/// Ctrl, Alt or Cmd held are ignored.
+/// two ways only, so nothing is pressed twice. Key repeats of Enter and Backspace, and
+/// their key-down events with Ctrl, Alt or Cmd held, are ignored. Text events are not
+/// filtered, so a held character key presses again for each repeat that the platform
+/// reports as text.
 pub fn keys_from_events(events: &[egui::Event]) -> Vec<KeyAction> {
     let mut actions = Vec::new();
     for event in events {
@@ -178,7 +180,8 @@ fn paint_vertical(
     }
 }
 
-/// A one-line summary of the PC keyboard map, shown under the keyboard.
+/// A one-line summary of the PC keyboard map, shown under the keyboard when the window
+/// puts the panel beside the calculator, open or closed, and there is room for the line.
 pub const HINT: &str = "PC keys: 0-9 . + - * /   Enter = ENTER   Backspace = \u{2190}   f g   \
     s = STO   r = RCL   e = EEX   c = CHS   x = x\u{21C4}y   d = R\u{2193}   space = R/S";
 
