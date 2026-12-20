@@ -36,14 +36,6 @@ use crate::op::AngleMode;
 /// multiplication and a division.
 const EXACT_DECIMALS: i32 = 20;
 
-/// Combines two rounded results as a pair, keeping the overflow of either.
-fn pair(a: Arith, b: Arith) -> Arith<(Real, Real)> {
-    Arith {
-        value: (a.value, b.value),
-        overflow: a.overflow || b.overflow,
-    }
-}
-
 /// Returns the polar form `(r, θ)` of the point `(x, y)`, with θ in `mode` units.
 ///
 /// `r` is the distance from the origin. Before rounding, θ lies in (−180°, 180°], which
@@ -76,7 +68,7 @@ pub fn to_polar(x: Real, y: Real, mode: AngleMode) -> Result<Arith<(Real, Real)>
     let (xf, yf) = (x.to_f64(), y.to_f64());
     let r = Real::from_f64(xf.hypot(yf))?;
     let theta = from_radians(yf.atan2(xf), mode)?;
-    Ok(pair(r, theta))
+    Ok(r.zip(theta))
 }
 
 /// Returns the rectangular form `(x, y)` of the point with radius `r` and angle `theta`
@@ -108,7 +100,7 @@ pub fn to_polar(x: Real, y: Real, mode: AngleMode) -> Result<Arith<(Real, Real)>
 pub fn to_rect(r: Real, theta: Real, mode: AngleMode) -> Result<Arith<(Real, Real)>, Error> {
     let (s, c) = sin_cos(theta, mode);
     let rf = r.to_f64();
-    Ok(pair(Real::from_f64(rf * c)?, Real::from_f64(rf * s)?))
+    Ok(Real::from_f64(rf * c)?.zip(Real::from_f64(rf * s)?))
 }
 
 /// Splits `|x|` into `(decimals, whole, fraction)` with
@@ -133,10 +125,7 @@ fn split(x: Real) -> Option<(u32, u128, u128)> {
 fn scaled(x: Real, num: u32, den: u32) -> Arith {
     let product = x.times(Real::from(num));
     match product.value.divided_by(Real::from(den)) {
-        Ok(q) => Arith {
-            value: q.value,
-            overflow: product.overflow || q.overflow,
-        },
+        Ok(q) => q.or_overflow(product.overflow),
         // The divisor is never zero; the rounded `f64` quotient is the same value to
         // within the last digit.
         Err(_) => Real::from_f64(x.to_f64() * f64::from(num) / f64::from(den)).unwrap_or(product),
@@ -148,12 +137,9 @@ fn scaled(x: Real, num: u32, den: u32) -> Arith {
 ///
 /// `overflow` is set if either overflows.
 fn hms_step(v: Real) -> Arith {
-    let scaled = v.fract().times(Real::from_scaled(false, 6, -1));
-    let sum = v.trunc().plus(scaled.value);
-    Arith {
-        value: sum.value,
-        overflow: scaled.overflow || sum.overflow,
-    }
+    v.fract()
+        .times(Real::from_scaled(false, 6, -1))
+        .and_then(|scaled| v.trunc().plus(scaled))
 }
 
 /// Converts decimal hours `x` to the `H.MMSSss` format.
@@ -196,27 +182,15 @@ pub fn to_hms(x: Real) -> Arith {
     // needs more than 10 digits. The conversion runs on `|x|` and the sign is restored.
     // With this model 59 minutes 60 seconds never appears: 1.999999999 gives 1.595999999.
     if x.is_integer() {
-        return Arith {
-            value: x,
-            overflow: false,
-        };
+        return Arith::exact(x);
     }
     let hundred = Real::from(100_u8);
-    let first = hms_step(x.abs());
-    let minutes = first.value.times(hundred);
-    let second = hms_step(minutes.value);
-    let overflow = first.overflow || minutes.overflow || second.overflow;
+    let minutes = hms_step(x.abs()).and_then(|first| first.times(hundred));
+    let second = minutes.and_then(hms_step);
     // Dividing by 100 only lowers the exponent by 2, exactly, so a product with 0.01
     // gives the same digits and cannot fail.
-    let quotient = second.value.times(Real::from_scaled(false, 1, -2));
-    Arith {
-        value: if x.is_negative() {
-            -quotient.value
-        } else {
-            quotient.value
-        },
-        overflow: overflow || quotient.overflow,
-    }
+    let quotient = second.and_then(|s| s.times(Real::from_scaled(false, 1, -2)));
+    quotient.map(|q| if x.is_negative() { -q } else { q })
 }
 
 /// Converts a time in the `H.MMSSss` format to decimal hours.
@@ -242,10 +216,7 @@ pub fn to_hms(x: Real) -> Arith {
 /// ```
 pub fn to_hours(x: Real) -> Arith {
     if x.is_integer() {
-        return Arith {
-            value: x,
-            overflow: false,
-        };
+        return Arith::exact(x);
     }
     let Some((decimals, hours, fraction)) = split(x) else {
         // Below 1E-11 there are only seconds: x·10^4/3600.

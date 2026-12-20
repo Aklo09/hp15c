@@ -132,24 +132,6 @@ fn decompose(x: &Operand) -> Decomposition {
     }
 }
 
-/// Applies `f` to every element and gathers the values and the overflow.
-fn each(
-    elements: &[Real],
-    f: impl Fn(Real) -> Result<Arith, Error>,
-) -> Result<Arith<Vec<Real>>, Error> {
-    let mut overflow = false;
-    let mut out = Vec::with_capacity(elements.len());
-    for &e in elements {
-        let r = f(e)?;
-        overflow |= r.overflow;
-        out.push(r.value);
-    }
-    Ok(Arith {
-        value: out,
-        overflow,
-    })
-}
-
 impl Calculator {
     /// Reads matrix `name` for an operation.
     ///
@@ -267,25 +249,18 @@ impl Calculator {
                     return Err(Error::ImproperMatrixArgument);
                 }
                 self.check_matrix_room(r, y.elements.len())?;
-                let mut overflow = false;
-                let values = y
+                let result: Arith<Vec<Real>> = y
                     .elements
                     .iter()
                     .zip(&x.elements)
                     .map(|(&a, &b)| {
-                        let v = if op == ArithOp::Add {
+                        if op == ArithOp::Add {
                             a.plus(b)
                         } else {
                             a.minus(b)
-                        };
-                        overflow |= v.overflow;
-                        v.value
+                        }
                     })
                     .collect();
-                let result = Arith {
-                    value: values,
-                    overflow,
-                };
                 Ok(Outcome::store(r, y.rows, y.cols, result, binary(r)))
             }
             ArithOp::Mul => {
@@ -307,10 +282,7 @@ impl Calculator {
                     r,
                     y.rows,
                     y.cols,
-                    Arith {
-                        value: solved.value,
-                        overflow: solved.overflow || lu.overflow,
-                    },
+                    solved.or_overflow(lu.overflow),
                     binary(r),
                 );
                 if lu.fresh {
@@ -340,15 +312,19 @@ impl Calculator {
         scalar_first: bool,
     ) -> Result<Outcome, Error> {
         self.check_matrix_room(r, m.elements.len())?;
-        let result = each(&m.elements, |e| {
-            let (a, b) = if scalar_first { (s, e) } else { (e, s) };
-            match op {
-                ArithOp::Add => Ok(a.plus(b)),
-                ArithOp::Sub => Ok(a.minus(b)),
-                ArithOp::Mul => Ok(a.times(b)),
-                ArithOp::Div => a.divided_by(b),
-            }
-        })?;
+        let result = m
+            .elements
+            .iter()
+            .map(|&e| {
+                let (a, b) = if scalar_first { (s, e) } else { (e, s) };
+                match op {
+                    ArithOp::Add => Ok(a.plus(b)),
+                    ArithOp::Sub => Ok(a.minus(b)),
+                    ArithOp::Mul => Ok(a.times(b)),
+                    ArithOp::Div => a.divided_by(b),
+                }
+            })
+            .collect::<Result<Arith<Vec<Real>>, Error>>()?;
         Ok(Outcome::store(
             r,
             m.rows,
@@ -386,10 +362,7 @@ impl Calculator {
             r,
             x.rows,
             x.cols,
-            Arith {
-                value: inverse.value,
-                overflow: inverse.overflow || lu.overflow,
-            },
+            inverse.or_overflow(lu.overflow),
             stack,
         ))
     }
@@ -418,10 +391,7 @@ impl Calculator {
     /// [`Error::ImproperMatrixArgument`] if X holds a number.
     pub(crate) fn matrix_negate(&mut self) -> Result<(), Error> {
         let x = self.operand_x()?;
-        let result = Arith {
-            value: x.elements.iter().map(|e| -*e).collect(),
-            overflow: false,
-        };
+        let result = Arith::exact(x.elements.iter().map(|e| -*e).collect());
         self.commit(Outcome::store(
             x.name,
             x.rows,
@@ -463,10 +433,7 @@ impl Calculator {
             MatrixFn::Transpose => {
                 let x = self.operand_x()?;
                 let elements = linalg::transpose(&x.elements, x.rows, x.cols);
-                let result = Arith {
-                    value: elements,
-                    overflow: false,
-                };
+                let result = Arith::exact(elements);
                 self.commit(Outcome::store(
                     x.name,
                     x.cols,
@@ -595,10 +562,7 @@ impl Calculator {
             }
         };
         self.check_matrix_room(x.name, new_rows * new_cols)?;
-        let result = Arith {
-            value: elements,
-            overflow: false,
-        };
+        let result = Arith::exact(elements);
         self.commit(Outcome::store(
             x.name,
             new_rows,

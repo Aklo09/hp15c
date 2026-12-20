@@ -44,14 +44,6 @@ pub(super) fn pow10(n: u32) -> u128 {
     10u128.saturating_pow(n)
 }
 
-/// Wraps `value` as a result with no overflow.
-pub(super) fn exact(value: Real) -> Arith {
-    Arith {
-        value,
-        overflow: false,
-    }
-}
-
 /// Returns the integer square root (floor) of `n < 2^124`.
 pub(super) fn isqrt(n: u128) -> u128 {
     let (mut lo, mut hi) = (0u128, 1u128 << 62);
@@ -481,7 +473,7 @@ pub(super) fn div13(n: Wide, d: Wide) -> Option<Wide> {
 /// An overflow clamps and is reported; a value below `1E-99` is 0.
 pub(super) fn round10(w: Wide) -> Arith {
     if w.is_zero() {
-        return exact(Real::ZERO);
+        return Arith::exact(Real::ZERO);
     }
     Real::from_wide(w.mantissa < 0, w.mantissa.unsigned_abs(), w.exp10)
 }
@@ -496,7 +488,7 @@ pub(super) fn divide10(n: Wide, d: Real) -> Result<Arith, Error> {
         return Err(Error::ImproperMath);
     }
     if n.is_zero() {
-        return Ok(exact(Real::ZERO));
+        return Ok(Arith::exact(Real::ZERO));
     }
     // A 13-digit numerator over a 10-digit divisor, with 14 more digits, leaves a quotient
     // of at least 16 digits, so its 11th digit is right.
@@ -515,7 +507,7 @@ pub(super) fn divide10(n: Wide, d: Real) -> Result<Arith, Error> {
 /// A negative number gives 0.
 pub(super) fn sqrt10(w: Wide) -> Arith {
     if w.mantissa <= 0 {
-        return exact(Real::ZERO);
+        return Arith::exact(Real::ZERO);
     }
     let mut w = w.widened();
     if w.exp10.rem_euclid(2) == 1 {

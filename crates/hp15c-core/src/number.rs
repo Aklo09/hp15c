@@ -99,6 +99,14 @@ impl TryFrom<RealRepr> for Real {
 /// type such as [`Complex`](crate::math::complex::Complex), with one flag for all of
 /// them.
 ///
+/// # Combining results
+///
+/// [`Arith::exact`] wraps a value that did not overflow. [`map`](Arith::map) changes the
+/// value and keeps the flag, while [`zip`](Arith::zip) and
+/// [`and_then`](Arith::and_then) combine two results and set the flag if either was set.
+/// Collecting an iterator of `Arith<T>` gives an `Arith<Vec<T>>` that overflows if any
+/// element does.
+///
 /// # Examples
 ///
 /// ```
@@ -119,6 +127,164 @@ pub struct Arith<T = Real> {
     /// [`Calculator`](crate::Calculator) sets flag 9 in that case, which makes the
     /// display blink.
     pub overflow: bool,
+}
+
+impl<T> Arith<T> {
+    /// Wraps a value that did not overflow.
+    ///
+    /// Use it for a result that needs no rounding, such as an absolute value or a
+    /// negation, so that it combines with rounded results.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Arith, Real};
+    ///
+    /// let big: Real = "5e99".parse()?;
+    /// // |−5E99| cannot overflow; the sum next to it does, and the pair reports it.
+    /// let pair = Arith::exact((-big).abs()).zip(big.plus(big));
+    /// assert_eq!(pair.value.0, big);
+    /// assert!(pair.overflow);
+    /// # Ok::<(), hp15c_core::ParseRealError>(())
+    /// ```
+    pub const fn exact(value: T) -> Self {
+        Arith {
+            value,
+            overflow: false,
+        }
+    }
+
+    /// Returns the result with `overflow` also set if `extra` is `true`.
+    pub(crate) fn or_overflow(self, extra: bool) -> Self {
+        Arith {
+            value: self.value,
+            overflow: self.overflow || extra,
+        }
+    }
+
+    /// Applies `f` to the value and keeps the overflow flag.
+    ///
+    /// `f` sees only the value, so it cannot add an overflow of its own. Use
+    /// [`and_then`](Self::and_then) when `f` returns an [`Arith`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::Real;
+    ///
+    /// let big: Real = "5e99".parse()?;
+    /// // The flag of `big + big` survives the conversion to text.
+    /// let text = big.plus(big).map(|v| v.to_string());
+    /// assert_eq!(text.value, "9.999999999E99");
+    /// assert!(text.overflow);
+    /// # Ok::<(), hp15c_core::ParseRealError>(())
+    /// ```
+    pub fn map<U>(self, f: impl FnOnce(T) -> U) -> Arith<U> {
+        Arith {
+            value: f(self.value),
+            overflow: self.overflow,
+        }
+    }
+
+    /// Pairs two results into one that overflows if either does.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::Real;
+    ///
+    /// let big: Real = "5e99".parse()?;
+    /// let one = Real::from(1_u8);
+    /// let pair = one.plus(one).zip(big.plus(big));
+    /// assert_eq!(pair.value.0, Real::from(2_u8));
+    /// // Only the second sum overflowed, and the pair reports it.
+    /// assert!(pair.overflow);
+    /// # Ok::<(), hp15c_core::ParseRealError>(())
+    /// ```
+    pub fn zip<U>(self, other: Arith<U>) -> Arith<(T, U)> {
+        Arith {
+            value: (self.value, other.value),
+            overflow: self.overflow || other.overflow,
+        }
+    }
+
+    /// Feeds the value to `f` and combines the overflow flags of both steps.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::Real;
+    ///
+    /// let big: Real = "9e99".parse()?;
+    /// // `big + big` overflows. Subtracting `big` from the clamped sum does not, but the
+    /// // flag of the first step stays.
+    /// let rest = big.plus(big).and_then(|sum| sum.minus(big));
+    /// assert_eq!(rest.value, "9.99999999e98".parse()?);
+    /// assert!(rest.overflow);
+    /// # Ok::<(), hp15c_core::ParseRealError>(())
+    /// ```
+    pub fn and_then<U>(self, f: impl FnOnce(T) -> Arith<U>) -> Arith<U> {
+        let next = f(self.value);
+        Arith {
+            value: next.value,
+            overflow: self.overflow || next.overflow,
+        }
+    }
+}
+
+/// Collects results into one that overflows if any of them does.
+///
+/// With [`Result`], `iter.map(f).collect::<Result<Arith<Vec<_>>, _>>()` stops at the first
+/// `Err`.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{Arith, Real};
+///
+/// let big: Real = "5e99".parse()?;
+/// let one = Real::from(1_u8);
+/// let all: Arith<Vec<Real>> = [one.plus(one), big.plus(big)].into_iter().collect();
+/// assert_eq!(all.value.len(), 2);
+/// assert!(all.overflow);
+/// # Ok::<(), hp15c_core::ParseRealError>(())
+/// ```
+impl<T> FromIterator<Arith<T>> for Arith<Vec<T>> {
+    fn from_iter<I: IntoIterator<Item = Arith<T>>>(iter: I) -> Self {
+        let mut flag = OverflowFlag::new();
+        let value = iter.into_iter().map(|a| flag.take(a)).collect();
+        flag.finish(value)
+    }
+}
+
+/// Accumulates the overflow flags of several results into one.
+///
+/// [`take`](Self::take) unwraps each result and remembers its flag, and
+/// [`finish`](Self::finish) wraps the final value with the combined flag.
+// Not `Copy`: a copy taken by a closure or a binding would record flags that the
+// original never sees.
+#[derive(Debug, Default)]
+pub(crate) struct OverflowFlag(bool);
+
+impl OverflowFlag {
+    /// Creates an accumulator with no overflow.
+    pub(crate) const fn new() -> Self {
+        OverflowFlag(false)
+    }
+
+    /// Returns the value of `a` and records its overflow flag.
+    pub(crate) fn take<T>(&mut self, a: Arith<T>) -> T {
+        self.0 |= a.overflow;
+        a.value
+    }
+
+    /// Wraps `value` with the flag recorded so far.
+    pub(crate) fn finish<T>(self, value: T) -> Arith<T> {
+        Arith {
+            value,
+            overflow: self.0,
+        }
+    }
 }
 
 fn pow10(n: u32) -> u128 {
@@ -197,12 +363,8 @@ fn product_sum(a: Real, b: Real, c: Real, d: Real) -> (bool, u128, i32) {
 
 /// Rounds `mag × 10^exp10` to 10 digits, half away from zero.
 fn normalize(negative: bool, mag: u128, exp10: i32) -> Arith {
-    let ok = |value| Arith {
-        value,
-        overflow: false,
-    };
     if mag == 0 {
-        return ok(Real::ZERO);
+        return Arith::exact(Real::ZERO);
     }
     let digits = digit_count(mag);
     let mut q = mag;
@@ -237,9 +399,9 @@ fn normalize(negative: bool, mag: u128, exp10: i32) -> Arith {
         };
     }
     if e < i32::from(EXPONENT_MIN) {
-        return ok(Real::ZERO);
+        return Arith::exact(Real::ZERO);
     }
-    ok(Real {
+    Arith::exact(Real {
         negative,
         mantissa: u64::try_from(q).or_invariant(MANTISSA_MAX),
         exponent: i16::try_from(e).or_invariant(0),
@@ -330,10 +492,7 @@ impl Real {
             return Err(Error::ImproperMath);
         }
         if x == 0.0 {
-            return Ok(Arith {
-                value: Real::ZERO,
-                overflow: false,
-            });
+            return Ok(Arith::exact(Real::ZERO));
         }
         let negative = x.is_sign_negative();
         if x.is_infinite() {
@@ -600,15 +759,11 @@ impl Real {
     /// # Ok::<(), hp15c_core::ParseRealError>(())
     /// ```
     pub fn plus(self, other: Real) -> Arith {
-        let done = |value| Arith {
-            value,
-            overflow: false,
-        };
         if self.is_zero() {
-            return done(other);
+            return Arith::exact(other);
         }
         if other.is_zero() {
-            return done(self);
+            return Arith::exact(self);
         }
         let (big, small) = if self.exponent >= other.exponent {
             (self, other)
@@ -618,7 +773,7 @@ impl Real {
         let diff = u32::from(big.exponent.abs_diff(small.exponent));
         if diff > 25 {
             // `small` is far below half a unit in the last place of `big`.
-            return done(big);
+            return Arith::exact(big);
         }
         let a = u128::from(big.mantissa) * pow10(diff);
         let b = u128::from(small.mantissa);
@@ -665,10 +820,7 @@ impl Real {
     /// ```
     pub fn times(self, other: Real) -> Arith {
         if self.is_zero() || other.is_zero() {
-            return Arith {
-                value: Real::ZERO,
-                overflow: false,
-            };
+            return Arith::exact(Real::ZERO);
         }
         let mag = u128::from(self.mantissa) * u128::from(other.mantissa);
         let exp10 = i32::from(self.exponent) + i32::from(other.exponent) - 18;
@@ -730,10 +882,7 @@ impl Real {
             return Err(Error::ImproperMath);
         }
         if self.is_zero() {
-            return Ok(Arith {
-                value: Real::ZERO,
-                overflow: false,
-            });
+            return Ok(Arith::exact(Real::ZERO));
         }
         let mag = u128::from(self.mantissa) * pow10(12) / u128::from(other.mantissa);
         let exp10 = i32::from(self.exponent) - i32::from(other.exponent) - 12;

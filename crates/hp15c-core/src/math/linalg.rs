@@ -65,9 +65,9 @@
 
 use crate::error::Error;
 use crate::invariant::Invariant;
-use crate::number::{Arith, Real};
+use crate::number::{Arith, OverflowFlag, Real};
 
-use super::wide::{Wide, add13, divide10, exact, isqrt, mul13, pow10, round10, sqrt10};
+use super::wide::{Wide, add13, divide10, isqrt, mul13, pow10, round10, sqrt10};
 
 /// Decimal limbs of the accumulator: base 10^18.
 const BASE: u64 = 1_000_000_000_000_000_000;
@@ -287,7 +287,7 @@ impl Accumulator {
     pub fn round(&self) -> Arith {
         match self.leading() {
             Some((negative, n, exp10)) => Real::from_wide(negative, n, exp10),
-            None => exact(Real::ZERO),
+            None => Arith::exact(Real::ZERO),
         }
     }
 
@@ -318,7 +318,7 @@ impl Accumulator {
             return Err(Error::ImproperMath);
         }
         let Some((negative, n, exp10)) = self.leading() else {
-            return Ok(exact(Real::ZERO));
+            return Ok(Arith::exact(Real::ZERO));
         };
         // The quotient has at least 16 digits, so its 11th digit is right.
         let quotient = n / u128::from(divisor.mantissa());
@@ -352,7 +352,7 @@ impl Accumulator {
     /// ```
     pub fn sqrt(&self) -> Arith {
         let Some((false, mut n, mut exp10)) = self.leading() else {
-            return exact(Real::ZERO);
+            return Arith::exact(Real::ZERO);
         };
         if exp10.rem_euclid(2) == 1 {
             n *= 10;
@@ -376,14 +376,6 @@ fn dot13(pairs: impl IntoIterator<Item = (Real, Real)>) -> Wide {
 /// first (`dot13`), then the sum is subtracted from `start`.
 fn subtract_dot(start: Real, pairs: impl IntoIterator<Item = (Real, Real)>) -> Wide {
     add13(Wide::from(start), dot13(pairs).negated())
-}
-
-/// Collects the values and the overflow flag of the elements computed together.
-fn collect(values: Vec<Arith>) -> Arith<Vec<Real>> {
-    Arith {
-        overflow: values.iter().any(|v| v.overflow),
-        value: values.into_iter().map(|v| v.value).collect(),
-    }
 }
 
 /// A read-only view of a row-major matrix that reads zero outside the slice.
@@ -433,15 +425,10 @@ pub fn multiply(
         },
         Grid { data: b, cols },
     );
-    let mut out = Vec::with_capacity(rows * cols);
-    for i in 0..rows {
-        for j in 0..cols {
-            out.push(round10(dot13(
-                (0..inner).map(|k| (ga.at(i, k), gb.at(k, j))),
-            )));
-        }
-    }
-    collect(out)
+    (0..rows)
+        .flat_map(|i| (0..cols).map(move |j| (i, j)))
+        .map(|(i, j)| round10(dot13((0..inner).map(|k| (ga.at(i, k), gb.at(k, j))))))
+        .collect()
 }
 
 /// Returns the product `aᵀ·b` of the transpose of the `inner × rows` matrix `a` and the
@@ -476,15 +463,10 @@ pub fn transpose_multiply(
         },
         Grid { data: b, cols },
     );
-    let mut out = Vec::with_capacity(rows * cols);
-    for i in 0..rows {
-        for j in 0..cols {
-            out.push(round10(dot13(
-                (0..inner).map(|k| (ga.at(k, i), gb.at(k, j))),
-            )));
-        }
-    }
-    collect(out)
+    (0..rows)
+        .flat_map(|i| (0..cols).map(move |j| (i, j)))
+        .map(|(i, j)| round10(dot13((0..inner).map(|k| (ga.at(k, i), gb.at(k, j))))))
+        .collect()
 }
 
 /// Returns the residual `r − a·b`, which is the calculator's MATRIX 6.
@@ -523,16 +505,15 @@ pub fn residual(
         },
         Grid { data: b, cols },
     );
-    let mut out = Vec::with_capacity(rows * cols);
-    for i in 0..rows {
-        for j in 0..cols {
-            out.push(round10(subtract_dot(
+    (0..rows)
+        .flat_map(|i| (0..cols).map(move |j| (i, j)))
+        .map(|(i, j)| {
+            round10(subtract_dot(
                 gr.at(i, j),
                 (0..inner).map(|k| (ga.at(i, k), gb.at(k, j))),
-            )));
-        }
-    }
-    collect(out)
+            ))
+        })
+        .collect()
 }
 
 /// Returns the transpose of the `rows × cols` matrix `a`, which is `cols × rows`.
@@ -686,7 +667,7 @@ pub fn tilde_to_zp(a: &[Real], rows: usize, cols: usize) -> Vec<Real> {
 /// ```
 pub fn row_norm(a: &[Real], rows: usize, cols: usize) -> Arith {
     let g = Grid { data: a, cols };
-    let mut norm = exact(Real::ZERO);
+    let mut norm = Arith::exact(Real::ZERO);
     for i in 0..rows {
         let sum = (0..cols).fold(Wide::ZERO, |s, j| add13(s, Wide::from(g.at(i, j).abs())));
         let row = round10(sum);
@@ -820,7 +801,7 @@ pub fn lu_decompose(a: &[Real], n: usize) -> Arith<Lu> {
         .map(|(i, j)| source.at(i, j))
         .collect();
     let mut pivots = Vec::with_capacity(n);
-    let mut overflow = false;
+    let mut flag = OverflowFlag::new();
     let at = |w: &[Real], r: usize, c: usize| w.get(r * n + c).copied().or_invariant(Real::ZERO);
     for j in 0..n {
         // The elements of U above the diagonal, then the candidate pivots from the
@@ -830,10 +811,9 @@ pub fn lu_decompose(a: &[Real], n: usize) -> Arith<Lu> {
                 at(&w, i, j),
                 (0..i.min(j)).map(|k| (at(&w, i, k), at(&w, k, j))),
             );
-            let rounded = round10(sum);
-            overflow |= rounded.overflow;
+            let rounded = flag.take(round10(sum));
             if let Some(e) = w.get_mut(i * n + j) {
-                *e = rounded.value;
+                *e = rounded;
             }
         }
         let mut pivot_row = j;
@@ -859,18 +839,14 @@ pub fn lu_decompose(a: &[Real], n: usize) -> Arith<Lu> {
             if let Ok(q) = divide10(Wide::from(at(&w, i, j)), pivot)
                 && let Some(e) = w.get_mut(i * n + j)
             {
-                overflow |= q.overflow;
-                *e = q.value;
+                *e = flag.take(q);
             }
         }
     }
-    Arith {
-        value: Lu {
-            elements: w,
-            pivots,
-        },
-        overflow,
-    }
+    flag.finish(Lu {
+        elements: w,
+        pivots,
+    })
 }
 
 /// Returns the determinant of the matrix whose LU decomposition is `lu` with the pivot
@@ -959,30 +935,28 @@ pub fn solve(
             }
         }
     }
-    let mut overflow = false;
+    let mut flag = OverflowFlag::new();
     let at = |x: &[Real], r: usize, c: usize| x.get(r * cols + c).copied().or_invariant(Real::ZERO);
     for c in 0..cols {
         for i in 0..n {
-            let r = round10(subtract_dot(
+            let r = flag.take(round10(subtract_dot(
                 at(&x, i, c),
                 (0..i).map(|k| (l.at(i, k), at(&x, k, c))),
-            ));
-            overflow |= r.overflow;
+            )));
             if let Some(e) = x.get_mut(i * cols + c) {
-                *e = r.value;
+                *e = r;
             }
         }
         for i in (0..n).rev() {
             let numerator =
                 subtract_dot(at(&x, i, c), (i + 1..n).map(|k| (l.at(i, k), at(&x, k, c))));
-            let q = divide10(numerator, l.at(i, i))?;
-            overflow |= q.overflow;
+            let q = flag.take(divide10(numerator, l.at(i, i))?);
             if let Some(e) = x.get_mut(i * cols + c) {
-                *e = q.value;
+                *e = q;
             }
         }
     }
-    Ok(Arith { value: x, overflow })
+    Ok(flag.finish(x))
 }
 
 /// Returns `scale · A⁻¹` for the matrix `A` given by its LU decomposition and pivot
@@ -1038,7 +1012,7 @@ pub fn scaled_inverse(
     scale: Real,
 ) -> Result<Arith<Vec<Real>>, Error> {
     let g = Grid { data: lu, cols: n };
-    let mut overflow = false;
+    let mut flag = OverflowFlag::new();
     let mut iu = vec![Real::ZERO; n * n];
     for j in 0..n {
         for i in (0..=j).rev() {
@@ -1052,10 +1026,9 @@ pub fn scaled_inverse(
                     )
                 }),
             );
-            let q = divide10(numerator, g.at(i, i))?;
-            overflow |= q.overflow;
+            let q = flag.take(divide10(numerator, g.at(i, i))?);
             if let Some(slot) = iu.get_mut(i * n + j) {
-                *slot = q.value;
+                *slot = q;
             }
         }
     }
@@ -1063,7 +1036,7 @@ pub fn scaled_inverse(
     for j in 0..n {
         for i in j..n {
             let e = if i == j { Real::ONE } else { Real::ZERO };
-            let r = round10(subtract_dot(
+            let r = flag.take(round10(subtract_dot(
                 e,
                 (j..i).rev().map(|k| {
                     (
@@ -1071,10 +1044,9 @@ pub fn scaled_inverse(
                         il.get(k * n + j).copied().or_invariant(Real::ZERO),
                     )
                 }),
-            ));
-            overflow |= r.overflow;
+            )));
             if let Some(slot) = il.get_mut(i * n + j) {
-                *slot = r.value;
+                *slot = r;
             }
         }
     }
@@ -1083,9 +1055,8 @@ pub fn scaled_inverse(
     for i in 0..n {
         for j in 0..n {
             let sum = dot13((i.max(j + 1)..n).map(|k| (giu.at(i, k), gil.at(k, j))));
-            let r = round10(add13(sum, Wide::from(giu.at(i, j))));
-            overflow |= r.overflow;
-            inverse.push(r.value);
+            let r = flag.take(round10(add13(sum, Wide::from(giu.at(i, j)))));
+            inverse.push(r);
         }
     }
     for k in (0..n.saturating_sub(1)).rev() {
@@ -1098,15 +1069,10 @@ pub fn scaled_inverse(
     }
     if scale != Real::ONE {
         for e in &mut inverse {
-            let r = e.times(scale);
-            overflow |= r.overflow;
-            *e = r.value;
+            *e = flag.take(e.times(scale));
         }
     }
-    Ok(Arith {
-        value: inverse,
-        overflow,
-    })
+    Ok(flag.finish(inverse))
 }
 
 #[cfg(test)]
@@ -1176,8 +1142,8 @@ mod tests {
         assert_eq!(out.value, e(9_999_999_999, 90));
         let mut sum = Accumulator::new();
         sum.add_product(e(1, -60), e(1, -60));
-        assert_eq!(sum.round(), exact(Real::ZERO));
-        assert_eq!(Accumulator::new().round(), exact(Real::ZERO));
+        assert_eq!(sum.round(), Arith::exact(Real::ZERO));
+        assert_eq!(Accumulator::new().round(), Arith::exact(Real::ZERO));
     }
 
     #[test]
@@ -1206,19 +1172,22 @@ mod tests {
         // 64 elements of 1E60: the squares are 1E120, outside the range of a Real, but
         // the norm is 8E60.
         let a = vec![e(1, 60); 64];
-        assert_eq!(frobenius_norm(&a), exact(e(8, 60)));
-        assert_eq!(frobenius_norm(&rs(&[3.0, 4.0])), exact(e(5, 0)));
-        assert_eq!(frobenius_norm(&[]), exact(Real::ZERO));
+        assert_eq!(frobenius_norm(&a), Arith::exact(e(8, 60)));
+        assert_eq!(frobenius_norm(&rs(&[3.0, 4.0])), Arith::exact(e(5, 0)));
+        assert_eq!(frobenius_norm(&[]), Arith::exact(Real::ZERO));
         // A tiny norm: 3E-60 and 4E-60 give 5E-60.
-        assert_eq!(frobenius_norm(&[e(3, -60), e(4, -60)]), exact(e(5, -60)));
+        assert_eq!(
+            frobenius_norm(&[e(3, -60), e(4, -60)]),
+            Arith::exact(e(5, -60))
+        );
     }
 
     #[test]
     fn row_norm_is_the_largest_row_sum() {
         let a = rs(&[1.0, -2.0, 3.0, -4.0, 0.5, 0.25]);
-        assert_eq!(row_norm(&a, 2, 3), exact(r(6.0)));
-        assert_eq!(row_norm(&a, 3, 2), exact(r(7.0)));
-        assert_eq!(row_norm(&[], 0, 0), exact(Real::ZERO));
+        assert_eq!(row_norm(&a, 2, 3), Arith::exact(r(6.0)));
+        assert_eq!(row_norm(&a, 3, 2), Arith::exact(r(7.0)));
+        assert_eq!(row_norm(&[], 0, 0), Arith::exact(Real::ZERO));
     }
 
     #[test]
@@ -1337,18 +1306,27 @@ mod tests {
         };
         let a = diag([e(1, 60), e(1, 60), e(1, -60)]);
         let lu = lu_decompose(&a, 3).value;
-        assert_eq!(determinant(&lu.elements, &lu.pivots, 3), exact(e(1, 60)));
+        assert_eq!(
+            determinant(&lu.elements, &lu.pivots, 3),
+            Arith::exact(e(1, 60))
+        );
         // The same with the small factor first: no underflow on the way.
         let a = diag([e(1, -60), e(1, 60), e(1, 60)]);
         let lu = lu_decompose(&a, 3).value;
-        assert_eq!(determinant(&lu.elements, &lu.pivots, 3), exact(e(1, 60)));
+        assert_eq!(
+            determinant(&lu.elements, &lu.pivots, 3),
+            Arith::exact(e(1, 60))
+        );
         // A result out of range still overflows or underflows.
         let a = diag([e(1, 60), e(1, 60), e(1, 60)]);
         let lu = lu_decompose(&a, 3).value;
         assert!(determinant(&lu.elements, &lu.pivots, 3).overflow);
         let a = diag([e(1, -60), e(1, -60), e(1, -60)]);
         let lu = lu_decompose(&a, 3).value;
-        assert_eq!(determinant(&lu.elements, &lu.pivots, 3), exact(Real::ZERO));
+        assert_eq!(
+            determinant(&lu.elements, &lu.pivots, 3),
+            Arith::exact(Real::ZERO)
+        );
         // Signs: a negative pivot and an interchange.
         let lu = lu_decompose(&rs(&[0.0, 2.0, -3.0, 1.0]), 2).value;
         assert_eq!(determinant(&lu.elements, &lu.pivots, 2).value, r(6.0));

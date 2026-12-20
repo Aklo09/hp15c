@@ -57,13 +57,6 @@ use crate::number::{Arith, Real};
 use crate::op::AngleMode;
 use std::f64::consts::PI;
 
-fn exact(value: Real) -> Arith {
-    Arith {
-        value,
-        overflow: false,
-    }
-}
-
 /// Returns π rounded to 10 digits, `3.141592654`, as the calculator holds it.
 ///
 /// This is about 4.1×10⁻¹⁰ above the true π. [`sin`] and [`cos`] take it as the number it
@@ -124,7 +117,7 @@ pub fn square(x: Real) -> Arith {
 /// # Ok::<(), Error>(())
 /// ```
 pub fn sqrt(x: Real) -> Result<Arith, Error> {
-    x.sqrt().map(exact)
+    x.sqrt().map(Arith::exact)
 }
 
 /// Returns `1 / x`, rounded to 10 digits.
@@ -317,7 +310,7 @@ pub fn power(y: Real, x: Real) -> Result<Arith, Error> {
         return if x.is_zero() || x.is_negative() {
             Err(Error::ImproperMath)
         } else {
-            Ok(exact(Real::ZERO))
+            Ok(Arith::exact(Real::ZERO))
         };
     }
     if y.is_negative() && !x.is_integer() {
@@ -358,7 +351,7 @@ pub fn power(y: Real, x: Real) -> Result<Arith, Error> {
 /// ```
 pub fn percent(y: Real, x: Real) -> Arith {
     if y.is_zero() || x.is_zero() {
-        return exact(Real::ZERO);
+        return Arith::exact(Real::ZERO);
     }
     let magnitude = u128::from(y.mantissa()) * u128::from(x.mantissa());
     // Each mantissa is scaled by 10^9; dividing by 100 lowers the exponent by 2.
@@ -402,20 +395,11 @@ pub fn percent_change(y: Real, x: Real) -> Result<Arith, Error> {
     let diff = x.minus(y);
     let q = if diff.overflow {
         // x − y does not fit (X and Y are large with opposite signs): use x/y − 1.
-        let ratio = x.divided_by(y)?;
-        let q = ratio.value.minus(Real::ONE);
-        Arith {
-            value: q.value,
-            overflow: ratio.overflow || q.overflow,
-        }
+        x.divided_by(y)?.and_then(|ratio| ratio.minus(Real::ONE))
     } else {
         diff.value.divided_by(y)?
     };
-    let scaled = q.value.times(Real::from(100_u8));
-    Ok(Arith {
-        value: scaled.value,
-        overflow: q.overflow || scaled.overflow,
-    })
+    Ok(q.and_then(|q| q.times(Real::from(100_u8))))
 }
 
 /// Returns the angle units per full turn and per quadrant, or `None` for radians.
