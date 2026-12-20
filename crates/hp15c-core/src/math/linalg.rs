@@ -58,16 +58,16 @@
 //! ```
 
 // The arithmetic is the firmware's, found by running the HP-15C ROM in a simulator
-// (2026-12-14). Its steps are in `wide.rs`: `mul13` (a product truncated to 13 digits),
-// `add13` (the 13-digit sum with the drop rule) and `round10` (the final rounding to 10
-// digits, with the overflow clamp and the underflow to 0). The functions below name
-// those steps in their bodies.
+// (2026-12-14). Its steps are methods of `Wide` in `wide.rs`: `mul13` (a product truncated
+// to 13 digits), `add13` and `sub13` (the 13-digit sum and difference with the drop rule)
+// and `to_real` (the final rounding to 10 digits, with the overflow clamp and the underflow
+// to 0). The functions below name those steps in their bodies.
 
 use crate::error::Error;
 use crate::invariant::Invariant;
 use crate::number::{Arith, OverflowFlag, Real, pow10};
 
-use super::wide::{Wide, add13, divide10, mul13, round10, sqrt10};
+use super::wide::Wide;
 
 /// Decimal limbs of the accumulator: base 10^18.
 const BASE: u64 = 1_000_000_000_000_000_000;
@@ -368,14 +368,14 @@ impl Accumulator {
 /// Returns the running 13-digit sum of the products of `pairs`, added in order from zero.
 fn dot13(pairs: impl IntoIterator<Item = (Real, Real)>) -> Wide {
     pairs.into_iter().fold(Wide::ZERO, |sum, (a, b)| {
-        add13(sum, mul13(Wide::from(a), Wide::from(b)))
+        sum.add13(Wide::from(a).mul13(Wide::from(b)))
     })
 }
 
 /// Returns `start` minus the sum of the products of `pairs`: the products are summed
 /// first (`dot13`), then the sum is subtracted from `start`.
 fn subtract_dot(start: Real, pairs: impl IntoIterator<Item = (Real, Real)>) -> Wide {
-    add13(Wide::from(start), dot13(pairs).negated())
+    Wide::from(start).sub13(dot13(pairs))
 }
 
 /// A read-only view of a row-major matrix that reads zero outside the slice.
@@ -427,7 +427,7 @@ pub fn multiply(
     );
     (0..rows)
         .flat_map(|i| (0..cols).map(move |j| (i, j)))
-        .map(|(i, j)| round10(dot13((0..inner).map(|k| (ga.at(i, k), gb.at(k, j))))))
+        .map(|(i, j)| dot13((0..inner).map(|k| (ga.at(i, k), gb.at(k, j)))).to_real())
         .collect()
 }
 
@@ -465,7 +465,7 @@ pub fn transpose_multiply(
     );
     (0..rows)
         .flat_map(|i| (0..cols).map(move |j| (i, j)))
-        .map(|(i, j)| round10(dot13((0..inner).map(|k| (ga.at(k, i), gb.at(k, j))))))
+        .map(|(i, j)| dot13((0..inner).map(|k| (ga.at(k, i), gb.at(k, j)))).to_real())
         .collect()
 }
 
@@ -508,10 +508,7 @@ pub fn residual(
     (0..rows)
         .flat_map(|i| (0..cols).map(move |j| (i, j)))
         .map(|(i, j)| {
-            round10(subtract_dot(
-                gr.at(i, j),
-                (0..inner).map(|k| (ga.at(i, k), gb.at(k, j))),
-            ))
+            subtract_dot(gr.at(i, j), (0..inner).map(|k| (ga.at(i, k), gb.at(k, j)))).to_real()
         })
         .collect()
 }
@@ -669,8 +666,8 @@ pub fn row_norm(a: &[Real], rows: usize, cols: usize) -> Arith {
     let g = Grid { data: a, cols };
     let mut norm = Arith::exact(Real::ZERO);
     for i in 0..rows {
-        let sum = (0..cols).fold(Wide::ZERO, |s, j| add13(s, Wide::from(g.at(i, j).abs())));
-        let row = round10(sum);
+        let sum = (0..cols).fold(Wide::ZERO, |s, j| s.add13(Wide::from(g.at(i, j).abs())));
+        let row = sum.to_real();
         if row.value > norm.value {
             norm = row;
         }
@@ -700,9 +697,9 @@ pub fn row_norm(a: &[Real], rows: usize, cols: usize) -> Arith {
 /// ```
 pub fn frobenius_norm(a: &[Real]) -> Arith {
     let sum = a.iter().fold(Wide::ZERO, |s, &x| {
-        add13(s, mul13(Wide::from(x), Wide::from(x)))
+        s.add13(Wide::from(x).mul13(Wide::from(x)))
     });
-    sqrt10(sum)
+    sum.sqrt10()
 }
 
 /// Returns what replaces a zero pivot in an LU decomposition.
@@ -811,7 +808,7 @@ pub fn lu_decompose(a: &[Real], n: usize) -> Arith<Lu> {
                 at(&w, i, j),
                 (0..i.min(j)).map(|k| (at(&w, i, k), at(&w, k, j))),
             );
-            let rounded = flag.take(round10(sum));
+            let rounded = flag.take(sum.to_real());
             if let Some(e) = w.get_mut(i * n + j) {
                 *e = rounded;
             }
@@ -836,7 +833,7 @@ pub fn lu_decompose(a: &[Real], n: usize) -> Arith<Lu> {
         let pivot = at(&w, j, j);
         for i in j + 1..n {
             // A pivot is never zero here, so the division cannot fail.
-            if let Ok(q) = divide10(Wide::from(at(&w, i, j)), pivot)
+            if let Ok(q) = Wide::from(at(&w, i, j)).divide10(pivot)
                 && let Some(e) = w.get_mut(i * n + j)
             {
                 *e = flag.take(q);
@@ -874,8 +871,9 @@ pub fn lu_decompose(a: &[Real], n: usize) -> Arith<Lu> {
 pub fn determinant(lu: &[Real], pivots: &[usize], n: usize) -> Arith {
     let g = Grid { data: lu, cols: n };
     let negative = pivots.iter().enumerate().filter(|&(j, &p)| p != j).count() % 2 == 1;
-    let product = (0..n).fold(Wide::ONE, |d, j| mul13(d, Wide::from(g.at(j, j))));
-    round10(if negative { product.negated() } else { product })
+    let product = (0..n).fold(Wide::ONE, |d, j| d.mul13(Wide::from(g.at(j, j))));
+    let signed = if negative { product.negated() } else { product };
+    signed.to_real()
 }
 
 /// Returns the solution `X` of `A·X = B` for the `n × cols` matrix `X`.
@@ -939,10 +937,9 @@ pub fn solve(
     let at = |x: &[Real], r: usize, c: usize| x.get(r * cols + c).copied().or_invariant(Real::ZERO);
     for c in 0..cols {
         for i in 0..n {
-            let r = flag.take(round10(subtract_dot(
-                at(&x, i, c),
-                (0..i).map(|k| (l.at(i, k), at(&x, k, c))),
-            )));
+            let r = flag.take(
+                subtract_dot(at(&x, i, c), (0..i).map(|k| (l.at(i, k), at(&x, k, c)))).to_real(),
+            );
             if let Some(e) = x.get_mut(i * cols + c) {
                 *e = r;
             }
@@ -950,7 +947,7 @@ pub fn solve(
         for i in (0..n).rev() {
             let numerator =
                 subtract_dot(at(&x, i, c), (i + 1..n).map(|k| (l.at(i, k), at(&x, k, c))));
-            let q = flag.take(divide10(numerator, l.at(i, i))?);
+            let q = flag.take(numerator.divide10(l.at(i, i))?);
             if let Some(e) = x.get_mut(i * cols + c) {
                 *e = q;
             }
@@ -1026,7 +1023,7 @@ pub fn scaled_inverse(
                     )
                 }),
             );
-            let q = flag.take(divide10(numerator, g.at(i, i))?);
+            let q = flag.take(numerator.divide10(g.at(i, i))?);
             if let Some(slot) = iu.get_mut(i * n + j) {
                 *slot = q;
             }
@@ -1036,15 +1033,18 @@ pub fn scaled_inverse(
     for j in 0..n {
         for i in j..n {
             let e = if i == j { Real::ONE } else { Real::ZERO };
-            let r = flag.take(round10(subtract_dot(
-                e,
-                (j..i).rev().map(|k| {
-                    (
-                        g.at(i, k),
-                        il.get(k * n + j).copied().or_invariant(Real::ZERO),
-                    )
-                }),
-            )));
+            let r = flag.take(
+                subtract_dot(
+                    e,
+                    (j..i).rev().map(|k| {
+                        (
+                            g.at(i, k),
+                            il.get(k * n + j).copied().or_invariant(Real::ZERO),
+                        )
+                    }),
+                )
+                .to_real(),
+            );
             if let Some(slot) = il.get_mut(i * n + j) {
                 *slot = r;
             }
@@ -1055,7 +1055,7 @@ pub fn scaled_inverse(
     for i in 0..n {
         for j in 0..n {
             let sum = dot13((i.max(j + 1)..n).map(|k| (giu.at(i, k), gil.at(k, j))));
-            let r = flag.take(round10(add13(sum, Wide::from(giu.at(i, j)))));
+            let r = flag.take(sum.add13(Wide::from(giu.at(i, j))).to_real());
             inverse.push(r);
         }
     }

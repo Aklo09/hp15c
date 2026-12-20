@@ -83,7 +83,7 @@
 //! emulator stops a search after [`MAX_EVALUATIONS`] calls as a guard against a function
 //! that never lets the search end; the firmware does not do that.
 
-use super::wide::{Wide, add13, div13, mul13, round10};
+use super::wide::Wide;
 use crate::invariant::Invariant;
 use crate::number::Real;
 
@@ -380,25 +380,25 @@ impl Bracket {
     /// used.
     fn step(&self) -> Move {
         let (a, partner, f_used) = match *self {
-            Bracket::Opposite { a, b } => (a, b, wide(b.f)),
+            Bracket::Opposite { a, b } => (a, b, Wide::from(b.f)),
             Bracket::SameSide { a, b, c } => {
                 let f = pulled_back_f(a, b, c.x);
                 (
                     a,
                     Point {
                         x: c.x,
-                        f: stored(f),
+                        f: f.to_real().value,
                     },
                     f,
                 )
             }
         };
-        let w = diff(wide(partner.x), wide(a.x));
+        let w = Wide::from(partner.x).sub13(Wide::from(a.x));
         // f′/f(A) is not positive here, so the divisor is at least 1.
-        let ratio = div13(f_used, wide(a.f)).or_invariant(Wide::ZERO);
-        let divisor = add13(add13(Wide::ONE, ratio.negated()), BIAS);
-        let step = div13(w, divisor).or_invariant(Wide::ZERO).round();
-        let raw = stored(add13(wide(a.x), step));
+        let ratio = f_used.div13(Wide::from(a.f)).or_invariant(Wide::ZERO);
+        let divisor = Wide::ONE.sub13(ratio).add13(BIAS);
+        let step = w.div13(divisor).or_invariant(Wide::ZERO).round10();
+        let raw = Wide::from(a.x).add13(step).to_real().value;
         let (x, swap) = if raw == a.x {
             let x = nudge(a.x, w.is_negative());
             ((x != partner.x).then_some(x), false)
@@ -622,6 +622,9 @@ impl Solver {
 
 // ---------------------------------------------------------------------------------------
 // The firmware's steps. Stored values are `Real`, intermediate 13-digit ones `Wide`.
+// The x and f the calculator stores are 10 digits, 0 below 1E−99 and clamped at
+// 9.999999999E99 (`Wide::to_real`). The other 10-digit results of a step, such as a
+// quotient, a ratio or a step, are rounded with `Wide::round10` and keep any exponent.
 // ---------------------------------------------------------------------------------------
 
 /// Added to the divisor of a step of the bracketed phase, 1E−9.
@@ -649,25 +652,6 @@ const RATIO_MIN: Wide = Wide::literal(-1000, 0);
 /// Half, the weight of the vertex step.
 const HALF: Wide = Wide::literal(5, -1);
 
-/// Returns the value as a 13-digit intermediate.
-fn wide(r: Real) -> Wide {
-    Wide::from(r)
-}
-
-/// Returns the number the calculator stores in x for a result: 10 digits, half away from
-/// zero, 0 below 1E−99 and clamped at 9.999999999E99.
-///
-/// The other 10-digit results of a step (a quotient, a ratio, a step) are kept with
-/// [`Wide::round`] and no limit on the exponent.
-fn stored(w: Wide) -> Real {
-    round10(w).value
-}
-
-/// Returns `x − y` in the firmware's 13 digits.
-fn diff(x: Wide, y: Wide) -> Wide {
-    add13(x, y.negated())
-}
-
 /// Returns `true` if both f are nonzero and have the same sign.
 fn same_side(f: Real, g: Real) -> bool {
     !f.is_zero() && !g.is_zero() && f.is_negative() == g.is_negative()
@@ -682,11 +666,14 @@ fn nudge(x: Real, down: bool) -> Real {
     let unit = if x.is_zero() {
         Wide::literal(1, -99)
     } else if x.mantissa() == 1_000_000_000 && x.is_negative() != down {
-        Wide::from_parts(false, 1, wide(x).leading_exp() - 10)
+        Wide::from_parts(false, 1, Wide::from(x).leading_exp() - 10)
     } else {
-        wide(x).unit_in_last_place()
+        Wide::from(x).unit_in_last_place()
     };
-    stored(wide(x).plus_exact(if down { unit.negated() } else { unit }))
+    Wide::from(x)
+        .plus_exact(if down { unit.negated() } else { unit })
+        .to_real()
+        .value
 }
 
 /// Returns the two points with the smallest |f| out of `older`, `newer` and `guard`, in
@@ -713,23 +700,26 @@ fn secant(a: Point, b: Point) -> Real {
     } else {
         (b, a)
     };
-    let distance = diff(wide(o.x), wide(m.x));
-    let flat =
-        div13(wide(o.f), wide(m.f)).is_none_or(|ratio| diff(Wide::ONE, ratio).abs().at_most(FLAT));
+    let distance = Wide::from(o.x).sub13(Wide::from(m.x));
+    let flat = Wide::from(o.f)
+        .div13(Wide::from(m.f))
+        .is_none_or(|ratio| Wide::ONE.sub13(ratio).abs() <= FLAT);
     let quotient = if flat {
         FLAT_JUMP
     } else {
-        let dividend = mul13(wide(m.f), GAIN);
-        div13(dividend, diff(wide(m.f), wide(o.f))).map_or(FLAT_JUMP, Wide::round)
+        let dividend = Wide::from(m.f).mul13(GAIN);
+        dividend
+            .div13(Wide::from(m.f).sub13(Wide::from(o.f)))
+            .map_or(FLAT_JUMP, Wide::round10)
     };
-    let step = mul13(distance, quotient);
-    let x13 = add13(wide(m.x), step);
+    let step = distance.mul13(quotient);
+    let x13 = Wide::from(m.x).add13(step);
     let away = !step.is_zero() && !x13.is_zero() && step.is_negative() == x13.is_negative();
     let weight = if away { Wide::ONE } else { TOWARDS_ZERO };
-    let factor = add13(Wide::ONE, mul13(BIAS, weight));
-    let x = stored(mul13(x13, factor));
+    let factor = Wide::ONE.add13(BIAS.mul13(weight));
+    let x = x13.mul13(factor).to_real().value;
     if x == m.x {
-        stored(diff(wide(m.x), distance))
+        Wide::from(m.x).sub13(distance).to_real().value
     } else {
         x
     }
@@ -747,45 +737,54 @@ fn vertex(a: Point, b: Point, c: Point) -> Option<Real> {
     {
         return Some(x);
     }
-    let midpoint = stored(div13(add13(wide(a.x), wide(b.x)), Wide::literal(2, 0))?);
+    let midpoint = Wide::from(a.x)
+        .add13(Wide::from(b.x))
+        .div13(Wide::literal(2, 0))?
+        .to_real()
+        .value;
     (midpoint != a.x && midpoint != b.x).then_some(midpoint)
 }
 
 /// Returns the vertex of the parabola through three points, in 13-digit arithmetic with
 /// only x rounded; `None` for a degenerate parabola (no curvature, or coinciding x).
 fn parabola_vertex(a: Point, b: Point, c: Point) -> Option<Real> {
-    let p = diff(wide(a.x), wide(b.x));
-    let q = diff(wide(c.x), wide(b.x));
-    let s1 = div13(diff(wide(a.f), wide(b.f)), p)?;
-    let s2 = div13(diff(wide(c.f), wide(b.f)), q)?;
+    let p = Wide::from(a.x).sub13(Wide::from(b.x));
+    let q = Wide::from(c.x).sub13(Wide::from(b.x));
+    let s1 = Wide::from(a.f).sub13(Wide::from(b.f)).div13(p)?;
+    let s2 = Wide::from(c.f).sub13(Wide::from(b.f)).div13(q)?;
     // The curvature takes C − A from the points; p and q are cut to 13 digits.
-    let k = div13(diff(s2, s1), diff(wide(c.x), wide(a.x)))?;
+    let k = s2.sub13(s1).div13(Wide::from(c.x).sub13(Wide::from(a.x)))?;
     if k.is_zero() {
         return None;
     }
-    let g = div13(s1, k)?;
-    Some(stored(add13(wide(b.x), mul13(diff(p, g), HALF))))
+    let g = s1.div13(k)?;
+    Some(
+        Wide::from(b.x)
+            .add13(p.sub13(g).mul13(HALF))
+            .to_real()
+            .value,
+    )
 }
 
 /// Returns the stored f′ of the guard at `c` that a bracketed step uses as the f of its
 /// partner when A and B lie on one side: r′ f(A) for the ratio r′ of the module docs.
 fn pulled_back_f(a: Point, b: Point, c: Real) -> Wide {
     let r = line_at(a, b, c);
-    let r = if r.is_negative() && less(r.abs(), FLOOR) {
+    let r = if r.is_negative() && r.abs() < FLOOR {
         r.negated()
     } else {
         r
     };
     let ratio = if !r.is_negative() {
-        let up = add13(r, FLOOR);
-        let down = add13(Wide::ONE, r);
-        div13(up, down).map_or(Wide::ZERO, Wide::negated)
-    } else if less(r, RATIO_MIN) {
+        let up = r.add13(FLOOR);
+        let down = Wide::ONE.add13(r);
+        up.div13(down).map_or(Wide::ZERO, Wide::negated)
+    } else if r < RATIO_MIN {
         RATIO_MIN
     } else {
         r
     };
-    mul13(ratio, wide(a.f)).round()
+    ratio.mul13(Wide::from(a.f)).round10()
 }
 
 /// Returns the value at `c` of the line through A and B, divided by f(A), as r = 1 + q u
@@ -797,18 +796,15 @@ fn line_at(a: Point, b: Point, c: Real) -> Wide {
         return Wide::ONE;
     }
     let (Some(ratio), Some(q)) = (
-        div13(wide(b.f), wide(a.f)),
-        div13(diff(wide(c), wide(a.x)), diff(wide(a.x), wide(b.x))),
+        Wide::from(b.f).div13(Wide::from(a.f)),
+        Wide::from(c)
+            .sub13(Wide::from(a.x))
+            .div13(Wide::from(a.x).sub13(Wide::from(b.x))),
     ) else {
         return Wide::ONE;
     };
-    let u = diff(Wide::ONE, ratio);
-    add13(Wide::ONE, mul13(q, u).round()).round()
-}
-
-/// Returns `true` if `x` is less than `y`.
-fn less(x: Wide, y: Wide) -> bool {
-    x.at_most(y) && x != y
+    let u = Wide::ONE.sub13(ratio);
+    Wide::ONE.add13(q.mul13(u).round10()).round10()
 }
 
 /// Returns the estimate that replaces a single estimate in the first call: one unit in
@@ -1080,8 +1076,8 @@ mod tests {
         for (ax, af, bx, bf, c, next, f) in cases {
             let (a, b) = (pt(ax, af), pt(bx, bf));
             assert_eq!(
-                pulled_back_f(a, b, r(c)).round(),
-                wide(r(f)),
+                pulled_back_f(a, b, r(c)).round10(),
+                Wide::from(r(f)),
                 "f of C for {next}"
             );
             let bracket = Bracket::new(a, b, at(c));

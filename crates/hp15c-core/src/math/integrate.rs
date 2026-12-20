@@ -68,7 +68,7 @@
 //! With the `serde` feature, a `Wide` is saved as text, `-123E-5` for
 //! −0.00123, so that a state saved in the middle of an integration continues exactly.
 
-use super::wide::{Rounding, Wide, add13};
+use super::wide::{Rounding, Wide};
 use crate::number::Real;
 
 /// The most iterations: 2¹⁶ − 1 = 65 535 samples.
@@ -94,7 +94,16 @@ const MAX_COLUMN: usize = 3;
 
 /// A column has converged when its change is at most this multiple of the uncertainty,
 /// counting half a unit in the 10th digit of the answer in it.
-const TOLERANCE: u128 = 3;
+const TOLERANCE: Wide = Wide::literal(3, 0);
+
+/// The weight of the first sample, 1.5.
+const ONE_AND_A_HALF: Wide = Wide::literal(15, -1);
+
+/// The factor of the half ulp in the convergence test of step 6, ½.
+const HALF: Wide = Wide::literal(5, -1);
+
+/// The divisors 4ⁱ − 1 in the formulas of the offsets d₂ and d₃ of step 5 (i = 2 and 3).
+const COLUMN_DIVISORS: [u128; MAX_COLUMN - 1] = [15, 63];
 
 /// How the display format sets the uncertainty of each sample, with the digit count n
 /// from [`MIN_DIGITS`] to [`MAX_DIGITS`].
@@ -328,9 +337,9 @@ fn four_to(k: u32) -> u128 {
     4u128.saturating_pow(k)
 }
 
-/// Returns the Wide 3, the factor of the convergence test.
-fn tolerance() -> Wide {
-    Wide::from_int(TOLERANCE)
+/// Returns half of `w`, rounded half away from zero to 10 digits from the exact quotient.
+fn halved10(w: Wide) -> Wide {
+    w.scaled(1, 2, 10, Rounding::HalfUp)
 }
 
 /// What the answer of a finished iteration is, before it is stored.
@@ -414,10 +423,9 @@ impl Integrator {
         }
         self.samples += 1;
         if self.iteration == 1 {
-            let one_and_a_half = Wide::from_parts(false, 15, -1);
             let delta = self.digits.uncertainty_of(f);
-            self.sum = one_and_a_half.times_exact(Wide::from(f)).truncate(13);
-            self.sum_uncertainty = one_and_a_half.times_exact(delta).round();
+            self.sum = ONE_AND_A_HALF.times_exact(Wide::from(f)).trunc13();
+            self.sum_uncertainty = ONE_AND_A_HALF.times_exact(delta).round10();
         } else if self.node.is_multiple_of(2) {
             // The low node: the pair is summed when the high node is in.
             self.low = Some(f);
@@ -439,14 +447,14 @@ impl Integrator {
     fn add_pair(&mut self, low: Real, high: Real) {
         let (_, weight) = self.pair(self.node / 2);
         let values = Wide::from(low).plus_exact(Wide::from(high));
-        let terms = weight.times_exact(values).truncate(13);
-        self.sum = add13(self.sum, terms);
+        let terms = weight.times_exact(values).trunc13();
+        self.sum = self.sum.add13(terms);
         let deltas = self
             .digits
             .uncertainty_of(low)
             .plus_exact(self.digits.uncertainty_of(high));
-        let spread = weight.times_exact(deltas).truncate(13);
-        self.sum_uncertainty = self.sum_uncertainty.plus_exact(spread).round();
+        let spread = weight.times_exact(deltas).trunc13();
+        self.sum_uncertainty = self.sum_uncertainty.plus_exact(spread).round10();
     }
 
     /// Returns the unrounded low node L and the weight of pair `i` of the current
@@ -457,35 +465,35 @@ impl Integrator {
         let j = u128::from(2 * i + 1);
         // t = 1 − j/2ᵐ = n/2ᵐ.
         let n = two_m.saturating_sub(j);
-        let t_squared = Wide::from_int(1).scaled(n * n, four_to(m), 10, Rounding::HalfUp);
+        let t_squared = Wide::ONE.scaled(n * n, four_to(m), 10, Rounding::HalfUp);
         // (3 − t)/4 = (3·2ᵐ − n)/2^(m+2), written out in decimals.
         let cubic = Wide::from_parts(
             false,
             (3 * two_m - n) * 5u128.pow(m + 2),
             -i32::try_from(m + 2).unwrap_or(0),
         );
-        let s = t_squared.times_exact(cubic).truncate(13).round();
-        let (a, b) = (Wide::from(self.a), Wide::from(self.b));
-        let low = add13(a, add13(b, a.negated()).times_exact(s).round());
-        let weight =
-            Wide::from_int(1).scaled(3 * (four_to(m) - j * j), 2 * four_to(m), 13, Rounding::Down);
+        let s = t_squared.times_exact(cubic).trunc13().round10();
+        let low = Wide::from(self.a).add13(self.width().times_exact(s).round10());
+        let weight = Wide::ONE.scaled(3 * (four_to(m) - j * j), 2 * four_to(m), 13, Rounding::Down);
         (low, weight)
+    }
+
+    /// Returns the width b − a of the interval in 13 digits.
+    fn width(&self) -> Wide {
+        Wide::from(self.b).sub13(Wide::from(self.a))
     }
 
     /// Returns the x of the next node, as a 10-digit number.
     fn node_x(&self) -> Real {
         let (a, b) = (Wide::from(self.a), Wide::from(self.b));
         if self.iteration == 1 {
-            return add13(a, b)
-                .scaled(5, 10, 10, Rounding::HalfUp)
-                .to_real()
-                .value;
+            return halved10(a.add13(b)).to_real().value;
         }
         let (low, _) = self.pair(self.node / 2);
         let x = if self.node.is_multiple_of(2) {
             low
         } else {
-            add13(add13(a, b), low.negated())
+            a.add13(b).sub13(low)
         };
         x.to_real().value
     }
@@ -499,16 +507,17 @@ impl Integrator {
         let denominator = four_k - 1;
         // The average (3) and its uncertainty (4).
         let m = self.sum.scaled(1, 1 << k, 14, Rounding::Down);
-        let p = add13(
-            previous.average,
-            previous
-                .average
-                .scaled(1, four_to(k - 1), 13, Rounding::Down)
-                .negated(),
-        );
+        let p = previous.average.sub13(previous.average.scaled(
+            1,
+            four_to(k - 1),
+            13,
+            Rounding::Down,
+        ));
         let half_p = p.scaled(1, 2, 14, Rounding::Down);
-        let average = add13(half_p, m).scaled(four_k, denominator, 13, Rounding::Down);
-        let t10 = average.round();
+        let average = half_p
+            .add13(m)
+            .scaled(four_k, denominator, 13, Rounding::Down);
+        let t10 = average.round10();
         let epsilon = average.minus_exact(t10);
         let mu = self
             .sum_uncertainty
@@ -517,32 +526,28 @@ impl Integrator {
             previous
                 .uncertainty
                 .scaled(four_to(k - 1) - 1, four_to(k - 1), 10, Rounding::Down);
-        let au = add13(pu, mu).scaled(1, 2, 10, Rounding::HalfUp);
+        let au = halved10(pu.add13(mu));
         let uncertainty = au.scaled(four_k, denominator, 10, Rounding::HalfUp);
         // The offsets of the Romberg columns (5).
-        let t10_before = previous.average.round();
+        let t10_before = previous.average.round10();
         let change = t10.minus_exact(t10_before);
         let mut offsets = [Wide::ZERO; MAX_COLUMN];
         if k >= 2 {
-            let c = average.minus_exact(previous.average).round();
+            let c = average.minus_exact(previous.average).round10();
             offsets[0] = epsilon
                 .plus_exact(c.scaled(1, 3, 13, Rounding::Down))
-                .round();
+                .round10();
         }
-        for (i, divisor) in [(1, 15), (2, 63)] {
+        for (i, divisor) in (1..).zip(COLUMN_DIVISORS) {
             if usize::try_from(k).unwrap_or(0) >= i + 2 {
-                let moved = add13(
-                    add13(change, offsets[i - 1]),
-                    previous.offsets[i - 1].negated(),
-                );
+                let moved = change.add13(offsets[i - 1]).sub13(previous.offsets[i - 1]);
                 offsets[i] = offsets[i - 1]
                     .plus_exact(moved.scaled(1, divisor, 13, Rounding::Down))
-                    .round();
+                    .round10();
             }
         }
         // The test (6).
-        let (a, b) = (Wide::from(self.a), Wide::from(self.b));
-        let width = add13(b, a.negated());
+        let width = self.width();
         let mut converged = None;
         if self.iteration >= FIRST_TESTED {
             let columns = usize::try_from(k - 2).unwrap_or(0).min(MAX_COLUMN);
@@ -555,10 +560,10 @@ impl Integrator {
                     .plus_exact(offsets[i - 1])
                     .times_exact(width)
                     .unit_in_last_place();
-                let half_ulp = Wide::from_parts(false, 5, -1).times_exact(ulp);
-                let limit = tolerance()
+                let half_ulp = HALF.times_exact(ulp);
+                let limit = TOLERANCE
                     .times_exact(uncertainty.times_exact(width.abs()).plus_exact(half_ulp));
-                moved.times_exact(width.abs()).at_most(limit)
+                moved.times_exact(width.abs()) <= limit
             });
         }
         let last_column = usize::try_from(k - 1).unwrap_or(0).min(MAX_COLUMN);
@@ -593,21 +598,24 @@ impl Integrator {
     /// Computes X and Y (7) from the average `t10` with the offset `d` and the
     /// uncertainty `uncertainty` of the average.
     fn answer(&self, t10: Wide, d: Wide, uncertainty: Wide) -> Answer {
-        let (a, b) = (Wide::from(self.a), Wide::from(self.b));
-        let width = add13(b, a.negated());
-        let value = add13(t10, d).times_exact(width).truncate(13).round();
+        let width = self.width();
+        let value = t10.add13(d).times_exact(width).trunc13().round10();
         let half_unit = if value.is_zero() {
             Wide::ZERO
         } else {
             Wide::from_parts(false, 5, value.leading_exp() - 10)
         };
-        let mut y = add13(uncertainty.times_exact(width.abs()).truncate(13), half_unit).round();
+        let mut y = uncertainty
+            .times_exact(width.abs())
+            .trunc13()
+            .add13(half_unit)
+            .round10();
         if !y.is_zero() && y.leading_exp() < -99 {
             y = Wide::ZERO;
         }
         let limit = Wide::from(Real::MAX);
         let clamp = |x: Wide| {
-            let over = !x.abs().at_most(limit);
+            let over = x.abs() > limit;
             let clamped = if over {
                 Wide::from(if x.is_negative() {
                     -Real::MAX
