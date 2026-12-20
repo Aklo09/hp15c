@@ -6,7 +6,7 @@
 
 use crate::error::Error;
 use crate::memory::STAT_COUNT;
-use crate::number::{Arith, Real};
+use crate::number::{Arith, OverflowFlag, Real};
 
 /// The six statistics sums: n, Σx, Σx², Σy, Σy² and Σxy (registers R2 to R7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,13 +28,12 @@ pub(crate) struct Sums {
 /// Arithmetic that remembers whether any step overflowed.
 #[derive(Default)]
 struct Ops {
-    overflow: bool,
+    flag: OverflowFlag,
 }
 
 impl Ops {
     fn note(&mut self, a: Arith) -> Real {
-        self.overflow |= a.overflow;
-        a.value
+        self.flag.take(a)
     }
 
     fn add(&mut self, a: Real, b: Real) -> Real {
@@ -56,10 +55,7 @@ impl Ops {
     }
 
     fn finish<T>(self, value: T) -> Arith<T> {
-        Arith {
-            value,
-            overflow: self.overflow,
-        }
+        self.flag.finish(value)
     }
 }
 

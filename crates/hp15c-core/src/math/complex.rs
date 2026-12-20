@@ -188,21 +188,12 @@ pub type ComplexResult = Result<Arith<Complex>, Error>;
 
 /// Combines two rounded components, keeping the overflow of either.
 fn pair(re: Arith, im: Arith) -> Arith<Complex> {
-    Arith {
-        value: Complex {
-            re: re.value,
-            im: im.value,
-        },
-        overflow: re.overflow || im.overflow,
-    }
+    re.zip(im).map(|(re, im)| Complex { re, im })
 }
 
 /// Converts a rounded pair into the real and imaginary parts of a complex number.
 fn from_pair(p: Arith<(Real, Real)>) -> Arith<Complex> {
-    Arith {
-        value: Complex::new(p.value.0, p.value.1),
-        overflow: p.overflow,
-    }
+    p.map(|(re, im)| Complex::new(re, im))
 }
 
 /// Rounds two `f64` components to 10 digits each.
@@ -214,18 +205,10 @@ fn finish(re: f64, im: f64) -> ComplexResult {
     Ok(pair(Real::from_f64(re)?, Real::from_f64(im)?))
 }
 
-/// Converts the real result `r` into a complex number with imaginary part zero.
-fn from_real(r: Arith) -> Arith<Complex> {
-    Arith {
-        value: Complex::real(r.value),
-        overflow: r.overflow,
-    }
-}
-
 /// Returns the real function's answer when `z` is real and the function is defined there.
 fn real_answer(z: Complex, f: impl FnOnce(Real) -> Result<Arith, Error>) -> Option<Arith<Complex>> {
     if z.is_real() {
-        f(z.re).ok().map(from_real)
+        f(z.re).ok().map(|r| r.map(Complex::real))
     } else {
         None
     }
@@ -389,13 +372,7 @@ pub fn div(z: Complex, w: Complex) -> ComplexResult {
     if w.re.is_zero() {
         // (a + bi) ÷ di = b/d − (a/d)i.
         let im = z.re.divided_by(w.im)?;
-        return Ok(pair(
-            z.im.divided_by(w.im)?,
-            Arith {
-                value: -im.value,
-                overflow: im.overflow,
-            },
-        ));
+        return Ok(pair(z.im.divided_by(w.im)?, im.map(|v| -v)));
     }
     let den = Real::sum_of_products_f64(w.re, w.re, w.im, w.im);
     let re = Real::sum_of_products_f64(z.re, w.re, z.im, w.im);
@@ -470,10 +447,7 @@ pub fn square(z: Complex) -> Arith<Complex> {
 /// ```
 pub fn abs(z: Complex) -> ComplexResult {
     if z.is_real() {
-        return Ok(from_real(Arith {
-            value: z.re.abs(),
-            overflow: false,
-        }));
+        return Ok(Arith::exact(Complex::real(z.re.abs())));
     }
     finish(z.re.to_f64().hypot(z.im.to_f64()), 0.0)
 }
@@ -504,16 +478,7 @@ pub fn reciprocal(z: Complex) -> ComplexResult {
     }
     if z.re.is_zero() {
         let q = Real::ONE.divided_by(z.im)?;
-        return Ok(pair(
-            Arith {
-                value: Real::ZERO,
-                overflow: false,
-            },
-            Arith {
-                value: -q.value,
-                overflow: q.overflow,
-            },
-        ));
+        return Ok(pair(Arith::exact(Real::ZERO), q.map(|v| -v)));
     }
     let den = Real::sum_of_products_f64(z.re, z.re, z.im, z.im);
     finish(z.re.to_f64() / den, -z.im.to_f64() / den)
@@ -551,10 +516,7 @@ pub fn sqrt(z: Complex) -> ComplexResult {
     if z.is_real() {
         // A negative real number: the cut, which takes the upper side.
         let root = sci::sqrt(z.re.abs())?;
-        return Ok(Arith {
-            value: Complex::new(Real::ZERO, root.value),
-            overflow: root.overflow,
-        });
+        return Ok(root.map(|r| Complex::new(Real::ZERO, r)));
     }
     let (x, y) = (z.re.to_f64(), z.im.to_f64());
     let r = x.hypot(y);
@@ -847,15 +809,12 @@ pub fn power(y: Complex, x: Complex) -> ComplexResult {
         && x.is_real()
         && let Ok(r) = sci::power(y.re, x.re)
     {
-        return Ok(from_real(r));
+        return Ok(r.map(Complex::real));
     }
     if y.is_zero() {
         // The value 0 for Re(x) > 0 is *unverified*.
         return if x.re > Real::ZERO {
-            Ok(Arith {
-                value: Complex::ZERO,
-                overflow: false,
-            })
+            Ok(Arith::exact(Complex::ZERO))
         } else {
             Err(Error::ImproperMath)
         };
@@ -1267,10 +1226,7 @@ pub fn asinh(z: Complex) -> ComplexResult {
         return Ok(r);
     }
     let w = asin(Complex::new(-z.im, z.re))?;
-    Ok(Arith {
-        value: Complex::new(w.value.im, -w.value.re),
-        overflow: w.overflow,
-    })
+    Ok(w.map(|w| Complex::new(w.im, -w.re)))
 }
 
 /// Returns the principal inverse hyperbolic cosine `COSH⁻¹ z`, with real part ≥ 0 and
@@ -1333,10 +1289,7 @@ pub fn atanh(z: Complex) -> ComplexResult {
         return Ok(r);
     }
     let w = atan(Complex::new(-z.im, z.re))?;
-    Ok(Arith {
-        value: Complex::new(w.value.im, -w.value.re),
-        overflow: w.overflow,
-    })
+    Ok(w.map(|w| Complex::new(w.im, -w.re)))
 }
 
 /// Returns the result of the one-number function `f` on `z`, or `None` for a function

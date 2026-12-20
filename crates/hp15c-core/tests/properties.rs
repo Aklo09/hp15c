@@ -117,10 +117,7 @@ fn exact_sums_agree() {
         let mut sum = Accumulator::new();
         sum.add_product(root, Real::ONE);
         assert_eq!(
-            root.sqrt().map(|value| Arith {
-                value,
-                overflow: false
-            }),
+            root.sqrt().map(Arith::exact),
             Ok(sum.sqrt()),
             "sqrt: {what}"
         );

@@ -85,10 +85,6 @@ pub fn monadic(
     angle: AngleMode,
     notation: Notation,
 ) -> Result<Arith, Error> {
-    let exact = |value| Arith {
-        value,
-        overflow: false,
-    };
     match f {
         MonadicFn::Sqrt => sci::sqrt(x),
         MonadicFn::Square => Ok(sci::square(x)),
@@ -97,10 +93,10 @@ pub fn monadic(
         MonadicFn::Exp10 => sci::exp10(x),
         MonadicFn::Log10 => sci::log10(x),
         MonadicFn::Reciprocal => sci::reciprocal(x),
-        MonadicFn::Abs => Ok(exact(x.abs())),
-        MonadicFn::Int => Ok(exact(x.trunc())),
-        MonadicFn::Frac => Ok(exact(x.fract())),
-        MonadicFn::Round => Ok(exact(round_to_notation(x, notation))),
+        MonadicFn::Abs => Ok(Arith::exact(x.abs())),
+        MonadicFn::Int => Ok(Arith::exact(x.trunc())),
+        MonadicFn::Frac => Ok(Arith::exact(x.fract())),
+        MonadicFn::Round => Ok(Arith::exact(round_to_notation(x, notation))),
         MonadicFn::Sin => sci::sin(x, angle),
         MonadicFn::Cos => sci::cos(x, angle),
         MonadicFn::Tan => sci::tan(x, angle),
