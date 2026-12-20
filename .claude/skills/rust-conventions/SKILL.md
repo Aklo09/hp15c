@@ -14,11 +14,7 @@ These rules apply to any Rust work in this workflow. The coder follows "Writing 
 - **Formatting:** `cargo fmt` is required. Run `cargo fmt --all` after making changes and before verification, even when the brief supplies its own verification command.
 
 ## Documentation
-The `doc-writing` skill covers readability. This is the Rust format:
-- Use `///` on public items and `//!` for module and crate docs. Start with a one-sentence summary.
-- Add an `# Errors` section to a function that returns `Result`, saying when it fails.
-- Add a `# Panics` section if the function can panic, and a `# Safety` section to any `unsafe fn`.
-- Put usage examples under `# Examples`. They are compiled and run by `cargo test`, so they must pass.
+Follow the `rust-docs` skill for `///` and `//!` comments. It is complete on its own; the `doc-writing` skill is for markdown.
 
 ## Verification
 Use the verification command from the brief when it gives one. If the brief gives none, or says to use the toolchain default, run this from the crate or workspace root and fix any failures before reporting completion:
