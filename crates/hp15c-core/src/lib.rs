@@ -2462,13 +2462,7 @@ impl Calculator {
 
     /// Computes `a op b`, setting flag 9 on overflow.
     fn arith(&mut self, op: ArithOp, a: Real, b: Real) -> Result<Real, Error> {
-        let result = match op {
-            ArithOp::Add => a.plus(b),
-            ArithOp::Sub => a.minus(b),
-            ArithOp::Mul => a.times(b),
-            ArithOp::Div => a.divided_by(b)?,
-        };
-        Ok(self.checked(result))
+        Ok(self.checked(math::arith(op, a, b)?))
     }
 }
 

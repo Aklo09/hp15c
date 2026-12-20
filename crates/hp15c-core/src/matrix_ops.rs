@@ -7,7 +7,7 @@
 //! everything into temporaries (Error 0 for a division by zero) and only then change the
 //! matrices and the stack. An operation that fails therefore changes nothing: no element,
 //! no LU flag, no stack register, no LASTx and no flag 9. The arithmetic itself is in
-//! [`math::linalg`](crate::math::linalg).
+//! [`math::linalg`].
 //!
 //! `R` below is the designated result matrix, `X` and `Y` the stack registers. A "scalar"
 //! is a number in X or Y; in complex mode it is the real part, because matrices ignore
@@ -15,7 +15,7 @@
 
 use crate::Calculator;
 use crate::error::Error;
-use crate::math::linalg;
+use crate::math::{self, linalg};
 use crate::matrix::{MatrixName, Value};
 use crate::number::{Arith, Real};
 use crate::op::{ArithOp, MatrixFn};
@@ -317,12 +317,7 @@ impl Calculator {
             .iter()
             .map(|&e| {
                 let (a, b) = if scalar_first { (s, e) } else { (e, s) };
-                match op {
-                    ArithOp::Add => Ok(a.plus(b)),
-                    ArithOp::Sub => Ok(a.minus(b)),
-                    ArithOp::Mul => Ok(a.times(b)),
-                    ArithOp::Div => a.divided_by(b),
-                }
+                math::arith(op, a, b)
             })
             .collect::<Result<Arith<Vec<Real>>, Error>>()?;
         Ok(Outcome::store(

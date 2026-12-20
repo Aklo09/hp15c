@@ -82,6 +82,7 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+use super::angle;
 use super::conv;
 use super::sci;
 use crate::error::Error;
@@ -225,15 +226,17 @@ fn mul_c((a, b): (f64, f64), (c, d): (f64, f64)) -> (f64, f64) {
     (a * c - b * d, a * d + b * c)
 }
 
+/// Returns the bounds 0.5 and 1.5 of the range where `x − 1` is exact in `Real`.
+fn half_to_one_and_a_half() -> (Real, Real) {
+    (Real::HALF, Real::from_scaled(false, 15, -1))
+}
+
 /// Returns `x − 1` for `x ≥ 0`.
 ///
 /// It is exact in `Real` for `x` from 0.5 to 1.5, where converting `x` to `f64` first
 /// would lose the digits that matter near 1.
 fn minus_one(x: Real) -> f64 {
-    let (low, high) = (
-        Real::from_scaled(false, 5, -1),
-        Real::from_scaled(false, 15, -1),
-    );
+    let (low, high) = half_to_one_and_a_half();
     if x >= low && x <= high {
         x.minus(Real::ONE).value.to_f64()
     } else {
@@ -253,10 +256,7 @@ fn excess_over_one(x: Real, y: Real) -> Option<f64> {
     } else {
         (y.abs(), x.abs())
     };
-    let (low, high) = (
-        Real::from_scaled(false, 5, -1),
-        Real::from_scaled(false, 15, -1),
-    );
+    let (low, high) = half_to_one_and_a_half();
     if big < low || big > high {
         return None;
     }
@@ -680,21 +680,14 @@ fn integer_power(z: Complex, n: u64, negative: bool) -> Option<(f64, f64)> {
     (den.is_finite() && den > 0.0).then(|| (result.0 / den, -result.1 / den))
 }
 
-/// Rotates the sine and cosine `(s, c)` of an angle `a` into those of `quadrant·π/2 + a`.
-fn rotate_quadrants(quadrant: u128, (s, c): (f64, f64)) -> (f64, f64) {
-    match quadrant % 4 {
-        0 => (s, c),
-        1 => (c, -s),
-        2 => (-s, -c),
-        _ => (-c, s),
-    }
-}
-
 /// Returns the sine and cosine of `x·k·π/2` for a `Real` `x` and `k` of 1 or 2.
 ///
 /// `x·k` is reduced exactly in decimal to a quadrant and a fraction of a quadrant, which is
 /// then converted to an angle of at most π/4. So `x = 0.5, k = 1` has no error at all in
 /// its quadrant, and no digit of `x` is lost to converting `x·k·π/2` to radians.
+// This does not use `sci::reduce`, which works on a `Real` angle in degrees or grads:
+// `x·k` is formed from the mantissa as a `u128`, because `2x` can need 11 digits, which a
+// `Real` cannot hold, and it is counted in quarter turns.
 fn sin_cos_quarter_turns(x: Real, k: u32) -> (f64, f64) {
     let sign = |(s, c): (f64, f64)| (if x.is_negative() { -s } else { s }, c);
     let m = u128::from(x.mantissa()) * u128::from(k);
@@ -724,14 +717,11 @@ fn sin_cos_quarter_turns(x: Real, k: u32) -> (f64, f64) {
         let (s, c) = (fraction * FRAC_PI_2).sin_cos();
         if flipped { (c, s) } else { (s, c) }
     };
-    sign(rotate_quadrants(quadrant, (s0, c0)))
+    sign(angle::rotate(quadrant, s0, c0))
 }
 
 /// ln 10 to 27 decimals, as an integer.
 const LN_10_E27: u128 = 2_302_585_092_994_045_684_017_991_455;
-
-/// π/2 to 36 decimals, as an integer.
-const HALF_PI_E36: u128 = 1_570_796_326_794_896_619_231_321_691_639_751_442;
 
 /// Returns the sine and cosine of `y·ln 10`.
 ///
@@ -741,7 +731,7 @@ const HALF_PI_E36: u128 = 1_570_796_326_794_896_619_231_321_691_639_751_442;
 /// `f64`, which is accurate there (below 1) or as accurate as the angle can be (above 10⁸).
 fn sin_cos_ln10(y: Real) -> (f64, f64) {
     let a = y.abs();
-    let limit = Real::from(100_000_000_u32);
+    let limit = Real::from_scaled(false, angle::RADIAN_REDUCTION_LIMIT, 0);
     let (s, c) = if a < Real::ONE || a >= limit {
         (a.to_f64() * LN_10).sin_cos()
     } else {
@@ -749,15 +739,9 @@ fn sin_cos_ln10(y: Real) -> (f64, f64) {
         let d = u32::try_from(9 - i32::from(a.exponent())).or_invariant(9);
         let product = u128::from(a.mantissa()) * LN_10_E27;
         // π/2 at the same scale: 10^−(27 + d) units.
-        let half_pi = HALF_PI_E36 / 10u128.pow(9 - d);
-        let k = (product + half_pi / 2) / half_pi;
-        let (negative, magnitude) = if product >= k * half_pi {
-            (false, product - k * half_pi)
-        } else {
-            (true, k * half_pi - product)
-        };
-        let r: f64 = format!("{magnitude}e-{}", 27 + d).parse().or_invariant(0.0);
-        rotate_quadrants(k, (if negative { -r } else { r }).sin_cos())
+        let half_pi = angle::HALF_PI_E36 / 10u128.pow(9 - d);
+        let (k, r) = angle::reduce_by_half_pi(product, half_pi, 27 + d);
+        angle::rotate(k, r.sin(), r.cos())
     };
     (if y.is_negative() { -s } else { s }, c)
 }

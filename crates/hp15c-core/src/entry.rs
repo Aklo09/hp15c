@@ -1,15 +1,12 @@
 //! Digit entry: the number being keyed in.
 
 use crate::digit::Digit;
-use crate::display::group_thousands;
+use crate::display::{EXPONENT_MANTISSA_DIGITS, group_thousands};
 use crate::invariant::Invariant;
 use crate::number::{Arith, Real};
 
 /// Most mantissa digits that can be keyed in; further digits are ignored.
 pub const MAX_DIGITS: usize = 10;
-
-/// Most mantissa digits the display shows beside the exponent while one is being keyed in.
-const EXPONENT_MANTISSA_DIGITS: usize = 7;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

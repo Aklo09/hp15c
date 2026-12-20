@@ -23,7 +23,7 @@
 
 use crate::error::Error;
 use crate::invariant::Invariant;
-use crate::number::{Arith, Real};
+use crate::number::{Arith, Real, digit_count, pow10};
 use std::fmt;
 use std::str::FromStr;
 
@@ -39,25 +39,6 @@ const STORED_DIGITS: u32 = 14;
 /// calculator's ±99.
 const STORED_EXPONENT: i32 = 1000;
 
-/// Returns 10ⁿ, or the largest `u128` when it does not fit.
-pub(super) fn pow10(n: u32) -> u128 {
-    10u128.saturating_pow(n)
-}
-
-/// Returns the integer square root (floor) of `n < 2^124`.
-pub(super) fn isqrt(n: u128) -> u128 {
-    let (mut lo, mut hi) = (0u128, 1u128 << 62);
-    while lo < hi {
-        let mid = lo + (hi - lo).div_ceil(2);
-        if mid * mid <= n {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    lo
-}
-
 /// How a cut to fewer digits rounds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Rounding {
@@ -67,9 +48,9 @@ pub(super) enum Rounding {
     HalfUp,
 }
 
-/// Returns the number of decimal digits of `m` (1 for 0).
+/// Returns the number of decimal digits of `m`, counting 0 as one digit.
 fn digits_of(m: u128) -> u32 {
-    m.checked_ilog10().map_or(1, |l| l + 1)
+    digit_count(m).max(1)
 }
 
 /// Cuts the magnitude `m` to `p` digits and returns the new magnitude and the number of
@@ -305,8 +286,9 @@ impl Wide {
     /// Returns `self × n / d` cut to `p` digits from the exact quotient, with `mode`
     /// `Down` or `HalfUp`.
     ///
-    /// The divisor `d` must not be zero (a zero gives 0) and `self × n` must stay far
-    /// below 10³⁸ (a stored value times a power of 4 does).
+    /// The divisor `d` must not be zero (a zero gives 0) and `self × n` must stay below
+    /// 3.4×10³⁸, the range of a `u128` (a stored value times a power of 4 does, and so
+    /// does a 28-digit value times a 10-digit one).
     pub fn scaled(self, n: u128, d: u128, p: u32, mode: Rounding) -> Wide {
         if self.is_zero() || n == 0 || d == 0 {
             return Wide::ZERO;
@@ -509,14 +491,9 @@ pub(super) fn sqrt10(w: Wide) -> Arith {
     if w.mantissa <= 0 {
         return Arith::exact(Real::ZERO);
     }
-    let mut w = w.widened();
-    if w.exp10.rem_euclid(2) == 1 {
-        w.mantissa *= 10;
-        w.exp10 -= 1;
-    }
-    // At most 14 + 20 digits: below the 2^124 `isqrt` handles.
-    let n = w.mantissa.unsigned_abs() * pow10(20);
-    Real::from_wide(false, isqrt(n), (w.exp10 - 20) / 2)
+    let w = w.widened();
+    // `widened` leaves exactly 13 digits, well within what `sqrt_of_wide` accepts.
+    Real::sqrt_of_wide(w.mantissa.unsigned_abs(), w.exp10)
 }
 
 #[cfg(test)]

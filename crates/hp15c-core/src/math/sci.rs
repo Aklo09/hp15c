@@ -51,6 +51,7 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+use super::angle;
 use crate::error::Error;
 use crate::invariant::Invariant;
 use crate::number::{Arith, Real};
@@ -212,7 +213,7 @@ fn ln_f64(x: Real) -> f64 {
 /// Returns `x − 1` when `x` lies in [0.5, 1.5], where the subtraction is exact in `Real`.
 fn near_one(x: Real) -> Option<Real> {
     let offset = x.minus(Real::ONE).value;
-    (offset.abs() <= Real::from_scaled(false, 5, -1)).then_some(offset)
+    (offset.abs() <= Real::HALF).then_some(offset)
 }
 
 /// Returns `10ˣ`, rounded to 10 digits.
@@ -413,7 +414,8 @@ fn turn(mode: AngleMode) -> Option<(u64, u64)> {
 
 /// Returns `|x|` modulo `period`, computed exactly in decimal.
 ///
-/// `x` must not be negative.
+/// `x` must not be negative and `period` must be at least 100: a number below 100 is
+/// returned as it is, without reduction.
 fn reduce(x: Real, period: u64) -> Real {
     if x.is_zero() {
         return x;
@@ -452,7 +454,7 @@ pub(crate) fn sin_cos(x: Real, mode: AngleMode) -> (f64, f64) {
     let Some((period, quarter)) = turn(mode) else {
         return match reduce_radians(x.abs()) {
             Some((quadrant, r)) => {
-                let (s, c) = rotate(quadrant, r.sin(), r.cos());
+                let (s, c) = angle::rotate(quadrant, r.sin(), r.cos());
                 (if x.is_negative() { -s } else { s }, c)
             }
             None => {
@@ -480,51 +482,24 @@ pub(crate) fn sin_cos(x: Real, mode: AngleMode) -> (f64, f64) {
         let (s, c) = radians.sin_cos();
         if flipped { (c, s) } else { (s, c) }
     };
-    let (s, c) = rotate(quadrant, s0, c0);
+    let (s, c) = angle::rotate(quadrant, s0, c0);
     (if x.is_negative() { -s } else { s }, c)
 }
 
-/// Returns the sine and cosine of `quadrant × 90° + a`, given those of `a`.
-fn rotate(quadrant: u128, s0: f64, c0: f64) -> (f64, f64) {
-    match quadrant % 4 {
-        0 => (s0, c0),
-        1 => (c0, -s0),
-        2 => (-s0, -c0),
-        _ => (-c0, s0),
-    }
-}
-
-/// π/2 to 29 decimals, as an integer: 1.57079632679489661923132169164.
-const HALF_PI_E29: u128 = 157_079_632_679_489_661_923_132_169_164;
-
-/// The radian angle from which the sine and cosine are not reduced exactly, `10⁸`.
-///
-/// Below it `x × 10^29` fits in `u128`, so the reduction uses 128-bit arithmetic. Larger
-/// arguments use the plain `f64` sine and cosine.
-const RADIAN_REDUCTION_LIMIT: u64 = 100_000_000;
-
-/// Reduces a radian angle `x ≥ 1` below [`RADIAN_REDUCTION_LIMIT`] to `x = k·π/2 + r`
-/// with |r| ≤ π/4, returning `k` and `r` as `f64`.
+/// Reduces a radian angle `x ≥ 1` below [`angle::RADIAN_REDUCTION_LIMIT`] to
+/// `x = k·π/2 + r` with |r| ≤ π/4, returning `k` and `r` as `f64`.
 ///
 /// The subtraction is exact decimal arithmetic with π/2 held to 29 decimals, so the
 /// digits of `x` that `f64` cannot hold are not lost near a multiple of π/2. Returns
 /// `None` for `x < 1` (no reduction needed) and for `x ≥ 10^8`.
 fn reduce_radians(x: Real) -> Option<(u128, f64)> {
-    if x < Real::ONE || x >= Real::from_scaled(false, RADIAN_REDUCTION_LIMIT, 0) {
+    if x < Real::ONE || x >= Real::from_scaled(false, angle::RADIAN_REDUCTION_LIMIT, 0) {
         return None;
     }
     // x = mantissa × 10^(e − 9), so x × 10^29 = mantissa × 10^(e + 20), at most 10^37.
     let shift = u32::try_from(i32::from(x.exponent()) + 20).ok()?;
     let scaled = u128::from(x.mantissa()).checked_mul(10u128.checked_pow(shift)?)?;
-    let k = (scaled + HALF_PI_E29 / 2) / HALF_PI_E29;
-    let product = k * HALF_PI_E29;
-    let (negative, magnitude) = if scaled >= product {
-        (false, scaled - product)
-    } else {
-        (true, product - scaled)
-    };
-    let r: f64 = format!("{magnitude}e-29").parse().ok()?;
-    Some((k, if negative { -r } else { r }))
+    Some(angle::reduce_by_half_pi(scaled, angle::HALF_PI_E29, 29))
 }
 
 /// Splits `x` (not negative) into a quadrant number 0 to 3 and the remainder within it.
@@ -652,7 +627,7 @@ pub(crate) fn from_radians(radians: f64, mode: AngleMode) -> Result<Arith, Error
 /// keeps the digits that converting `x` to `f64` would lose.
 fn acos_abs(x: Real) -> f64 {
     let d = Real::ONE.minus(x.abs()).value;
-    if d <= Real::from_scaled(false, 5, -1) {
+    if d <= Real::HALF {
         2.0 * (d.to_f64() / 2.0).sqrt().asin()
     } else {
         x.abs().to_f64().acos()
@@ -685,7 +660,7 @@ pub fn asin(x: Real, mode: AngleMode) -> Result<Arith, Error> {
     if x.abs() > Real::ONE {
         return Err(Error::ImproperMath);
     }
-    let magnitude = if x.abs() >= Real::from_scaled(false, 5, -1) {
+    let magnitude = if x.abs() >= Real::HALF {
         std::f64::consts::FRAC_PI_2 - acos_abs(x)
     } else {
         x.abs().to_f64().asin()
@@ -919,7 +894,7 @@ pub fn atanh(x: Real) -> Result<Arith, Error> {
         return Err(Error::ImproperMath);
     }
     let d = Real::ONE.minus(x.abs()).value;
-    let magnitude = if d <= Real::from_scaled(false, 5, -1) {
+    let magnitude = if d <= Real::HALF {
         // tanh⁻¹ x = ½ ln(1 + 2x / (1 − x)), with 1 − x exact.
         0.5 * (2.0 * x.abs().to_f64() / d.to_f64()).ln_1p()
     } else {

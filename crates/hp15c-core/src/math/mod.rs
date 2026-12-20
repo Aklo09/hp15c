@@ -19,8 +19,8 @@
 //! - [`linalg`]: matrix arithmetic that matches the calculator digit for digit.
 //!
 //! To pick a function by an operation code at run time, use [`monadic`] for one-number
-//! functions and [`dyadic`] for two-number functions. Otherwise call the function in its
-//! module directly.
+//! functions, [`dyadic`] for two-number functions and [`arith`] for the four operations.
+//! Otherwise call the function in its module directly.
 //!
 //! # Examples
 //!
@@ -34,6 +34,7 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+mod angle;
 pub mod complex;
 pub mod conv;
 pub(crate) mod integrate;
@@ -47,7 +48,7 @@ mod wide;
 use crate::display::{Notation, round_to_notation};
 use crate::error::Error;
 use crate::number::{Arith, Real};
-use crate::op::{AngleMode, DyadicFn, MonadicFn};
+use crate::op::{AngleMode, ArithOp, DyadicFn, MonadicFn};
 
 /// Returns the result of the one-number function `f` on `x`.
 ///
@@ -140,5 +141,36 @@ pub fn dyadic(f: DyadicFn, y: Real, x: Real) -> Result<Arith, Error> {
         DyadicFn::Power => sci::power(y, x),
         DyadicFn::Permutations => prob::permutations(y, x),
         DyadicFn::Combinations => prob::combinations(y, x),
+    }
+}
+
+/// Returns `y + x`, `y − x`, `y × x` or `y ÷ x`, as `op` says.
+///
+/// This is the arithmetic of the `+ − × ÷` keys on two numbers. For complex numbers use
+/// [`complex::arith`].
+///
+/// # Errors
+///
+/// Returns [`Error::ImproperMath`] for a division by zero.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::arith;
+/// use hp15c_core::{ArithOp, Error, Real};
+///
+/// let (y, x) = (Real::from(7_u8), Real::from(2_u8));
+/// assert_eq!(arith(ArithOp::Div, y, x)?.value, "3.5".parse()?);
+/// // A sum above the range clamps and sets the overflow flag.
+/// assert!(arith(ArithOp::Add, Real::MAX, Real::MAX)?.overflow);
+/// assert_eq!(arith(ArithOp::Div, y, Real::ZERO), Err(Error::ImproperMath));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn arith(op: ArithOp, y: Real, x: Real) -> Result<Arith, Error> {
+    match op {
+        ArithOp::Add => Ok(y.plus(x)),
+        ArithOp::Sub => Ok(y.minus(x)),
+        ArithOp::Mul => Ok(y.times(x)),
+        ArithOp::Div => y.divided_by(x),
     }
 }

@@ -605,11 +605,15 @@ impl Integrator {
         if !y.is_zero() && y.leading_exp() < -99 {
             y = Wide::ZERO;
         }
-        let limit = Wide::from_parts(false, 9_999_999_999, 90);
+        let limit = Wide::from(Real::MAX);
         let clamp = |x: Wide| {
             let over = !x.abs().at_most(limit);
             let clamped = if over {
-                Wide::from_parts(x.is_negative(), 9_999_999_999, 90)
+                Wide::from(if x.is_negative() {
+                    -Real::MAX
+                } else {
+                    Real::MAX
+                })
             } else {
                 x
             };

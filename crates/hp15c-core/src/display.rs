@@ -411,7 +411,7 @@ pub(crate) fn format_real(x: Real, notation: Notation) -> String {
 
 /// The mantissa digits that fit beside an exponent: 10 digit cells less three for the
 /// exponent's sign and two digits.
-const EXPONENT_MANTISSA_DIGITS: usize = 7;
+pub(crate) const EXPONENT_MANTISSA_DIGITS: usize = 7;
 
 fn sign(x: Real) -> &'static str {
     if x.is_negative() { "-" } else { "" }

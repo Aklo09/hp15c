@@ -19,59 +19,46 @@
 
 // The random number generator behind RAN# is `Rng` below. It is internal to the calculator.
 
+use super::wide::{Rounding, Wide};
 use crate::error::Error;
 use crate::invariant::Invariant;
 use crate::number::{Arith, Real};
 use std::f64::consts::PI;
 
-/// A positive number with about 27 significant digits, `mant × 10^exp`.
+/// The digits a running product keeps: 27, cut toward zero after each factor.
 ///
 /// Products and quotients of integers stay exact while they fit in 27 digits and are
 /// rounded to 10 digits once at the end, which avoids the error that rounding after
 /// every step would add.
-struct Wide {
-    mant: u128,
-    exp: i32,
+const PRODUCT_DIGITS: u32 = 27;
+
+/// Returns `w × f` for a positive `f`, with the exact product cut toward zero to
+/// [`PRODUCT_DIGITS`] digits.
+///
+/// `w` may have 28 digits (after [`divided_by`]) and `f` has 10, so the product has up to
+/// 38 digits. It is formed whole before the cut, which `Wide::times_exact` would not do.
+fn times(w: Wide, f: Real) -> Wide {
+    w.scaled(u128::from(f.mantissa()), 1, PRODUCT_DIGITS, Rounding::Down)
+        .times_exact(Wide::from_parts(false, 1, i32::from(f.exponent()) - 9))
 }
 
-const WIDE_LIMIT: u128 = 1_000_000_000_000_000_000_000_000_000;
+/// Returns `w / d` for a positive integer `d`, cut toward zero at the 28th digit of `w`.
+///
+/// The quotient keeps the digit positions that dividing the 28 digits of `w` by `d` as
+/// integers would leave: a divisor of `k` digits leaves about 28 − `k` digits, fewer than
+/// an exact quotient cut to 28 digits. The extra digits would change the cut of the
+/// following products, so they are not kept.
+fn divided_by(w: Wide, d: u64) -> Wide {
+    let d = u128::from(d);
+    let quotient_top = w.scaled(1, d, 28, Rounding::Down).leading_exp();
+    // `w` has 28 digits down to position `w.leading_exp() − 27`.
+    let kept = quotient_top - w.leading_exp() + 28;
+    w.scaled(1, d, u32::try_from(kept).or_invariant(28), Rounding::Down)
+}
 
-impl Wide {
-    fn one() -> Wide {
-        Wide { mant: 1, exp: 0 }
-    }
-
-    /// Multiplies by a positive `Real`.
-    fn mul(&mut self, f: Real) {
-        self.mant *= u128::from(f.mantissa());
-        self.exp += i32::from(f.exponent()) - 9;
-        while self.mant >= WIDE_LIMIT {
-            self.mant /= 10;
-            self.exp += 1;
-        }
-    }
-
-    /// Divides by a positive integer.
-    fn div(&mut self, d: u64) {
-        while self.mant < WIDE_LIMIT {
-            self.mant *= 10;
-            self.exp -= 1;
-        }
-        self.mant /= u128::from(d);
-    }
-
-    /// Returns `true` if the value is certainly above `9.999999999E99`.
-    fn overflowed(&self) -> bool {
-        let digits = self.mant.checked_ilog10().map_or(0, |l| l + 1);
-        i64::from(digits) + i64::from(self.exp) >= 102
-    }
-
-    fn into_arith(self) -> Arith {
-        if self.overflowed() {
-            return Real::from_wide(false, 1, 200);
-        }
-        Real::from_wide(false, self.mant, self.exp)
-    }
+/// Returns `true` if the value is certainly above `9.999999999E99`.
+fn overflowed(w: Wide) -> bool {
+    w.leading_exp() >= 101
 }
 
 fn int(n: u64) -> Real {
@@ -135,7 +122,7 @@ fn gamma_plus_one(x: Real) -> f64 {
     }
     let whole = x.trunc();
     let frac = x.minus(whole).value;
-    let nearest = if frac.abs() > Real::from_scaled(false, 5, -1) {
+    let nearest = if frac.abs() > Real::HALF {
         whole
             .plus(if frac.is_negative() {
                 -Real::ONE
@@ -201,11 +188,11 @@ pub fn factorial(x: Real) -> Result<Arith, Error> {
         let Some(n) = x.to_integer().filter(|&n| n < 70) else {
             return Ok(Real::from_wide(false, 1, 200));
         };
-        let mut product = Wide::one();
+        let mut product = Wide::ONE;
         for i in 2..=n {
-            product.mul(int(i));
+            product = times(product, int(i));
         }
-        return Ok(product.into_arith());
+        return Ok(product.to_real());
     }
     Real::from_f64(gamma_plus_one(x))
 }
@@ -250,15 +237,15 @@ fn check_counts(y: Real, x: Real) -> Result<(), Error> {
 pub fn permutations(y: Real, x: Real) -> Result<Arith, Error> {
     check_counts(y, x)?;
     let count = x.to_integer().or_invariant(0);
-    let mut product = Wide::one();
+    let mut product = Wide::ONE;
     for i in 0..count {
         // Each factor is at least 1 because i < x ≤ y.
-        product.mul(y.minus(int(i)).value);
-        if product.overflowed() {
+        product = times(product, y.minus(int(i)).value);
+        if overflowed(product) {
             break;
         }
     }
-    Ok(product.into_arith())
+    Ok(product.to_real())
 }
 
 /// Returns the number of combinations of `x` items out of `y`, `y! / (x! (y − x)!)`,
@@ -290,16 +277,16 @@ pub fn combinations(y: Real, x: Real) -> Result<Arith, Error> {
     let smaller = if other < x { other } else { x };
     let count = smaller.to_integer().or_invariant(0);
     let base = y.minus(smaller).value;
-    let mut value = Wide::one();
+    let mut value = Wide::ONE;
     for k in 1..=count {
         // After step k the value is C(y − smaller + k, k), which only grows.
-        value.mul(base.plus(int(k)).value);
-        value.div(k);
-        if value.overflowed() {
+        value = times(value, base.plus(int(k)).value);
+        value = divided_by(value, k);
+        if overflowed(value) {
             break;
         }
     }
-    Ok(value.into_arith())
+    Ok(value.to_real())
 }
 
 /// The random number generator behind RAN#.
@@ -358,6 +345,18 @@ impl Rng {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn times_cuts_the_whole_product() {
+        // 28 digits times 10 digits is a 38-digit product: the cut to 27 digits must see
+        // all of it, so the last digit is ...199 and not ...198.
+        let w = Wide::from_parts(false, 9_957_437_902_483_926_006_179_772_736, -3);
+        let f = Real::from_scaled(false, 6_372_635_953, 0);
+        assert_eq!(
+            times(w, f),
+            Wide::from_parts(false, 634_551_267_771_339_748_715_729_199, 8)
+        );
+    }
 
     fn n(v: u64) -> Real {
         int(v)

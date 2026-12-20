@@ -287,7 +287,8 @@ impl OverflowFlag {
     }
 }
 
-fn pow10(n: u32) -> u128 {
+/// Returns 10ⁿ, or the largest `u128` when it does not fit.
+pub(crate) fn pow10(n: u32) -> u128 {
     10u128.saturating_pow(n)
 }
 
@@ -295,22 +296,9 @@ fn to_i32(v: u32) -> i32 {
     i32::try_from(v).unwrap_or(i32::MAX)
 }
 
-fn digit_count(v: u128) -> u32 {
+/// Returns the number of decimal digits of `v`, which is 0 for 0.
+pub(crate) fn digit_count(v: u128) -> u32 {
     v.checked_ilog10().map_or(0, |l| l + 1)
-}
-
-/// Integer square root (floor) of `n`, for `n < 2^124`.
-fn isqrt(n: u128) -> u128 {
-    let (mut lo, mut hi) = (0u128, 1u128 << 62);
-    while lo < hi {
-        let mid = lo + (hi - lo).div_ceil(2);
-        if mid * mid <= n {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    lo
 }
 
 /// A product of two `Real`s as sign, exact 128-bit magnitude and decimal exponent.
@@ -423,6 +411,23 @@ impl Real {
         exponent: 0,
     };
 
+    /// One half.
+    pub const HALF: Real = Real {
+        negative: false,
+        mantissa: 5_000_000_000,
+        exponent: -1,
+    };
+
+    /// The largest number, `9.999999999E99`.
+    ///
+    /// A result above the range clamps to this value, or to its negative (see
+    /// [`Arith::overflow`]).
+    pub const MAX: Real = Real {
+        negative: false,
+        mantissa: MANTISSA_MAX,
+        exponent: EXPONENT_MAX,
+    };
+
     /// Creates the number `±magnitude × 10^exp10`, rounded to 10 digits.
     ///
     /// A result above `9.999999999E99` in magnitude becomes `±9.999999999E99` without
@@ -465,6 +470,21 @@ impl Real {
     /// to round once at the end.
     pub(crate) fn from_wide(negative: bool, magnitude: u128, exp10: i32) -> Arith {
         normalize(negative, magnitude, exp10)
+    }
+
+    /// Returns the square root of `magnitude × 10^exp10`, rounded once to 10 digits from
+    /// the exact root.
+    ///
+    /// `magnitude` may have at most 17 digits, so that it still fits after the scaling
+    /// by 10²⁰ and an odd exponent. A magnitude of 0 gives 0.
+    pub(crate) fn sqrt_of_wide(mut magnitude: u128, mut exp10: i32) -> Arith {
+        if exp10.rem_euclid(2) == 1 {
+            magnitude *= 10;
+            exp10 -= 1;
+        }
+        magnitude *= pow10(20);
+        exp10 -= 20;
+        normalize(false, magnitude.isqrt(), exp10.div_euclid(2))
     }
 
     /// Converts a binary floating-point number, rounding it to 10 significant digits.
@@ -912,15 +932,7 @@ impl Real {
         if self.is_zero() {
             return Ok(Real::ZERO);
         }
-        let mut m = u128::from(self.mantissa);
-        let mut e10 = i32::from(self.exponent) - 9;
-        if e10.rem_euclid(2) == 1 {
-            m *= 10;
-            e10 -= 1;
-        }
-        m *= pow10(20);
-        e10 -= 20;
-        Ok(normalize(false, isqrt(m), e10.div_euclid(2)).value)
+        Ok(Real::sqrt_of_wide(u128::from(self.mantissa), i32::from(self.exponent) - 9).value)
     }
 
     /// Rounds to `sig` significant digits (clamped to 1..=10), half away from zero.

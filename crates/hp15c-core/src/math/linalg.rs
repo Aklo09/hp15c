@@ -65,9 +65,9 @@
 
 use crate::error::Error;
 use crate::invariant::Invariant;
-use crate::number::{Arith, OverflowFlag, Real};
+use crate::number::{Arith, OverflowFlag, Real, pow10};
 
-use super::wide::{Wide, add13, divide10, isqrt, mul13, pow10, round10, sqrt10};
+use super::wide::{Wide, add13, divide10, mul13, round10, sqrt10};
 
 /// Decimal limbs of the accumulator: base 10^18.
 const BASE: u64 = 1_000_000_000_000_000_000;
@@ -358,10 +358,10 @@ impl Accumulator {
             n *= 10;
             exp10 -= 1;
         }
-        // 36 digits at most: below the 2^124 `isqrt` handles.
+        // 36 digits at most: far below the 2^128 of a `u128`.
         n *= pow10(8);
         exp10 -= 8;
-        Real::from_wide(false, isqrt(n), exp10 / 2)
+        Real::from_wide(false, n.isqrt(), exp10 / 2)
     }
 }
 
