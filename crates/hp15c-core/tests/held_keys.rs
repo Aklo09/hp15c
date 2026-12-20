@@ -482,6 +482,94 @@ fn hold_in_program_mode_records_the_line() {
     c.release();
 }
 
+/// Loading a program lets go of a held key without running what waited for it.
+#[test]
+fn load_program_lets_go_of_a_held_sst() {
+    let mut c = Calculator::new();
+    c.load_program("7\n8").unwrap();
+    c.hold(Key::Sst);
+    assert_eq!(c.display().text, "001-     7");
+    c.load_program("43 11\n43 32").unwrap();
+    assert!(!c.is_held());
+    assert_eq!(c.display().text, "0.0000");
+    assert_eq!(c.current_line(), 0);
+    c.release();
+    assert_eq!(c.current_line(), 0);
+    assert_eq!(c.display().text, "0.0000");
+    assert_eq!(c.stack(StackRegister::X), Value::Number(0_u8.into()));
+}
+
+/// A load that fails changes nothing, and that includes the held key.
+#[test]
+fn a_failed_load_program_keeps_the_held_key() {
+    let mut c = Calculator::new();
+    c.load_program("7\n8").unwrap();
+    c.hold(Key::Sst);
+    assert!(c.load_program("43 11\n99").is_err());
+    assert!(c.is_held());
+    assert_eq!(c.display().text, "001-     7");
+    // The release still runs line 1, the 7 of the old program.
+    c.release();
+    assert_eq!(c.stack(StackRegister::X), Value::Number(7_u8.into()));
+}
+
+/// The held display follows the radix mark at the time it is shown.
+#[test]
+fn swapping_the_marks_changes_a_held_element() {
+    let mut c = Calculator::new();
+    c.press_keys("1 ENTER f SIN sqrt f CHS 1 5 STO").unwrap();
+    c.hold(Key::Sqrt);
+    assert_eq!(c.display().text, "A  1,1");
+    c.swap_digit_separators();
+    assert!(c.is_held());
+    assert_eq!(c.display().text, "A  1.1");
+    c.swap_digit_separators();
+    assert_eq!(c.display().text, "A  1,1");
+}
+
+#[test]
+fn swapping_the_marks_changes_a_held_program_line() {
+    let mut c = Calculator::new();
+    c.load_program("42 21 11").unwrap();
+    c.hold(Key::Sst);
+    assert_eq!(c.display().text, "001-42,21,11");
+    c.swap_digit_separators();
+    assert_eq!(c.display().text, "001-42.21.11");
+}
+
+#[test]
+fn swapping_the_marks_keeps_a_held_descriptor() {
+    let mut c = a_and_b_in_the_stack();
+    c.hold(Key::Add);
+    assert_eq!(c.display().text, "C     0  0");
+    c.swap_digit_separators();
+    assert_eq!(c.display().text, "C     0  0");
+}
+
+#[test]
+fn ending_an_overflowing_entry_by_swapping_the_marks_blinks() {
+    let mut c = Calculator::new();
+    c.press_keys("9 9 EEX 9 9").unwrap();
+    assert!(!c.display().blinking);
+    c.swap_digit_separators();
+    assert!(c.display().blinking);
+}
+
+/// In program mode a held MEM shows only until the release; a pressed one stays.
+#[test]
+fn held_mem_in_program_mode_ends_at_the_release() {
+    let mut c = Calculator::new();
+    c.press_keys("g R/S g").unwrap();
+    c.hold(Key::Rcl);
+    assert_eq!(c.display().text, "19 46  0-0");
+    c.release();
+    assert_eq!(c.display().text, "000-");
+
+    let mut p = Calculator::new();
+    p.press_keys("g R/S g RCL").unwrap();
+    assert_eq!(p.display().text, "19 46  0-0");
+}
+
 #[cfg(feature = "serde")]
 #[test]
 fn a_loaded_calculator_has_nothing_held() {

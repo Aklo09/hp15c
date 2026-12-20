@@ -335,8 +335,8 @@ impl Calculator {
 
     /// Executes an op from the keyboard when no program is running.
     ///
-    /// In Run mode this is where `GTO`, `GSB`, `RTN`, `R/S` and `SST` take effect; every
-    /// other op is just [`Calculator::execute`]d.
+    /// In Run mode this is where `GTO`, `GSB`, `SOLVE`, `∫`, `RTN`, `R/S` and `SST` take
+    /// effect; every other op is just [`Calculator::execute`]d.
     pub(crate) fn press_op(&mut self, op: Op) -> Result<(), Error> {
         if self.program_mode {
             return self.execute(op).map(drop);

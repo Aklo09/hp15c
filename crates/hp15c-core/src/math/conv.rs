@@ -30,10 +30,10 @@ use crate::invariant::Invariant;
 use crate::number::{Arith, Real};
 use crate::op::AngleMode;
 
-/// The largest number of decimals for which the H.MS conversions use exact 128-bit
-/// integers.
+/// The largest number of decimals for which [`to_hours`] uses exact 128-bit integers.
 ///
-/// Smaller values go through a single `Real` multiplication or division.
+/// A number of smaller magnitude, which has more decimals, goes through `scaled`, a `Real`
+/// multiplication and a division.
 const EXACT_DECIMALS: i32 = 20;
 
 /// Combines two rounded results as a pair, keeping the overflow of either.
@@ -53,8 +53,8 @@ fn pair(a: Arith, b: Arith) -> Arith<(Real, Real)> {
 ///
 /// # Errors
 ///
-/// Never fails. It returns a `Result` only to match the signature of the functions in
-/// this module that can fail.
+/// Never fails. The `Result` is that of [`Real::from_f64`], which fails only for NaN,
+/// and no finite argument gives NaN here.
 ///
 /// # Examples
 ///
@@ -87,8 +87,8 @@ pub fn to_polar(x: Real, y: Real, mode: AngleMode) -> Result<Arith<(Real, Real)>
 ///
 /// # Errors
 ///
-/// Never fails. It returns a `Result` only to match the signature of the functions in
-/// this module that can fail.
+/// Never fails. The `Result` is that of [`Real::from_f64`], which fails only for NaN,
+/// and no finite argument gives NaN here.
 ///
 /// # Examples
 ///
@@ -126,7 +126,10 @@ fn split(x: Real) -> Option<(u32, u128, u128)> {
     Some((decimals, mantissa / scale, mantissa % scale))
 }
 
-/// Multiplies `x` by `num / den`, rounding once.
+/// Multiplies `x` by `num / den`, with the product and the quotient each rounded to 10
+/// digits.
+///
+/// When `num` is a power of ten, the product is exact and the result is rounded once.
 fn scaled(x: Real, num: u32, den: u32) -> Arith {
     let product = x.times(Real::from(num));
     match product.value.divided_by(Real::from(den)) {
@@ -268,8 +271,8 @@ pub fn to_hours(x: Real) -> Arith {
 ///
 /// # Errors
 ///
-/// Never fails. It returns a `Result` only to match the signature of the functions in
-/// this module that can fail.
+/// Never fails. The `Result` is that of [`Real::from_f64`], which fails only for NaN,
+/// and no finite argument gives NaN here.
 ///
 /// # Examples
 ///
@@ -291,8 +294,8 @@ pub fn to_radians(x: Real) -> Result<Arith, Error> {
 ///
 /// # Errors
 ///
-/// Never fails. It returns a `Result` only to match the signature of the functions in
-/// this module that can fail.
+/// Never fails. The `Result` is that of [`Real::from_f64`], which fails only for NaN,
+/// and no finite argument gives NaN here.
 ///
 /// # Examples
 ///

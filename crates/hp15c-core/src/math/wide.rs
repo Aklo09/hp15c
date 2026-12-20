@@ -1,5 +1,6 @@
 //! The firmware's 13-digit internal number, shared by the matrix arithmetic
-//! ([`linalg`](super::linalg)) and ∫ ([`integrate`](super::integrate)).
+//! ([`linalg`](super::linalg)), ∫ ([`integrate`](super::integrate)) and SOLVE
+//! ([`solve`](super::solve)).
 //!
 //! A [`Wide`] is `mantissa × 10^exp10`. The calculator computes with 13 digits, cut toward
 //! zero, and stores 10 digits, rounded half away from zero (called "half up" for ∫). The
@@ -215,8 +216,11 @@ impl Wide {
         self.truncate(13)
     }
 
-    /// Returns the value rounded half away from zero to 10 digits, as a result stored in
-    /// a 10-digit register.
+    /// Returns the value rounded half away from zero to 10 digits, as a stored result is.
+    ///
+    /// Unlike a stored result, the exponent is not limited: nothing is clamped at
+    /// `9.999999999E99` and nothing below `1E-99` becomes 0. [`round10`] does both for a
+    /// [`Real`].
     pub fn round(self) -> Wide {
         self.cut_to(10, Rounding::HalfUp)
     }

@@ -307,7 +307,8 @@ struct Held {
 #[derive(Clone, Debug, PartialEq)]
 struct Deferred {
     op: Op,
-    /// What the display shows while the key is held, with the radix mark applied.
+    /// What the display shows while the key is held, written with `.` as the radix mark
+    /// and `,` as the separator. The display swaps them if the current radix mark is `,`.
     text: String,
     /// Whether [`Calculator::hold_timeout`] cancels the operation.
     cancellable: bool,
@@ -674,8 +675,10 @@ impl Calculator {
     /// mode moves back one line at once and shows that line until the release; with
     /// [`Calculator::press`] it shows X.
     ///
-    /// Another key that is still held is released first. In program mode, and when the
-    /// key stops a running program, this does the same as [`Calculator::press`].
+    /// Another key that is still held is released first. When the key stops a running
+    /// program, this does the same as [`Calculator::press`]. In program mode none of the
+    /// keys above waits either, and the one difference is MEM: a held one shows the memory
+    /// status only until the release, while a pressed one shows it until the next key.
     ///
     /// The calculator has no clock. A front end that sees a key held for about 3 seconds
     /// calls [`Calculator::hold_timeout`], or leaves that to [`Driver`].
@@ -840,7 +843,7 @@ impl Calculator {
                 let line = self.program.current().max(1);
                 let shown = self.program.line(line)?;
                 let text = display::program_line_text(line, Some(shown));
-                (self.radix_mark.apply(text), false)
+                (text, false)
             }
             Op::Sto(reg @ RegArg::Matrix(_))
             | Op::Rcl(reg @ RegArg::Matrix(_))
@@ -877,8 +880,7 @@ impl Calculator {
         else {
             return None;
         };
-        let text = format!("{}{row:>3},{column}", matrix.display_letter());
-        Some(self.radix_mark.apply(text))
+        Some(format!("{}{row:>3},{column}", matrix.display_letter()))
     }
 
     /// Returns `true` if `op`, with the stack as it is, stores into the result matrix.
@@ -1005,7 +1007,8 @@ impl Calculator {
             if d.cancelled {
                 "null".to_string()
             } else {
-                d.text.clone()
+                // A matrix descriptor has no `.` or `,`, so the mark leaves it alone.
+                mark.apply(d.text.clone())
             }
         } else if self.held.as_ref().is_some_and(|h| h.shows_line) {
             let line = self.program.current();
@@ -1238,6 +1241,10 @@ impl Calculator {
     /// # Ok::<(), hp15c_core::ParseKeyError>(())
     /// ```
     pub fn register(&self, reg: Reg) -> Result<Value, Error> {
+        self.counting(|c| c.register_impl(reg))
+    }
+
+    fn register_impl(&self, reg: Reg) -> Result<Value, Error> {
         self.memory.get_value(reg)
     }
 
@@ -1274,6 +1281,10 @@ impl Calculator {
     /// It starts at 19, which is R.9, and `DIM (i)` changes it. The numbers are those of
     /// [`Calculator::register_by_number`].
     pub fn highest_register(&self) -> u8 {
+        self.counting(|c| c.highest_register_impl())
+    }
+
+    fn highest_register_impl(&self) -> u8 {
         self.memory.highest()
     }
 
@@ -1356,8 +1367,11 @@ impl Calculator {
     /// format](crate#program-text).
     ///
     /// The current line becomes 000. A running or paused program stops, pending
-    /// subroutine returns are cleared, and a SOLVE or ∫ in progress is dropped. The
-    /// stack, registers, flags, program mode and USER mode do not change.
+    /// subroutine returns are cleared, and a SOLVE or ∫ in progress is dropped. A key
+    /// held with [`Calculator::hold`] is let go without running the operation that
+    /// waited for its release, so [`Calculator::is_held`] is `false` afterwards and
+    /// [`Calculator::release`] does nothing. The stack, registers, flags, program mode
+    /// and USER mode do not change.
     ///
     /// # Errors
     ///
@@ -1393,6 +1407,9 @@ impl Calculator {
         };
         let lines = program_text::load(text, pool)?;
         self.program.replace_lines(lines);
+        if self.held.take().is_some() {
+            self.overlay = Overlay::None;
+        }
         self.clear_returns();
         if let Some(entry) = &mut self.entry {
             entry.set_from_program(false);
@@ -1463,11 +1480,13 @@ impl Calculator {
     /// Handbook p. 61). Switching off is not modeled, so no sequence of keys has this
     /// effect here.
     ///
-    /// It ends the number being keyed in and changes nothing else in the calculator. The
-    /// new marks appear in every displayed number, in the keycodes of a displayed program
-    /// line (`001-42.21.11` for `LBL A`) and in the matrix element shown while its key is
-    /// held (`A  1.1`). The display of MEM, matrix descriptors, errors and the
-    /// [program text](crate#program-text) stay the same.
+    /// It ends the number being keyed in, as ENTER does, so a number that overflowed
+    /// sets flag 9 and makes the display blink. Nothing else in the calculator changes.
+    /// The new marks appear in every displayed number, in the keycodes of a displayed
+    /// program line (`001-42.21.11` for `LBL A`) and in the matrix element shown while
+    /// its key is held (`A  1.1`), also when the swap comes during the hold. The display
+    /// of MEM, matrix descriptors, errors and the [program text](crate#program-text) stay
+    /// the same.
     ///
     /// # Examples
     ///

@@ -1,4 +1,4 @@
-//! The LCD: ten digit cells, the radix marks and the annunciator row.
+//! The LCD: a sign cell and ten digit cells, the radix marks and the annunciator row.
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,

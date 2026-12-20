@@ -9,8 +9,9 @@ pub const PANEL_WIDTH: f32 = 300.0;
 pub const MARGIN: f32 = 8.0;
 /// The calculator is never drawn larger than this, however large the window.
 const MAX_SCALE: f32 = 1.5;
-/// The most the keys are stretched sideways, and upwards, beyond their own shape.
+/// The most the keys are stretched sideways, beyond their own shape.
 const MAX_WIDER: f32 = 1.25;
+/// The most the keys are stretched upwards, beyond their own shape.
 const MAX_TALLER: f32 = 1.5;
 /// The scale changes in steps of this size, so that resizing a window does not prepare
 /// the letters in every size on the way.

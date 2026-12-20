@@ -452,8 +452,8 @@ impl Real {
         self.minus(self.trunc()).value
     }
 
-    /// Returns `true` if the number has no fractional part, as zero and every number from
-    /// `1E9` up.
+    /// Returns `true` if the number has no fractional part, as zero and every number whose
+    /// magnitude is `1E9` or more.
     pub fn is_integer(self) -> bool {
         self.fract().is_zero()
     }
@@ -462,8 +462,8 @@ impl Real {
     /// digits.
     ///
     /// The sign is dropped, so check [`Real::is_negative`] if it matters. A number with a
-    /// fractional part gives `None`, and so does every number from `1E10` up, although it
-    /// is an integer.
+    /// fractional part gives `None`, and so does every number whose magnitude is `1E10`
+    /// or more, although it is an integer.
     ///
     /// # Examples
     ///

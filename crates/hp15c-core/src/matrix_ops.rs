@@ -222,9 +222,11 @@ impl Calculator {
     /// # Errors
     ///
     /// [`Error::ImproperMatrixArgument`] for an improper argument, [`Error::InsufficientMemory`]
-    /// if `R` does not fit, [`Error::ImproperMath`] for a division by a scalar zero or an
-    /// LU form with a zero on its diagonal (a 0 stored there at any element but (2, 2)
-    /// keeps the form, *unverified*). Nothing changes on an error.
+    /// if `R` does not fit, [`Error::ImproperMatrixOperation`] if Y and X are both numbers,
+    /// and [`Error::ImproperMath`] for a division by a scalar zero or by an LU form with a
+    /// zero on its diagonal. Storing 0 in a diagonal element other than (2, 2) keeps the
+    /// LU form, which then has that zero on its diagonal (*unverified*). Nothing changes
+    /// on an error.
     pub(crate) fn matrix_arith(&mut self, op: ArithOp) -> Result<(), Error> {
         let r = self.matrices.result();
         let outcome = match (self.stack.y_value(), self.stack.x_value()) {

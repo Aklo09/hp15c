@@ -1104,8 +1104,11 @@ fn asin_quadrant(x: Real, y: Real) -> (f64, f64, f64) {
     (xf.atan2(root), root.atan2(xf), im)
 }
 
-/// Returns `true` if `asin z` has a negative imaginary part: Im z < 0, or `z` real above
-/// 1.
+/// Returns `true` if `asin z` takes a negative imaginary part: Im z < 0, or `z` real and
+/// not negative.
+///
+/// For a real `z` the imaginary part is 0 unless `|z| > 1`, so the answer matters only
+/// beyond ±1: `true` for `z > 1` and `false` for `z < −1`.
 ///
 /// On the real axis, outside the real domain, the cut takes the value of the side it is
 /// continuous with: below the axis for `z > 1`, above it for `z < −1`.

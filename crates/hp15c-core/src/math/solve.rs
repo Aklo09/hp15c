@@ -32,7 +32,8 @@
 //!   if the step moves away from zero (also across it) and w = −0.1 otherwise. When
 //!   |1 − f(o)/f(m)| ≤ 0.01 the secant is almost flat and q = −100 (a *flat jump*;
 //!   *unverified*: the limit 0.01 lies between the measured 0.0086, flat, and 0.0101, not
-//!   flat). A result equal to m (no progress) is replaced by the reflection of m about o.
+//!   flat). A result equal to m (no progress) is replaced by the reflection of o about m,
+//!   m − (o − m).
 //! - *Parabola step*, when the guard exists and B has the smallest |f|: the vertex of the
 //!   parabola through A, B and C, or the midpoint of A and B if the parabola is degenerate
 //!   or its vertex is A or B. If the midpoint is A or B there is no new x and SOLVE gives up
@@ -88,18 +89,20 @@ use crate::number::Real;
 
 /// The most calls of the function the emulator allows one search.
 ///
-/// Past it the search ends with no root (Error 8), with X the end with the smaller |f| of
-/// the newest point and its partner (in a `SameSide` bracket the partner's f is the f the
-/// firmware last stored for C in SOLVE's hidden registers). This is a guard of the
-/// emulator, not firmware behavior: no logged firmware run needed more than 477, and the
-/// search ends by itself in every one of them.
+/// When the number of calls reaches it, the search ends with no root (Error 8), with X
+/// the end with the smaller |f| of the newest point and its partner (in a `SameSide`
+/// bracket the partner's f is the f the firmware last stored for C in SOLVE's hidden
+/// registers). This is a guard of the emulator, not firmware behavior: no logged firmware
+/// run needed more than 477, and the search ends by itself in every one of them.
 pub const MAX_EVALUATIONS: u32 = 100_000;
 
 /// What a finished search found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Solution {
-    /// The root, or with no root the estimate the firmware keeps as B.
+    /// The root, or with no root the estimate the firmware keeps as B. A search that stops
+    /// at [`MAX_EVALUATIONS`] has the newest point here when its |f| is smaller than the
+    /// partner's.
     pub x: Real,
     /// The previous estimate: the other end of the final pair, the guard (or the last x)
     /// when there is no root, and `x` itself for an exact zero.
@@ -911,7 +914,7 @@ mod tests {
     }
 
     #[test]
-    fn a_step_that_does_not_move_reflects_m_about_the_other_point() {
+    fn a_step_that_does_not_move_reflects_the_other_point_about_m() {
         // e^x - 2 from 3 and 500, f(500) overflowed: the quotient is about 1E-98, so
         // m + (o - m) q rounds back to m = 3, and the reflection is 3 - (500 - 3).
         let (a, b) = (pt("500", "9.999999999E99"), pt("3", "18.08553692"));
