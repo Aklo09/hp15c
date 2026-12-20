@@ -1,6 +1,7 @@
 //! The readable forms of an [`Op`]: its name, the keys that type it, their labels and the
 //! keycodes of its program line.
-//! Also the name of a [`Pending`] instruction, from the same tables.
+//!
+//! The name of a [`Pending`] instruction comes from the same tables.
 
 use crate::digit::Digit;
 use crate::invariant::Invariant;
@@ -23,6 +24,8 @@ impl fmt::Display for Op {
     /// three digits of its line number, as [`Op::keys`] does. A "User" form (see
     /// [`Op::is_user_form`]) starts with `USER`, as in `USER STO A`. The name never says
     /// how the instruction is keyed in; [`Op::keys`] does.
+    ///
+    /// # Examples
     ///
     /// ```
     /// use hp15c_core::{ArithOp, Digit, Label, MonadicFn, Op, Reg, RegArg};
@@ -132,12 +135,15 @@ impl fmt::Display for Pending {
     /// [`Op`]'s, it never says how the instruction was keyed in, so `f GTO` and the
     /// `GTO f` of a `GTO f SIN` are both shown by what they wait for (`HYP`, `DIM`).
     ///
+    /// # Examples
+    ///
     /// ```
     /// use hp15c_core::Calculator;
     ///
     /// let mut calc = Calculator::new();
-    /// calc.press_keys("STO + .").unwrap();
-    /// assert_eq!(calc.pending().unwrap().to_string(), "STO + .");
+    /// calc.press_keys("STO + .")?;
+    /// assert_eq!(calc.pending().map(|p| p.to_string()), Some("STO + .".to_owned()));
+    /// # Ok::<(), hp15c_core::ParseKeyError>(())
     /// ```
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&pending_name(*self))
@@ -145,7 +151,7 @@ impl fmt::Display for Pending {
 }
 
 fn pending_name(p: Pending) -> String {
-    /// `name`, then ` .` when a `.` was typed.
+    /// Returns `name`, followed by ` .` when a `.` was typed.
     fn dotted(name: &str, dot: bool) -> String {
         if dot {
             format!("{name} .")
@@ -153,7 +159,7 @@ fn pending_name(p: Pending) -> String {
             name.to_owned()
         }
     }
-    /// `name`, then the operator typed, then ` .` when a `.` was typed.
+    /// Returns `name`, followed by the operator typed and by ` .` when a `.` was typed.
     fn memory(name: &str, op: Option<ArithOp>, dot: bool) -> String {
         match op {
             Some(a) => dotted(&format!("{name} {a}"), dot),
@@ -196,6 +202,8 @@ fn pending_name(p: Pending) -> String {
 impl fmt::Display for ArithOp {
     /// Writes the symbol on the key: `+`, `−`, `×` or `÷`.
     ///
+    /// # Examples
+    ///
     /// ```
     /// use hp15c_core::ArithOp;
     ///
@@ -214,6 +222,8 @@ impl fmt::Display for ArithOp {
 impl fmt::Display for FormatKind {
     /// Writes `FIX`, `SCI` or `ENG`.
     ///
+    /// # Examples
+    ///
     /// ```
     /// use hp15c_core::FormatKind;
     ///
@@ -231,6 +241,8 @@ impl fmt::Display for FormatKind {
 impl fmt::Display for MonadicFn {
     /// Writes the name of the function in the symbols printed on the keys, such as `√x`,
     /// `1/x`, `SIN⁻¹` or `HYP⁻¹ SIN`.
+    ///
+    /// # Examples
     ///
     /// ```
     /// use hp15c_core::MonadicFn;
@@ -275,6 +287,8 @@ impl fmt::Display for MonadicFn {
 impl fmt::Display for DyadicFn {
     /// Writes `yˣ`, `Py,x` or `Cy,x`.
     ///
+    /// # Examples
+    ///
     /// ```
     /// use hp15c_core::DyadicFn;
     ///
@@ -290,8 +304,12 @@ impl fmt::Display for DyadicFn {
 }
 
 impl fmt::Display for Test {
-    /// Writes the name of the comparison. `x≤y` and `x=0` have their own keys; the
-    /// others are named by their TEST digit, as in `TEST 3`.
+    /// Writes the name of the comparison.
+    ///
+    /// `x≤y` and `x=0` have their own keys; the others are named by their TEST digit, as
+    /// in `TEST 3`.
+    ///
+    /// # Examples
     ///
     /// ```
     /// use hp15c_core::Test;
@@ -310,6 +328,8 @@ impl fmt::Display for Test {
 
 impl fmt::Display for Label {
     /// Writes the label as keyed: `0` to `9`, `.0` to `.9`, or `A` to `E`.
+    ///
+    /// # Examples
     ///
     /// ```
     /// use hp15c_core::{Digit, Label};
@@ -336,6 +356,8 @@ impl fmt::Display for Label {
 impl fmt::Display for Target {
     /// Writes the operand of `GTO` and `GSB`: the label as keyed, or `I`.
     ///
+    /// # Examples
+    ///
     /// ```
     /// use hp15c_core::{Digit, Label, Target};
     ///
@@ -354,6 +376,8 @@ impl fmt::Display for RegArg {
     /// Writes the register operand as it is keyed: `3` for R3, `.3` for R.3, `I`, `(i)`
     /// for the register I points to, or the matrix letter `A`. [`Reg`](crate::Reg)'s own
     /// `Display` writes `R3` instead.
+    ///
+    /// # Examples
     ///
     /// ```
     /// use hp15c_core::{Digit, MatrixName, Reg, RegArg};
@@ -381,6 +405,8 @@ impl fmt::Display for ElementArg {
     /// Writes the matrix operand as it is keyed, the same way as [`RegArg`]: `A` to
     /// `E`, or `(i)`.
     ///
+    /// # Examples
+    ///
     /// ```
     /// use hp15c_core::{ElementArg, MatrixName};
     ///
@@ -394,6 +420,8 @@ impl fmt::Display for ElementArg {
 
 impl fmt::Display for FlagArg {
     /// Writes the flag operand as it is keyed: the flag number, or `I`.
+    ///
+    /// # Examples
     ///
     /// ```
     /// use hp15c_core::{Digit, FlagArg};
@@ -412,6 +440,8 @@ impl fmt::Display for FlagArg {
 impl fmt::Display for FormatArg {
     /// Writes the digit-count operand as it is keyed: the digit, or `I`.
     ///
+    /// # Examples
+    ///
     /// ```
     /// use hp15c_core::{Digit, FormatArg};
     ///
@@ -428,6 +458,8 @@ impl fmt::Display for FormatArg {
 
 impl fmt::Display for DimArg {
     /// Writes the `DIM` operand as it is keyed: `(i)`, `I` or the matrix letter.
+    ///
+    /// # Examples
     ///
     /// ```
     /// use hp15c_core::{DimArg, MatrixName};
@@ -446,13 +478,14 @@ impl fmt::Display for DimArg {
 }
 
 impl Op {
-    /// The physical keys that key in this instruction, in the order they are pressed.
+    /// Returns the physical keys that key in this instruction, in the order they are
+    /// pressed.
     ///
     /// The sequence is the shortest one: it leaves out the optional `f` that the
     /// calculator accepts before TAN, COS, SIN, ENTER and the A to E keys after an
     /// instruction that waits for its argument, and before CHS (MATRIX) and EEX (RESULT)
-    /// after a plain `STO` or `RCL`. `STO I` is `STO TAN`, `GTO A` is
-    /// `GTO √x`, and `DIM (i)` is `f SIN COS`.
+    /// after a plain `STO` or `RCL`. `STO I` is `STO TAN`, `GTO A` is `GTO √x`, and
+    /// `DIM (i)` is `f SIN COS`.
     ///
     /// The keys are those pressed with USER mode off, except for a "User" form
     /// ([`Op::is_user_form`]), whose keys are those pressed with USER mode on. Both
@@ -461,6 +494,8 @@ impl Op {
     /// digits of its line number.
     ///
     /// Feeding the keys to the calculator gives back exactly this instruction.
+    ///
+    /// # Examples
     ///
     /// ```
     /// use hp15c_core::{Digit, Key, Label, MonadicFn, Op};
@@ -473,11 +508,11 @@ impl Op {
         steps(self).into_iter().map(|(key, _)| key).collect()
     }
 
-    /// The label each key of [`Op::keys`] carries in the position it is pressed in, as
-    /// the calculator prints it. It has one label per key.
+    /// Returns the label that each key of [`Op::keys`] carries in the position it is
+    /// pressed in.
     ///
-    /// A key has up to three labels. This one is the label that applies after the keys
-    /// before it: `g` then the √x key reads `x²`, `f` then the SST key reads `LBL`, and
+    /// A key has up to three labels, and each entry is the one that applies after the
+    /// keys before it: `g` then the √x key reads `x²`, `f` then the SST key reads `LBL`, and
     /// the CHS key reads `MATRIX` after `RCL` but `CHS` after `GTO`. The labels use the
     /// symbols on the calculator (`√x`, `÷`, `−`, `x⇄y`, `Σ+`, `x̄`, `SIN⁻¹`), and the
     /// prefixes are `f` and `g`. A digit key reads as its digit, and a letter key after
@@ -487,6 +522,8 @@ impl Op {
     /// with spaces gives its keystroke column. They agree with [`Op`]'s `Display`
     /// wherever both name the same thing; the one difference is `∫`, which the key
     /// prints as `∫ˣᵧ`.
+    ///
+    /// # Examples
     ///
     /// ```
     /// use hp15c_core::{Digit, Label, MatrixName, MonadicFn, Op};
@@ -503,16 +540,19 @@ impl Op {
         steps(self).into_iter().map(|(_, label)| label).collect()
     }
 
-    /// The keycodes of this instruction as a program line, or `None` if the
-    /// instruction cannot be stored in a program (see [`Op::is_programmable`]).
+    /// Returns the keycodes of this instruction as a program line, or `None` if it cannot
+    /// be stored in a program (see [`Op::is_programmable`]).
     ///
     /// The codes are those of the keys of [`Op::keys`]. A point followed by a digit key
     /// is one dotted field, so `LBL .2` is `42,21,.2`.
     ///
+    /// # Examples
+    ///
     /// ```
     /// use hp15c_core::{Label, Op};
+    ///
     /// let lbl_a = Op::Label(Label::A);
-    /// assert_eq!(lbl_a.listing().unwrap().to_string(), "42,21,11");
+    /// assert_eq!(lbl_a.listing().map(|l| l.to_string()), Some("42,21,11".to_owned()));
     /// assert!(Op::ProgramMode.listing().is_none());
     /// ```
     pub fn listing(self) -> Option<Listing> {
@@ -544,14 +584,16 @@ type Step = (Key, &'static str);
 /// The labels of the letter keys as an argument, in the order of [`MatrixName::ALL`].
 const LETTERS: [&str; 5] = ["A", "B", "C", "D", "E"];
 
-/// The label of `key` with no prefix before it.
+/// Returns the label of `key` with no prefix before it.
 fn primary(key: Key) -> &'static str {
     key.labels().primary
 }
 
-/// The label of `key` after `f`, the gold label above it. The top-row keys, whose A to E
-/// labels the parser makes optional, and ON, `f` and `g` read as their primary label.
-/// The four CLEAR keys read the bracket label and their own, as `CLEAR Σ`.
+/// Returns the label of `key` after `f`, the gold label above it.
+///
+/// The top-row keys, whose A to E labels the parser makes optional, and ON, `f` and `g`
+/// read as their primary label. The four CLEAR keys read the bracket label and their
+/// own, as `CLEAR Σ`.
 fn gold(key: Key) -> &'static str {
     match key {
         Key::Gsb => CLEAR_SIGMA,
@@ -563,8 +605,9 @@ fn gold(key: Key) -> &'static str {
     }
 }
 
-/// The label of `key` after `g`, the blue label below it. ON, `f` and `g` read as their
-/// primary label.
+/// Returns the label of `key` after `g`, the blue label below it.
+///
+/// ON, `f` and `g` read as their primary label.
 fn blue(key: Key) -> &'static str {
     key.labels().blue.unwrap_or_else(|| primary(key))
 }
@@ -584,40 +627,41 @@ impl Steps {
         Steps(Vec::new())
     }
 
-    /// A key read by its own label.
+    /// Adds a key read by its own label.
     fn key(mut self, key: Key) -> Steps {
         self.0.push((key, primary(key)));
         self
     }
 
-    /// A key that reads `label` in this position, such as CHS reading `MATRIX` after `STO`.
+    /// Adds a key that reads `label` in this position, such as CHS reading `MATRIX` after
+    /// `STO`.
     fn named(mut self, key: Key, label: &'static str) -> Steps {
         self.0.push((key, label));
         self
     }
 
-    /// `f`, then a key read by its gold label.
+    /// Adds `f`, then a key read by its gold label.
     fn gold(mut self, key: Key) -> Steps {
         self.0.push((Key::F, "f"));
         self.0.push((key, gold(key)));
         self
     }
 
-    /// `g`, then a key read by its blue label.
+    /// Adds `g`, then a key read by its blue label.
     fn blue(mut self, key: Key) -> Steps {
         self.0.push((Key::G, "g"));
         self.0.push((key, blue(key)));
         self
     }
 
-    /// A digit key, read as its digit.
+    /// Adds a digit key, read as its digit.
     fn digit(mut self, n: Digit) -> Steps {
         let key = Key::from_digit(n);
         self.0.push((key, primary(key)));
         self
     }
 
-    /// The letter key of a matrix, read as `A` to `E`.
+    /// Adds the letter key of a matrix, read as `A` to `E`.
     fn matrix(mut self, name: MatrixName) -> Steps {
         let label = LETTERS.get(name.index()).copied().or_invariant("A");
         self.0.push((name.key(), label));
@@ -628,12 +672,12 @@ impl Steps {
         self.key(a.key())
     }
 
-    /// The `n` of `.n`: the point, then the digit.
+    /// Adds the `n` of `.n`: the point, then the digit.
     fn dotted(self, n: Digit) -> Steps {
         self.key(Key::Dot).digit(n)
     }
 
-    /// The register argument of STO, RCL, `x⇄`, DSE and ISG.
+    /// Adds the register argument of STO, RCL, `x⇄`, DSE and ISG.
     fn reg(self, arg: RegArg) -> Steps {
         match arg {
             RegArg::Direct(reg) => match reg.kind() {
@@ -646,7 +690,7 @@ impl Steps {
         }
     }
 
-    /// The matrix argument of the row and column forms: a letter or `(i)`.
+    /// Adds the matrix argument of the row and column forms: a letter or `(i)`.
     fn element(self, arg: ElementArg) -> Steps {
         self.reg(arg.into())
     }
@@ -691,8 +735,9 @@ impl Steps {
     }
 }
 
-/// The keys and labels of an instruction. [`Op::keys`] and [`Op::key_labels`] split them,
-/// so they always have the same length.
+/// Returns the keys and labels of an instruction.
+///
+/// [`Op::keys`] and [`Op::key_labels`] split them, so they always have the same length.
 fn steps(op: Op) -> Vec<Step> {
     let s = Steps::new();
     let s = match op {
@@ -793,7 +838,7 @@ fn steps(op: Op) -> Vec<Step> {
     s.0
 }
 
-/// The keys of a function of X.
+/// Adds the keys of a function of X.
 fn monadic_steps(s: Steps, f: MonadicFn) -> Steps {
     match f {
         MonadicFn::Sqrt => s.key(Key::Sqrt),

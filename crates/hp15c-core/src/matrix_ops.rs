@@ -20,9 +20,10 @@ use crate::matrix::{MatrixName, Value};
 use crate::number::{Arith, Real};
 use crate::op::{ArithOp, MatrixFn};
 
-/// The four rearrangements of a complex matrix (pp. 160 to 166). ZC is `m × 2n` with
-/// each complex element in two adjacent columns, ZP is `2m × n` with the real parts above
-/// the imaginary parts, and Z̃ is `2m × 2n`.
+/// The four rearrangements of a complex matrix (pp. 160 to 166).
+///
+/// ZC is `m × 2n` with each complex element in two adjacent columns, ZP is `2m × n` with
+/// the real parts above the imaginary parts, and Z̃ is `2m × 2n`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ComplexTransform {
     /// Py,x: ZC to ZP.
@@ -81,7 +82,8 @@ struct Outcome {
 }
 
 impl Outcome {
-    /// An outcome that stores `elements` in `name` as a plain `rows × cols` matrix.
+    /// Returns an outcome that stores `elements` in `name` as a plain `rows × cols`
+    /// matrix.
     fn store(
         name: MatrixName,
         rows: usize,
@@ -149,9 +151,11 @@ fn each(
 }
 
 impl Calculator {
-    /// Reads matrix `name` for an operation. A 0 × 0 matrix is an operand like any
-    /// other: the operations work on it as on an empty matrix, so it is Error 11 only
-    /// where its dimensions do not conform (checks 56 and 68 in `docs/checks-round3.md`).
+    /// Reads matrix `name` for an operation.
+    ///
+    /// A 0 × 0 matrix is an operand like any other: the operations work on it as on an
+    /// empty matrix, so it is Error 11 only where its dimensions do not conform (checks
+    /// 56 and 68 in `docs/checks-round3.md`).
     fn operand(&self, name: MatrixName) -> Operand {
         let m = self.matrices.get(name);
         Operand {
@@ -163,7 +167,7 @@ impl Calculator {
         }
     }
 
-    /// The matrix in register X.
+    /// Returns the matrix in register X.
     ///
     /// # Errors
     ///
@@ -173,7 +177,8 @@ impl Calculator {
         Ok(self.operand(name.ok_or(Error::ImproperMatrixArgument)?))
     }
 
-    /// The matrix in register Y; the errors are those of [`Calculator::operand_x`].
+    /// Returns the matrix in register Y; the errors are those of
+    /// [`Calculator::operand_x`].
     fn operand_y(&self) -> Result<Operand, Error> {
         let name = self.stack.y_value().as_matrix();
         Ok(self.operand(name.ok_or(Error::ImproperMatrixArgument)?))
@@ -195,7 +200,7 @@ impl Calculator {
         }
     }
 
-    /// `+ − × ÷` when X or Y holds a descriptor (pp. 147 to 158).
+    /// Performs `+ − × ÷` when X or Y holds a descriptor (pp. 147 to 158).
     ///
     /// * Two matrices: `+` and `−` need equal sizes and give `Y ± X`; `×` gives `YX` and
     ///   needs `Y` columns = `X` rows, with `R` neither `X` nor `Y`; `÷` gives `X⁻¹Y`,
@@ -204,8 +209,9 @@ impl Calculator {
     /// * A matrix and a scalar: `+ − ×` combine the scalar with every element in stack
     ///   order (`Y − X`), and `÷` divides every element by the scalar. A scalar `s` in Y
     ///   and a matrix in X gives `s × X⁻¹` for `÷`, like 1/x (*unverified*: the Handbook
-    ///   does not describe it). It is computed as the solution of `X·Z = s·I` from the LU
-    ///   form, each element one sum rounded once, not as `s` times a rounded inverse.
+    ///   does not describe it). It is computed by `linalg::scaled_inverse` from the LU
+    ///   form: the inverse is formed from rounded U⁻¹ and L⁻¹, and each element is then
+    ///   multiplied by `s` in one product rounded once.
     /// * The same matrix in Y and X (`A ÷ A`): the elements of Y are read before X is
     ///   replaced by its LU form, so `R` receives the identity (up to rounding) and then
     ///   X is in LU form.
@@ -244,7 +250,7 @@ impl Calculator {
         Ok(())
     }
 
-    /// `Y op X` for two matrices.
+    /// Computes `Y op X` for two matrices.
     fn matrix_with_matrix(
         &self,
         op: ArithOp,
@@ -319,9 +325,10 @@ impl Calculator {
         }
     }
 
-    /// `op` of the matrix `m` and the scalar `s`: `m op s` when `scalar_first` is false
-    /// (the matrix is in Y) and `s op m` when it is true. Only `+ − ×` with the scalar
-    /// first and `+ − × ÷` with the matrix first come here.
+    /// Computes `op` of the matrix `m` and the scalar `s`: `m op s` when `scalar_first`
+    /// is false (the matrix is in Y) and `s op m` when it is true.
+    ///
+    /// Only `+ − ×` with the scalar first and `+ − × ÷` with the matrix first come here.
     fn matrix_with_scalar(
         &self,
         op: ArithOp,
@@ -349,10 +356,11 @@ impl Calculator {
         ))
     }
 
-    /// `scale × X⁻¹` stored in `R`, for 1/x (`scale` 1, `binary` false) and for a scalar
-    /// divided by a matrix (`binary` true). `X` must be square. If `X` is in LU form that
-    /// decomposition is used; otherwise a temporary one is, and `X` is left alone (it is
-    /// overwritten only if it is `R`).
+    /// Works out `scale × X⁻¹` to store in `R`, for 1/x (`scale` 1, `binary` false) and
+    /// for a scalar divided by a matrix (`binary` true).
+    ///
+    /// `X` must be square. If `X` is in LU form that decomposition is used; otherwise a
+    /// temporary one is, and `X` is left alone (it is overwritten only if it is `R`).
     fn inverse_outcome(
         &self,
         r: MatrixName,
@@ -384,8 +392,9 @@ impl Calculator {
         ))
     }
 
-    /// 1/x with a descriptor in X: `X⁻¹` into `R` (pp. 156 to 158 and the Advanced
-    /// Functions Handbook p. 83). LASTx takes the descriptor of X, X takes that of `R`.
+    /// Performs 1/x with a descriptor in X: `X⁻¹` into `R` (pp. 156 to 158 and the
+    /// Advanced Functions Handbook p. 83). LASTx takes the descriptor of X, X takes that
+    /// of `R`.
     ///
     /// # Errors
     ///
@@ -398,8 +407,9 @@ impl Calculator {
         Ok(())
     }
 
-    /// CHS with a descriptor in X: negates every element of the matrix in place and clears
-    /// its LU flag. The stack and LASTx do not change (p. 148).
+    /// Negates every element of the matrix in X in place and clears its LU flag.
+    ///
+    /// This is CHS with a descriptor in X. The stack and LASTx do not change (p. 148).
     ///
     /// # Errors
     ///
@@ -420,8 +430,10 @@ impl Calculator {
         Ok(())
     }
 
-    /// MATRIX 4 to 9 (pp. 148 to 160 and 174 to 179). Returns whether a running program
-    /// skips its next line, which only MATRIX 7 and 8 do, when X holds a number.
+    /// Performs MATRIX 4 to 9 (pp. 148 to 160 and 174 to 179).
+    ///
+    /// Returns whether a running program skips its next line, which only MATRIX 7 and 8
+    /// do, when X holds a number.
     ///
     /// * 4: transposes X in place.
     /// * 5: `YᵀX` into `R` (both descriptors, `R` neither of them).
@@ -543,8 +555,8 @@ impl Calculator {
     ///
     /// The descriptor stays in X, so the display shows the new dimensions. The stack,
     /// LASTx, the result matrix and the imaginary stack do not change (pp. 162 and 164),
-    /// and the matrix loses its LU flag and pivot record. Only MATRIX 2 changes the
-    /// number of elements, doubling it.
+    /// and the matrix loses its LU flag and pivot record. Only MATRIX 2 and MATRIX 3
+    /// change the number of elements: MATRIX 2 doubles it and MATRIX 3 halves it.
     ///
     /// # Errors
     ///

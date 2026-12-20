@@ -122,7 +122,7 @@ enum Pending {
 }
 
 impl Pending {
-    /// Whether an `f` key may come before the argument without changing it.
+    /// Returns `true` if an `f` key may come before the argument without changing it.
     fn accepts_gold(self) -> bool {
         match self {
             Pending::Hyp { .. } | Pending::Line(_) | Pending::MatrixFn | Pending::RowCol { .. } => {
@@ -139,10 +139,11 @@ impl Pending {
     }
 }
 
-/// Whether `key` is an argument key whose meaning is a gold function: I, (i), DIM,
-/// the labels A to E, and RAN#. Only these may follow the `f` of an abbreviated
-/// sequence; MATRIX and RESULT (CHS and EEX) may too, but only after a plain STO or RCL
-/// (see [`follows_gold`]).
+/// Returns `true` if `key` is an argument key whose meaning is a gold function.
+///
+/// These are I, (i), DIM, the labels A to E, and RAN#. Only these may follow the `f` of
+/// an abbreviated sequence; MATRIX and RESULT (CHS and EEX) may too, but only after a
+/// plain STO or RCL (see [`follows_gold`]).
 fn is_gold_function(key: Key) -> bool {
     matches!(
         key,
@@ -158,7 +159,7 @@ fn is_gold_function(key: Key) -> bool {
     )
 }
 
-/// Whether `key` may follow the `f` that came after `pending`'s keys.
+/// Returns `true` if `key` may follow the `f` that came after `pending`'s keys.
 fn follows_gold(pending: Pending, key: Key) -> bool {
     is_gold_function(key)
         || (matches!(key, Key::Chs | Key::Eex)
@@ -212,12 +213,12 @@ pub(crate) struct Parser {
 }
 
 impl Parser {
-    /// The prefix awaiting its function key.
+    /// Returns the prefix awaiting its function key.
     pub fn prefix(&self) -> Prefix {
         self.prefix
     }
 
-    /// The instruction waiting for its argument, in its public form.
+    /// Returns the instruction waiting for its argument, in its public form.
     pub fn pending(&self) -> Option<PublicPending> {
         Some(match self.pending? {
             Pending::Notation(kind) => PublicPending::Notation(kind),
@@ -269,29 +270,33 @@ impl Parser {
         })
     }
 
-    /// Whether no prefix or argument is pending.
+    /// Returns `true` if no prefix or argument is pending.
     pub fn is_idle(&self) -> bool {
         self.prefix == Prefix::None && self.pending.is_none()
     }
 
-    /// Whether an instruction waiting for its argument was followed by `f`.
+    /// Returns `true` if `f` was pressed while an instruction waited for its argument.
     ///
     /// The calculator shows the `f` annunciator in this state.
     pub fn awaiting_gold_argument(&self) -> bool {
         self.gold
     }
 
-    /// Whether USER mode is on.
+    /// Returns `true` if USER mode is on.
     pub fn user_mode(&self) -> bool {
         self.user
     }
 
-    /// Switches USER mode on or off. A pending prefix or argument is left alone.
+    /// Switches USER mode on or off.
+    ///
+    /// A pending prefix or argument is left alone.
     pub(crate) fn toggle_user(&mut self) {
         self.user = !self.user;
     }
 
-    /// Cancels any pending prefix and argument. USER mode stays as it is.
+    /// Cancels any pending prefix and argument.
+    ///
+    /// USER mode stays as it is.
     pub fn reset(&mut self) {
         *self = Parser {
             user: self.user,
@@ -299,7 +304,7 @@ impl Parser {
         };
     }
 
-    /// Processes one key press. Returns the completed op, if this key completes one.
+    /// Processes one key press and returns the completed op, if this key completes one.
     ///
     /// `ON` resets the parser. `f` and `g` set the prefix, replacing the other one. A key
     /// that does not fit after a pending instruction cancels the instruction and is then
@@ -309,10 +314,11 @@ impl Parser {
         self.feed_checked(key).0
     }
 
-    /// Like [`Parser::feed`], and also says whether the key cancelled a pending
-    /// instruction because it did not fit. A cancelled key still gives its own op, if it
-    /// completes one, so a caller that needs exactly the keys of one instruction checks
-    /// the flag.
+    /// Processes one key press like [`Parser::feed`], and also says whether the key
+    /// cancelled a pending instruction because it did not fit.
+    ///
+    /// A cancelled key still gives its own op, if it completes one, so a caller that
+    /// needs exactly the keys of one instruction checks the flag.
     ///
     /// The cancelling key is then handled as if no instruction had been pending: `f` and
     /// `g` start their prefix, and any other key acts as itself (`GTO SIN` gives SIN). The
@@ -728,7 +734,7 @@ fn blue(key: Key) -> Option<Op> {
     }
 }
 
-/// The function printed on one of the keys √x, eˣ, 10ˣ, yˣ and 1/x.
+/// Returns the op for the function printed on one of the keys √x, eˣ, 10ˣ, yˣ and 1/x.
 fn label_function(key: Key) -> Option<Op> {
     match key {
         Key::Sqrt => Some(Op::Monadic(MonadicFn::Sqrt)),
@@ -740,12 +746,12 @@ fn label_function(key: Key) -> Option<Op> {
     }
 }
 
-/// `GSB A` to `GSB E` for the key labelled with that letter.
+/// Returns `GSB A` to `GSB E` for the key labelled with that letter.
 fn label_call(key: Key) -> Option<Op> {
     label_of(key, false).map(|label| Op::Gsb(Target::Label(label)))
 }
 
-/// The register `n` or `.n` named by a digit key.
+/// Returns the register `n` or `.n` named by a digit key.
 fn digit_register(n: Digit, dot: bool) -> RegArg {
     RegArg::Direct(if dot {
         Reg::dotted(n)
@@ -754,7 +760,7 @@ fn digit_register(n: Digit, dot: bool) -> RegArg {
     })
 }
 
-/// The label named by a key: a digit (`.n` after a dot), or one of A to E.
+/// Returns the label named by a key: a digit (`.n` after a dot), or one of A to E.
 fn label_of(key: Key, dot: bool) -> Option<Label> {
     if let Some(n) = key.digit() {
         return if dot {
@@ -769,7 +775,7 @@ fn label_of(key: Key, dot: bool) -> Option<Label> {
     MatrixName::from_key(key).map(Label::from)
 }
 
-/// The operand of `DIM` selected by COS, TAN or one of the matrix keys A to E.
+/// Returns the operand of `DIM` selected by COS, TAN or one of the matrix keys A to E.
 fn dim_arg(key: Key) -> Option<DimArg> {
     match key {
         Key::Cos => Some(DimArg::Registers),
@@ -778,8 +784,10 @@ fn dim_arg(key: Key) -> Option<DimArg> {
     }
 }
 
-/// The STO or RCL op for a register. With USER mode on, a plain STO or RCL of a matrix
-/// letter or `(i)` is the "User" form (Owner's Handbook p. 176).
+/// Returns the STO or RCL op for a register.
+///
+/// With USER mode on, a plain STO or RCL of a matrix letter or `(i)` is the "User" form
+/// (Owner's Handbook p. 176).
 fn memory_op(recall: bool, arith: Option<ArithOp>, reg: RegArg, user: bool) -> Op {
     let element = match reg {
         RegArg::Matrix(name) if user => Some(ElementArg::Matrix(name)),

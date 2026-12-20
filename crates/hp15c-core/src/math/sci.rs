@@ -1,14 +1,55 @@
 //! Powers, logarithms, trigonometric and hyperbolic functions, and percentages.
 //!
-//! Functions built from `+ − × ÷ √` use [`Real`]'s exact arithmetic. The transcendental
-//! functions compute in `f64` and round to 10 digits; a result that is not finite or is
-//! above `9.999999999E99` clamps with `overflow` set. These functions take plain values,
-//! not a calculator, so other code can call them directly.
+//! Use these to compute with the calculator's rounding and range without a
+//! [`Calculator`](crate::Calculator). Each function takes [`Real`] values, and an
+//! [`AngleMode`] where an angle is involved. It returns an [`Arith`] with the overflow
+//! flag, or an [`Error`] when an argument is outside its domain. [`power`] and [`sin`]
+//! are good places to start.
 //!
-//! [`sin`], [`cos`] and [`tan`] reduce the angle exactly first: to its quadrant in DEG and
-//! GRAD, so multiples of a right angle give exact results, and by multiples of π/2 (held
-//! to 29 decimals) in RAD. A RAD angle of 10^8 or more is not reduced this way, and its
-//! last digits can be wrong.
+//! # Accuracy
+//!
+//! [`square`], [`sqrt`], [`reciprocal`] and [`percent`] work on exact values and round
+//! once, like the arithmetic of [`Real`]. [`percent_change`] rounds the difference and
+//! then the quotient. The other functions compute in `f64`, which holds about 15 digits,
+//! and round the result to 10. A result is the correctly rounded one unless the exact
+//! value lies within about 10⁻¹⁴ (relative) of a point halfway between two 10-digit
+//! numbers. For [`power`] the bound is about 10⁻¹³, because the error of the base is
+//! multiplied by `x`.
+//!
+//! Where a function is ill-conditioned near 1, it takes the distance from 1 exactly, so
+//! no digits are lost: [`ln`], [`log10`], [`power`] for a base near 1, [`asin`],
+//! [`acos`], [`acosh`] and [`atanh`].
+//!
+//! A result above `9.999999999E99` in magnitude, or too large for `f64`, becomes
+//! `±9.999999999E99` and sets `overflow`. A result below `1E-99` in magnitude becomes 0,
+//! which is not reported.
+//!
+//! # Angles
+//!
+//! [`sin`], [`cos`] and [`tan`] reduce the angle exactly before they compute:
+//!
+//! - In DEG and GRAD the angle is reduced in decimal to its quadrant, whatever its size.
+//!   Multiples of a right angle give exact results: `sin 180°` is 0 and `cos 90°` is 0.
+//! - In RAD, an angle from 1 up to (not including) 10⁸ is reduced by a multiple of π/2
+//!   held to 29 decimals. The results are right near multiples of π/2, even though the
+//!   calculator's own π, [`pi`], has only 10 digits.
+//! - A RAD angle of 10⁸ or more is converted to `f64` first, so the result is accurate
+//!   only to about `x × 10⁻¹⁶` (absolute), and its last digits can be wrong.
+//!
+//! # Examples
+//!
+//! ```
+//! use hp15c_core::math::sci::{power, sin};
+//! use hp15c_core::{AngleMode, Real};
+//!
+//! // A right angle in degrees is reduced exactly.
+//! assert_eq!(sin(Real::from(180_u8), AngleMode::Deg)?.value, Real::ZERO);
+//! // A power above the range clamps and sets the flag.
+//! let big = power(Real::from(10_u8), Real::from(100_u8))?;
+//! assert!(big.overflow);
+//! assert_eq!(big.value, "9.999999999e99".parse()?);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 
 use crate::error::Error;
 use crate::invariant::Invariant;
@@ -23,48 +64,139 @@ fn exact(value: Real) -> Arith {
     }
 }
 
-/// π as the calculator holds it: `3.141592654`.
+/// Returns π rounded to 10 digits, `3.141592654`, as the calculator holds it.
+///
+/// This is about 4.1×10⁻¹⁰ above the true π. [`sin`] and [`cos`] take it as the number it
+/// is, and do not correct for the difference.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::sci::{pi, sin};
+/// use hp15c_core::AngleMode;
+///
+/// assert_eq!(pi().to_string(), "3.141592654E0");
+/// // The sine of π is not zero, because the held π is not quite π.
+/// let s = sin(pi(), AngleMode::Rad)?.value;
+/// assert_eq!(s.to_string(), "-4.102067615E-10");
+/// # Ok::<(), hp15c_core::Error>(())
+/// ```
 pub fn pi() -> Real {
     Real::from_scaled(false, 3_141_592_654, -9)
 }
 
-/// `x²`.
+/// Returns `x²`, rounded to 10 digits.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::sci::square;
+/// use hp15c_core::Real;
+///
+/// // 1.000000001² is 1.000000002000000001 before rounding.
+/// let x: Real = "1.000000001".parse()?;
+/// assert_eq!(square(x).value, "1.000000002".parse()?);
+///
+/// // A square above the range clamps and sets the flag.
+/// let big = square("1e50".parse()?);
+/// assert!(big.overflow);
+/// assert_eq!(big.value, "9.999999999e99".parse()?);
+/// # Ok::<(), hp15c_core::ParseRealError>(())
+/// ```
 pub fn square(x: Real) -> Arith {
     x.times(x)
 }
 
-/// `√x`.
+/// Returns the square root of `x`, rounded to 10 digits.
 ///
 /// # Errors
 ///
 /// Returns [`Error::ImproperMath`] if `x` is negative.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::sci::sqrt;
+/// use hp15c_core::{Error, Real};
+///
+/// assert_eq!(sqrt(Real::from(2_u8))?.value.to_string(), "1.414213562E0");
+/// assert_eq!(sqrt(-Real::from(4_u8)), Err(Error::ImproperMath));
+/// # Ok::<(), Error>(())
+/// ```
 pub fn sqrt(x: Real) -> Result<Arith, Error> {
     x.sqrt().map(exact)
 }
 
-/// `1/x`.
+/// Returns `1 / x`, rounded to 10 digits.
 ///
 /// # Errors
 ///
 /// Returns [`Error::ImproperMath`] if `x` is zero.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::sci::reciprocal;
+/// use hp15c_core::{Error, Real};
+///
+/// assert_eq!(reciprocal(Real::from(3_u8))?.value.to_string(), "3.333333333E-1");
+/// assert_eq!(reciprocal(Real::ZERO), Err(Error::ImproperMath));
+/// # Ok::<(), Error>(())
+/// ```
 pub fn reciprocal(x: Real) -> Result<Arith, Error> {
     Real::ONE.divided_by(x)
 }
 
-/// `eˣ`.
+/// Returns `eˣ`, rounded to 10 digits.
+///
+/// From `x = 230.2585093` up the result is above `9.999999999E99`, so it clamps and sets
+/// `overflow`. Below about `x = −227.96` the result is below `1E-99` and becomes 0.
 ///
 /// # Errors
 ///
-/// Never fails for a valid `Real`; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::sci::exp;
+/// use hp15c_core::Real;
+///
+/// assert_eq!(exp(Real::ONE)?.value.to_string(), "2.718281828E0");
+///
+/// let large = exp(Real::from(231_u8))?;
+/// assert!(large.overflow);
+/// // The underflow is not reported.
+/// let small = exp(-Real::from(231_u8))?;
+/// assert!(small.value.is_zero() && !small.overflow);
+/// # Ok::<(), hp15c_core::Error>(())
+/// ```
 pub fn exp(x: Real) -> Result<Arith, Error> {
     Real::from_f64(x.to_f64().exp())
 }
 
-/// The natural logarithm.
+/// Returns the natural logarithm of `x`, rounded to 10 digits.
+///
+/// Near 1 the result keeps all its digits, because `x − 1` is formed exactly.
 ///
 /// # Errors
 ///
 /// Returns [`Error::ImproperMath`] if `x` is zero or negative.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::sci::ln;
+/// use hp15c_core::{Error, Real};
+///
+/// assert_eq!(ln(Real::from(10_u8))?.value.to_string(), "2.302585093E0");
+/// // Converting 1.000000001 to binary would lose these digits.
+/// let x: Real = "1.000000001".parse()?;
+/// assert_eq!(ln(x)?.value.to_string(), "9.999999995E-10");
+/// assert_eq!(ln(Real::ZERO), Err(Error::ImproperMath));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn ln(x: Real) -> Result<Arith, Error> {
     if x.is_zero() || x.is_negative() {
         return Err(Error::ImproperMath);
@@ -72,7 +204,7 @@ pub fn ln(x: Real) -> Result<Arith, Error> {
     Real::from_f64(ln_f64(x))
 }
 
-/// `ln x` in `f64` for a positive `x`.
+/// Returns `ln x` in `f64` for a positive `x`.
 ///
 /// Near 1 the offset `x − 1` is exact in `Real` and `ln_1p` keeps the digits that
 /// converting `x` to `f64` would lose.
@@ -83,26 +215,56 @@ fn ln_f64(x: Real) -> f64 {
     }
 }
 
-/// `x − 1` when `x` lies in [0.5, 1.5], where the subtraction is exact in `Real`.
+/// Returns `x − 1` when `x` lies in [0.5, 1.5], where the subtraction is exact in `Real`.
 fn near_one(x: Real) -> Option<Real> {
     let offset = x.minus(Real::ONE).value;
     (offset.abs() <= Real::from_scaled(false, 5, -1)).then_some(offset)
 }
 
-/// `10ˣ`.
+/// Returns `10ˣ`, rounded to 10 digits.
+///
+/// From `x = 100` up the result clamps to `9.999999999E99` and sets `overflow`. A result
+/// below `1E-99` becomes 0.
 ///
 /// # Errors
 ///
-/// Never fails for a valid `Real`; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::sci::exp10;
+/// use hp15c_core::Real;
+///
+/// let half: Real = "0.5".parse()?;
+/// assert_eq!(exp10(half)?.value.to_string(), "3.162277660E0");
+/// assert!(exp10(Real::from(100_u8))?.overflow);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn exp10(x: Real) -> Result<Arith, Error> {
     Real::from_f64(10f64.powf(x.to_f64()))
 }
 
-/// The base-10 logarithm.
+/// Returns the base-10 logarithm of `x`, rounded to 10 digits.
+///
+/// Near 1 the result keeps all its digits, because `x − 1` is formed exactly.
 ///
 /// # Errors
 ///
 /// Returns [`Error::ImproperMath`] if `x` is zero or negative.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::sci::log10;
+/// use hp15c_core::{Error, Real};
+///
+/// assert_eq!(log10(Real::from(1000_u16))?.value, Real::from(3_u8));
+/// assert_eq!(log10(Real::from(2_u8))?.value.to_string(), "3.010299957E-1");
+/// assert_eq!(log10(-Real::ONE), Err(Error::ImproperMath));
+/// # Ok::<(), Error>(())
+/// ```
 pub fn log10(x: Real) -> Result<Arith, Error> {
     if x.is_zero() || x.is_negative() {
         return Err(Error::ImproperMath);
@@ -117,14 +279,38 @@ fn is_odd_integer(x: Real) -> bool {
     x.to_integer().is_some_and(|n| n % 2 == 1)
 }
 
-/// `yˣ`.
+/// Returns `y` raised to the power `x`, rounded to 10 digits.
 ///
-/// A negative `y` with an integer `x` gives the signed result: odd `x` is negative.
+/// A negative `y` is allowed when `x` is an integer. The result is negative if `x` is odd
+/// and positive if it is even. Zero raised to a positive `x` is 0. For a base with `|y|`
+/// within 0.25 of 1, the power is computed from the exact distance `y − 1`, so a large
+/// `x` does not magnify the error of converting `y` to binary.
+///
+/// A result outside the range clamps and sets `overflow`, or becomes 0 below `1E-99`.
 ///
 /// # Errors
 ///
 /// Returns [`Error::ImproperMath`] if `y` is zero and `x` is not positive, or if `y` is
 /// negative and `x` is not an integer.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::sci::power;
+/// use hp15c_core::{Error, Real};
+///
+/// let two = Real::from(2_u8);
+/// let three = Real::from(3_u8);
+/// assert_eq!(power(-two, three)?.value, -Real::from(8_u8));
+/// assert_eq!(power(-two, two)?.value, Real::from(4_u8));
+/// assert_eq!(power(-two, "0.5".parse()?), Err(Error::ImproperMath));
+///
+/// // (1 + 10⁻⁹)^(10⁹) is close to e, and needs every digit of the base.
+/// let base: Real = "1.000000001".parse()?;
+/// let exponent: Real = "1e9".parse()?;
+/// assert_eq!(power(base, exponent)?.value.to_string(), "2.718281827E0");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn power(y: Real, x: Real) -> Result<Arith, Error> {
     if y.is_zero() {
         return if x.is_zero() || x.is_negative() {
@@ -149,10 +335,26 @@ pub fn power(y: Real, x: Real) -> Result<Arith, Error> {
     Real::from_f64(if negative { -magnitude } else { magnitude })
 }
 
-/// `%`: `y × x / 100`, rounded once.
+/// Returns `x` percent of `y`, which is `y × x / 100`, rounded once to 10 digits.
 ///
-/// The product is formed exactly, so `y = 1E99`, `x = 100` gives `1E99` without an
-/// intermediate overflow.
+/// The product is formed exactly, so `y = 1E99` with `x = 100` gives `1E99` without
+/// overflow in between.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::sci::percent;
+/// use hp15c_core::Real;
+///
+/// assert_eq!(percent(Real::from(200_u8), Real::from(15_u8)).value, Real::from(30_u8));
+///
+/// // Multiplying by 100 first would overflow.
+/// let y: Real = "1e99".parse()?;
+/// let all = percent(y, Real::from(100_u8));
+/// assert!(!all.overflow);
+/// assert_eq!(all.value, y);
+/// # Ok::<(), hp15c_core::ParseRealError>(())
+/// ```
 pub fn percent(y: Real, x: Real) -> Arith {
     if y.is_zero() || x.is_zero() {
         return exact(Real::ZERO);
@@ -163,15 +365,39 @@ pub fn percent(y: Real, x: Real) -> Arith {
     Real::from_wide(y.is_negative() != x.is_negative(), magnitude, exp10)
 }
 
-/// `Δ%`: `100 × (x − y) / y`.
+/// Returns the percentage change from `y` to `x`: `100 × (x − y) / y`, rounded to 10
+/// digits.
 ///
-/// The quotient `(x − y) / y` is rounded first and then scaled by 100, which only shifts
-/// the exponent, so a result that fits never overflows on the way.
+/// The difference `x − y` is rounded to 10 digits, and then the quotient. So the result
+/// can differ in the last digit from the exact value. When `x − y` is outside the range,
+/// because `x` and `y` are large and have opposite signs, the quotient is formed as
+/// `x / y − 1`, which rounds twice as well. A result outside the range clamps and sets
+/// `overflow`.
 ///
 /// # Errors
 ///
 /// Returns [`Error::ImproperMath`] if `y` is zero.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::sci::percent_change;
+/// use hp15c_core::{Error, Real};
+///
+/// let (old, new): (Real, Real) = ("15.76".parse()?, "14.12".parse()?);
+/// assert_eq!(percent_change(old, new)?.value.to_string(), "-1.040609137E1");
+/// assert_eq!(percent_change(Real::ZERO, new), Err(Error::ImproperMath));
+///
+/// // 9E99 − (−9E99) is out of range, but the change is still −200 %.
+/// let big: Real = "9e99".parse()?;
+/// let change = percent_change(-big, big)?;
+/// assert!(!change.overflow);
+/// assert_eq!(change.value, -Real::from(200_u8));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn percent_change(y: Real, x: Real) -> Result<Arith, Error> {
+    // The quotient (x − y) / y is rounded first and then scaled by 100, which only shifts
+    // the exponent, so a result that fits never overflows on the way.
     let diff = x.minus(y);
     let q = if diff.overflow {
         // x − y does not fit (X and Y are large with opposite signs): use x/y − 1.
@@ -191,7 +417,7 @@ pub fn percent_change(y: Real, x: Real) -> Result<Arith, Error> {
     })
 }
 
-/// The angle units per full turn and per quadrant, or `None` for radians.
+/// Returns the angle units per full turn and per quadrant, or `None` for radians.
 fn turn(mode: AngleMode) -> Option<(u64, u64)> {
     match mode {
         AngleMode::Deg => Some((360, 90)),
@@ -200,7 +426,9 @@ fn turn(mode: AngleMode) -> Option<(u64, u64)> {
     }
 }
 
-/// `|x|` modulo `period`, computed exactly in decimal. `x` must not be negative.
+/// Returns `|x|` modulo `period`, computed exactly in decimal.
+///
+/// `x` must not be negative.
 fn reduce(x: Real, period: u64) -> Real {
     if x.is_zero() {
         return x;
@@ -226,7 +454,7 @@ fn reduce(x: Real, period: u64) -> Real {
     Real::from_scaled(false, u64::try_from(m % modulus).or_invariant(0), -decimals)
 }
 
-/// The sine and cosine of `x` in the given angle mode, as `f64`.
+/// Returns the sine and cosine of `x` in the given angle mode, as `f64`.
 ///
 /// In DEG and GRAD the angle is reduced exactly in decimal to its quadrant first, so the
 /// values at multiples of a quadrant are exact: `sin 180°` is `0` and `cos 90°` is `0`.
@@ -271,7 +499,7 @@ pub(crate) fn sin_cos(x: Real, mode: AngleMode) -> (f64, f64) {
     (if x.is_negative() { -s } else { s }, c)
 }
 
-/// The sine and cosine of `quadrant × 90° + a`, given those of `a`.
+/// Returns the sine and cosine of `quadrant × 90° + a`, given those of `a`.
 fn rotate(quadrant: u128, s0: f64, c0: f64) -> (f64, f64) {
     match quadrant % 4 {
         0 => (s0, c0),
@@ -284,8 +512,10 @@ fn rotate(quadrant: u128, s0: f64, c0: f64) -> (f64, f64) {
 /// π/2 to 29 decimals, as an integer: 1.57079632679489661923132169164.
 const HALF_PI_E29: u128 = 157_079_632_679_489_661_923_132_169_164;
 
-/// Largest radian argument reduced with 128-bit arithmetic: `x × 10^29` must fit in
-/// `u128`. Larger arguments use the plain `f64` sine and cosine.
+/// The radian angle from which the sine and cosine are not reduced exactly, `10⁸`.
+///
+/// Below it `x × 10^29` fits in `u128`, so the reduction uses 128-bit arithmetic. Larger
+/// arguments use the plain `f64` sine and cosine.
 const RADIAN_REDUCTION_LIMIT: u64 = 100_000_000;
 
 /// Reduces a radian angle `x ≥ 1` below [`RADIAN_REDUCTION_LIMIT`] to `x = k·π/2 + r`
@@ -324,50 +554,98 @@ fn fold(x: Real, period: u64, quarter: u64) -> (u128, Real) {
     (quadrant, rem)
 }
 
-/// `sin x`.
+/// Returns the sine of `x`, an angle in `mode` units, rounded to 10 digits.
+///
+/// In DEG and GRAD the angle is reduced exactly, so multiples of a right angle give exact
+/// results. See the [module docs](self#angles) for the reduction of radian angles and for
+/// accuracy.
 ///
 /// # Errors
 ///
-/// Never fails for a valid `Real`; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
 ///
 /// # Examples
 ///
 /// ```
 /// use hp15c_core::math::sci::sin;
-/// use hp15c_core::Real;
-/// use hp15c_core::AngleMode;
+/// use hp15c_core::{AngleMode, Real};
 ///
-/// // In DEG the sine of 180 is exactly zero and the sine of 30 exactly one half.
-/// let sin_of = |degrees| sin(Real::from_scaled(false, degrees, 0), AngleMode::Deg).unwrap().value;
-/// assert_eq!(sin_of(180), Real::ZERO);
-/// assert_eq!(sin_of(30), Real::from_scaled(false, 5, -1));
+/// let sin_deg = |degrees: u16| sin(Real::from(degrees), AngleMode::Deg).map(|r| r.value);
+/// // The sine of 180° is exactly zero and the sine of 30° exactly one half.
+/// assert_eq!(sin_deg(180)?, Real::ZERO);
+/// assert_eq!(sin_deg(30)?, "0.5".parse()?);
+/// // 100 grad is a right angle.
+/// assert_eq!(sin(Real::from(100_u8), AngleMode::Grad)?.value, Real::ONE);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn sin(x: Real, mode: AngleMode) -> Result<Arith, Error> {
     Real::from_f64(sin_cos(x, mode).0)
 }
 
-/// `cos x`.
+/// Returns the cosine of `x`, an angle in `mode` units, rounded to 10 digits.
+///
+/// The angle is reduced as for [`sin`].
 ///
 /// # Errors
 ///
-/// Never fails for a valid `Real`; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::sci::cos;
+/// use hp15c_core::{AngleMode, Real};
+///
+/// assert_eq!(cos(Real::from(90_u8), AngleMode::Deg)?.value, Real::ZERO);
+/// // In RAD, the held π/2 is a little above the true one.
+/// let half_pi: Real = "1.570796327".parse()?;
+/// let c = cos(half_pi, AngleMode::Rad)?.value;
+/// assert_eq!(c.to_string(), "-2.051033808E-10");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn cos(x: Real, mode: AngleMode) -> Result<Arith, Error> {
     Real::from_f64(sin_cos(x, mode).1)
 }
 
-/// `tan x`.
+/// Returns the tangent of `x`, an angle in `mode` units, rounded to 10 digits.
 ///
-/// In DEG and GRAD at an odd multiple of a quadrant (90°, 270°, 100 grad), where the
+/// The angle is reduced as for [`sin`].
+///
+/// In DEG and GRAD at an odd multiple of a right angle (90°, 270°, 100 grad), where the
 /// cosine is exactly zero, the result is `+9.999999999E99` with `overflow` set, whatever
-/// the sign of the angle. Measured on an original HP-15C at 90° and −90° (issue 14);
-/// 270°, −270° and the GRAD poles are *unverified*. In RAD no angle is special: the
-/// tangent is sin/cos after the reduction described in the [module docs](self).
+/// the sign of the angle. In RAD no angle is special: the result is the sine over the
+/// cosine of the reduced angle, and it is finite.
 ///
 /// # Errors
 ///
-/// Never fails for a valid `Real`; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::sci::tan;
+/// use hp15c_core::{AngleMode, Real};
+///
+/// assert_eq!(tan(Real::from(45_u8), AngleMode::Deg)?.value, Real::ONE);
+///
+/// let pole = tan(-Real::from(90_u8), AngleMode::Deg)?;
+/// assert!(pole.overflow);
+/// assert_eq!(pole.value, "9.999999999e99".parse()?);
+///
+/// // The held π/2 is not a pole.
+/// let half_pi: Real = "1.570796327".parse()?;
+/// let t = tan(half_pi, AngleMode::Rad)?;
+/// assert_eq!(t.value.to_string(), "-4.875590038E9");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn tan(x: Real, mode: AngleMode) -> Result<Arith, Error> {
     let (s, c) = sin_cos(x, mode);
+    // The poles give +9.999999999E99 whatever the sign of the angle. Measured on an
+    // original HP-15C at 90° and −90° (issue 14); 270°, −270° and the GRAD poles are
+    // *unverified*.
     if mode != AngleMode::Rad && c == 0.0 {
         return Real::from_f64(f64::INFINITY);
     }
@@ -383,7 +661,7 @@ pub(crate) fn from_radians(radians: f64, mode: AngleMode) -> Result<Arith, Error
     })
 }
 
-/// `cos⁻¹ |x|` in radians for `|x| ≤ 1`.
+/// Returns `cos⁻¹ |x|` in radians for `|x| ≤ 1`.
 ///
 /// Near 1 the distance `1 − |x|` is exact in `Real`, and `cos⁻¹(1 − d) = 2 sin⁻¹(√(d/2))`
 /// keeps the digits that converting `x` to `f64` would lose.
@@ -396,11 +674,28 @@ fn acos_abs(x: Real) -> f64 {
     }
 }
 
-/// `sin⁻¹ x`, as an angle in `mode`.
+/// Returns the arcsine of `x`, as an angle in `mode` units, rounded to 10 digits.
+///
+/// The angle lies in −90° to 90° (−100 to 100 grad, −π/2 to π/2). Near ±1 the result
+/// keeps all its digits, because `1 − |x|` is formed exactly.
 ///
 /// # Errors
 ///
 /// Returns [`Error::ImproperMath`] if `|x| > 1`.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::sci::asin;
+/// use hp15c_core::{AngleMode, Error, Real};
+///
+/// assert_eq!(asin("0.5".parse()?, AngleMode::Deg)?.value, Real::from(30_u8));
+/// // 0.9999999999 is 10⁻¹⁰ below 1, and the angle is 1.57078… rather than π/2.
+/// let x: Real = "0.9999999999".parse()?;
+/// assert_eq!(asin(x, AngleMode::Rad)?.value.to_string(), "1.570782185E0");
+/// assert_eq!(asin(Real::from(2_u8), AngleMode::Deg), Err(Error::ImproperMath));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn asin(x: Real, mode: AngleMode) -> Result<Arith, Error> {
     if x.abs() > Real::ONE {
         return Err(Error::ImproperMath);
@@ -420,11 +715,31 @@ pub fn asin(x: Real, mode: AngleMode) -> Result<Arith, Error> {
     )
 }
 
-/// `cos⁻¹ x`, as an angle in `mode`.
+/// Returns the arccosine of `x`, as an angle in `mode` units, rounded to 10 digits.
+///
+/// The angle lies in 0° to 180° (0 to 200 grad, 0 to π). Near ±1 the result keeps all its
+/// digits, because `1 − |x|` is formed exactly.
 ///
 /// # Errors
 ///
 /// Returns [`Error::ImproperMath`] if `|x| > 1`.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::sci::acos;
+/// use hp15c_core::{AngleMode, Error, Real};
+///
+/// assert_eq!(acos(-Real::ONE, AngleMode::Deg)?.value, Real::from(180_u8));
+/// // Two thirds of a right angle is 66.67 grad.
+/// let half: Real = "0.5".parse()?;
+/// assert_eq!(acos(half, AngleMode::Grad)?.value.to_string(), "6.666666667E1");
+/// // Near 1 the angle is tiny and keeps its digits.
+/// let x: Real = "0.9999999999".parse()?;
+/// assert_eq!(acos(x, AngleMode::Rad)?.value.to_string(), "1.414213562E-5");
+/// assert_eq!(acos(Real::from(2_u8), AngleMode::Deg), Err(Error::ImproperMath));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn acos(x: Real, mode: AngleMode) -> Result<Arith, Error> {
     if x.abs() > Real::ONE {
         return Err(Error::ImproperMath);
@@ -440,56 +755,146 @@ pub fn acos(x: Real, mode: AngleMode) -> Result<Arith, Error> {
     )
 }
 
-/// `tan⁻¹ x`, as an angle in `mode`.
+/// Returns the arctangent of `x`, as an angle in `mode` units, rounded to 10 digits.
+///
+/// The angle lies between −90° and 90° (−100 and 100 grad, −π/2 and π/2).
 ///
 /// # Errors
 ///
-/// Never fails for a valid `Real`; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::sci::atan;
+/// use hp15c_core::{AngleMode, Real};
+///
+/// assert_eq!(atan(Real::ONE, AngleMode::Grad)?.value, Real::from(50_u8));
+/// // The angle is below 90° for every `x`, but rounds to 90° for a large one.
+/// let huge: Real = "1e99".parse()?;
+/// assert_eq!(atan(huge, AngleMode::Deg)?.value, Real::from(90_u8));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn atan(x: Real, mode: AngleMode) -> Result<Arith, Error> {
     from_radians(x.to_f64().atan(), mode)
 }
 
-/// `sinh x`.
+/// Returns the hyperbolic sine of `x`, rounded to 10 digits.
+///
+/// From about `|x| = 230.9517` the magnitude is above `9.999999999E99`, so the result
+/// clamps to `±9.999999999E99` and sets `overflow`.
 ///
 /// # Errors
 ///
-/// Never fails for a valid `Real`; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::sci::sinh;
+/// use hp15c_core::Real;
+///
+/// assert_eq!(sinh(Real::ONE)?.value.to_string(), "1.175201194E0");
+/// let large = sinh(-Real::from(231_u8))?;
+/// assert!(large.overflow);
+/// assert_eq!(large.value, "-9.999999999e99".parse()?);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn sinh(x: Real) -> Result<Arith, Error> {
     Real::from_f64(x.to_f64().sinh())
 }
 
-/// `cosh x`.
+/// Returns the hyperbolic cosine of `x`, rounded to 10 digits.
+///
+/// From about `|x| = 230.9517` the result is above `9.999999999E99`, so it clamps and
+/// sets `overflow`.
 ///
 /// # Errors
 ///
-/// Never fails for a valid `Real`; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::sci::cosh;
+/// use hp15c_core::Real;
+///
+/// assert_eq!(cosh(Real::ONE)?.value.to_string(), "1.543080635E0");
+/// // The hyperbolic cosine is even, so a large negative `x` overflows to +9.999999999E99.
+/// let large = cosh(-Real::from(231_u8))?;
+/// assert!(large.overflow);
+/// assert_eq!(large.value, "9.999999999e99".parse()?);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn cosh(x: Real) -> Result<Arith, Error> {
     Real::from_f64(x.to_f64().cosh())
 }
 
-/// `tanh x`.
+/// Returns the hyperbolic tangent of `x`, rounded to 10 digits.
 ///
 /// # Errors
 ///
-/// Never fails for a valid `Real`; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::sci::tanh;
+/// use hp15c_core::Real;
+///
+/// assert_eq!(tanh(Real::ONE)?.value.to_string(), "7.615941560E-1");
+/// // The result is exactly 1 for a large `x`, once rounded to 10 digits.
+/// assert_eq!(tanh(Real::from(20_u8))?.value, Real::ONE);
+/// # Ok::<(), hp15c_core::Error>(())
+/// ```
 pub fn tanh(x: Real) -> Result<Arith, Error> {
     Real::from_f64(x.to_f64().tanh())
 }
 
-/// `sinh⁻¹ x`.
+/// Returns the inverse hyperbolic sine of `x`, rounded to 10 digits.
 ///
 /// # Errors
 ///
-/// Never fails for a valid `Real`; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::sci::asinh;
+/// use hp15c_core::Real;
+///
+/// assert_eq!(asinh(Real::ONE)?.value.to_string(), "8.813735870E-1");
+/// # Ok::<(), hp15c_core::Error>(())
+/// ```
 pub fn asinh(x: Real) -> Result<Arith, Error> {
     Real::from_f64(x.to_f64().asinh())
 }
 
-/// `cosh⁻¹ x`.
+/// Returns the inverse hyperbolic cosine of `x`, rounded to 10 digits.
+///
+/// Near 1 the result keeps all its digits, because `x − 1` is formed exactly.
 ///
 /// # Errors
 ///
 /// Returns [`Error::ImproperMath`] if `x < 1`.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::sci::acosh;
+/// use hp15c_core::{Error, Real};
+///
+/// assert_eq!(acosh(Real::from(2_u8))?.value.to_string(), "1.316957897E0");
+/// let x: Real = "1.000000001".parse()?;
+/// assert_eq!(acosh(x)?.value.to_string(), "4.472135955E-5");
+/// assert_eq!(acosh("0.5".parse()?), Err(Error::ImproperMath));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn acosh(x: Real) -> Result<Arith, Error> {
     if x < Real::ONE {
         return Err(Error::ImproperMath);
@@ -505,11 +910,25 @@ pub fn acosh(x: Real) -> Result<Arith, Error> {
     Real::from_f64(value)
 }
 
-/// `tanh⁻¹ x`.
+/// Returns the inverse hyperbolic tangent of `x`, rounded to 10 digits.
+///
+/// Near ±1 the result keeps all its digits, because `1 − |x|` is formed exactly.
 ///
 /// # Errors
 ///
 /// Returns [`Error::ImproperMath`] if `|x| ≥ 1`.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::sci::atanh;
+/// use hp15c_core::{Error, Real};
+///
+/// let x: Real = "0.9999999999".parse()?;
+/// assert_eq!(atanh(x)?.value.to_string(), "1.185949906E1");
+/// assert_eq!(atanh(Real::ONE), Err(Error::ImproperMath));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn atanh(x: Real) -> Result<Arith, Error> {
     if x.abs() >= Real::ONE {
         return Err(Error::ImproperMath);

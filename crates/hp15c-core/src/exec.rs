@@ -23,9 +23,19 @@ use crate::memory::{self, PoolUsage};
 use crate::number::Real;
 use crate::op::{Label, Op, Target};
 
-/// Whether a program is running.
+/// The state of program execution: stopped, running or paused.
 ///
-/// See [`Calculator::step`] for how a caller drives a program.
+/// [`Calculator::run_state`] returns it, and [`Calculator::step`] advances a running
+/// program and returns the new state.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{Calculator, RunState};
+///
+/// let mut calc = Calculator::new();
+/// assert_eq!(calc.run_state(), RunState::Stopped);
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum RunState {
@@ -34,7 +44,7 @@ pub enum RunState {
     Stopped,
     /// A program is running and has more lines to execute.
     Running,
-    /// A `PSE` line just ran. The next [`Calculator::step`] continues the program.
+    /// A `PSE` line just ran, and the next [`Calculator::step`] continues the program.
     Paused,
 }
 
@@ -53,7 +63,7 @@ pub(crate) enum Run {
 }
 
 impl Run {
-    /// The state a caller of [`Calculator::run_state`] sees.
+    /// Returns the state a caller of [`Calculator::run_state`] sees.
     pub(crate) fn state(self) -> RunState {
         match self {
             Run::Stopped => RunState::Stopped,
@@ -113,7 +123,7 @@ impl TryFrom<ReturnStackRepr> for ReturnStack {
 }
 
 impl ReturnStack {
-    /// The pending returns, outermost first.
+    /// Returns the pending returns, outermost first.
     #[cfg(any(test, feature = "serde"))]
     pub(crate) fn entries(&self) -> &[Return] {
         &self.0
@@ -214,29 +224,7 @@ enum Flow {
 }
 
 impl Calculator {
-    /// Whether a program is running, paused or stopped.
-    pub fn run_state(&self) -> RunState {
-        self.run.state()
-    }
-
-    /// Runs the program for at most `max_ops` lines and returns the new state.
-    ///
-    /// Start a program from the keyboard with `R/S` (from the current line) or `GSB` and a
-    /// label (including `f A` to `f E`), then call `step` until it returns
-    /// [`RunState::Stopped`]:
-    ///
-    /// - [`RunState::Running`]: the program has more lines; call `step` again. The
-    ///   display shows `running`.
-    /// - [`RunState::Paused`]: a `PSE` line just ran. Show the display (X) for about a
-    ///   second, then call `step` again.
-    /// - [`RunState::Stopped`]: the program ended at `R/S`, at an `RTN` with nothing to
-    ///   return to, or at an error, which the display shows. Also returned when no
-    ///   program was running.
-    ///
-    /// Each line runs like the same key pressed on the keyboard. Pressing a key on the
-    /// calculator while the program runs or is paused stops it. Bounding `max_ops` keeps
-    /// an endless loop from hanging the caller. [`Driver`](crate::Driver) calls `step` once
-    /// per frame, with 500 instructions, and times the `PSE` pause for a front end.
+    /// Returns the state of the running program: stopped, running or paused.
     ///
     /// # Examples
     ///
@@ -245,8 +233,53 @@ impl Calculator {
     ///
     /// let mut calc = Calculator::new();
     /// // LBL A, 2, ×, RTN: doubles X.
-    /// calc.press_keys("g R/S f SST sqrt 2 * g GSB g R/S").unwrap();
-    /// calc.press_keys("5 f sqrt").unwrap(); // f A
+    /// calc.press_keys("g R/S f SST sqrt 2 * g GSB g R/S")?;
+    /// assert_eq!(calc.run_state(), RunState::Stopped);
+    /// // f A starts the program.
+    /// calc.press_keys("5 f sqrt")?;
+    /// assert_eq!(calc.run_state(), RunState::Running);
+    /// # Ok::<(), hp15c_core::ParseKeyError>(())
+    /// ```
+    pub fn run_state(&self) -> RunState {
+        self.run.state()
+    }
+
+    /// Runs the program for at most `max_ops` lines and returns the new state.
+    ///
+    /// Start a program from the keyboard with `R/S` (from the current line) or `GSB` and
+    /// a label (including `f A` to `f E`), then call `step` until it returns
+    /// [`RunState::Stopped`]:
+    ///
+    /// - [`RunState::Running`]: the program has more lines; call `step` again. The
+    ///   display shows `running`.
+    /// - [`RunState::Paused`]: a `PSE` line just ran. Show the display (X) for about a
+    ///   second, then call `step` again.
+    /// - [`RunState::Stopped`]: the program ended at `R/S`, at an `RTN` with nothing to
+    ///   return to, or at an error, which the display shows. It is also returned when no
+    ///   program was running.
+    ///
+    /// A SOLVE or ∫ started from the keyboard also runs as a program that `step`
+    /// advances.
+    ///
+    /// Functions and number entry work as they do from the keyboard. Instructions that
+    /// control the program can differ. For example, `R/S` stops the program, `RTN` goes
+    /// back to the line after the `GSB`, `GTO` and `GSB` keep the pending returns, and a
+    /// SOLVE line that finds no root skips the next line instead of showing Error 8.
+    ///
+    /// Pressing a key on the calculator while the program runs or is paused stops it.
+    /// Bounding `max_ops` keeps an endless loop from hanging the caller. With a `max_ops`
+    /// of 0 nothing runs. [`Driver`](crate::Driver) calls `step` and times the `PSE` pause
+    /// for a front end.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Calculator, RunState};
+    ///
+    /// let mut calc = Calculator::new();
+    /// // LBL A, 2, ×, RTN: doubles X.
+    /// calc.press_keys("g R/S f SST sqrt 2 * g GSB g R/S")?;
+    /// calc.press_keys("5 f sqrt")?; // f A
     /// assert_eq!(calc.run_state(), RunState::Running);
     /// assert_eq!(calc.display().text, "running");
     /// let mut state = calc.step(2);
@@ -254,6 +287,22 @@ impl Calculator {
     ///     state = calc.step(100);
     /// }
     /// assert_eq!(calc.display().text, "10.0000");
+    /// # Ok::<(), hp15c_core::ParseKeyError>(())
+    /// ```
+    ///
+    /// An endless loop stays running however many lines each call runs:
+    ///
+    /// ```
+    /// use hp15c_core::{Calculator, Key, RunState};
+    ///
+    /// let mut calc = Calculator::new();
+    /// // LBL A, GTO A.
+    /// calc.press_keys("g R/S f SST sqrt GTO sqrt g R/S f sqrt")?;
+    /// assert_eq!(calc.step(1000), RunState::Running);
+    /// // A key stops it.
+    /// calc.press(Key::D1);
+    /// assert_eq!(calc.run_state(), RunState::Stopped);
+    /// # Ok::<(), hp15c_core::ParseKeyError>(())
     /// ```
     pub fn step(&mut self, max_ops: usize) -> RunState {
         self.counting_mut(|c| c.step_impl(max_ops))
@@ -341,8 +390,10 @@ impl Calculator {
     }
 
     /// `SST` from the keyboard: ends the number being keyed in, runs the line at the
-    /// program position and stops. `continue_entry` says that the number being keyed in
-    /// was started by a program line run with `SST`.
+    /// program position and stops.
+    ///
+    /// `continue_entry` says that the number being keyed in was started by a program line
+    /// run with `SST`.
     ///
     /// - A digit-entry line (digit, `.`, EEX, CHS) leaves the number it keys in open, so
     ///   the display shows it as typed (measured on an original HP-15C, 2026-12-13, check
@@ -384,8 +435,8 @@ impl Calculator {
         Ok(())
     }
 
-    /// Whether the position is at the label line where the SOLVE or ∫ in progress
-    /// starts its function, as right after the SOLVE or ∫ line started it.
+    /// Returns `true` if the position is at the label line where the SOLVE or ∫ in
+    /// progress starts its function, as right after the SOLVE or ∫ line started it.
     fn function_starts_here(&self) -> bool {
         let at = self.program.current();
         self.solver.as_ref().is_some_and(|r| r.entry == at)
@@ -393,9 +444,10 @@ impl Calculator {
     }
 
     /// Runs the line at the program position and moves the position. An error stops the
-    /// program with the position on the failing line. A SOLVE or ∫ in progress and its
-    /// return markers stay, so R/S runs the failing line again and the iteration goes on
-    /// (measured on an original HP-15C, 2026-12-09).
+    /// program with the position on the failing line.
+    ///
+    /// A SOLVE or ∫ in progress and its return markers stay, so R/S runs the failing line
+    /// again and the iteration goes on (measured on an original HP-15C, 2026-12-09).
     fn run_line(&mut self) {
         let line = self.program.current().max(1);
         let Some(op) = self.program.line(line) else {
@@ -464,8 +516,9 @@ impl Calculator {
         })
     }
 
-    /// The line a `GTO` or `GSB` at line `from` goes to. `I` holding a matrix descriptor
-    /// goes to the label of the matrix's letter, A to E.
+    /// Returns the line a `GTO` or `GSB` at line `from` goes to.
+    ///
+    /// `I` holding a matrix descriptor goes to the label of the matrix's letter, A to E.
     ///
     /// # Errors
     ///
@@ -513,7 +566,9 @@ impl Calculator {
     }
 
     /// `RTN`: continues at the last pending return line, or stops at line 000 if there is
-    /// none. A return line past the last line returns again. A solver or integrator marker
+    /// none.
+    ///
+    /// A return line past the last line returns again. A solver or integrator marker
     /// hands f(x) to the solver or integrator (see [`Calculator::solver_returned`] and
     /// [`Calculator::integrator_returned`]).
     fn return_or_stop(&mut self) {
@@ -542,17 +597,20 @@ impl Calculator {
     }
 
     /// Empties the return stack and drops the SOLVE and the ∫ in progress, if any: no
-    /// marker is left for them to return to. Every operation that clears the pending
-    /// returns (RTN, GSB, GTO label, GTO I and CLEAR PRGM from the keyboard, GTO CHS nnn,
-    /// an edit or a load of the program) goes through here.
+    /// marker is left for them to return to.
+    ///
+    /// Every operation that clears the pending returns (RTN, GSB, GTO label, GTO I and
+    /// CLEAR PRGM from the keyboard, GTO CHS nnn, an edit or a load of the program) goes
+    /// through here.
     pub(crate) fn clear_returns(&mut self) {
         self.returns.clear();
         self.solver = None;
         self.integrator = None;
     }
 
-    /// The pool registers a SOLVE and a ∫ in progress hold. See
-    /// [`memory::iteration_registers`].
+    /// Returns the pool registers a SOLVE and a ∫ in progress hold.
+    ///
+    /// See [`memory::iteration_registers`].
     pub(crate) fn iteration_registers(&self) -> usize {
         memory::iteration_registers(self.solver.is_some(), self.integrator.is_some())
     }
@@ -578,8 +636,9 @@ impl Calculator {
         Ok(())
     }
 
-    /// The checks and the return handling that SOLVE and ∫ share when they start. It
-    /// returns the line of the function's label and the numbers in Y and X.
+    /// Does the checks and the return handling that SOLVE and ∫ share when they start.
+    ///
+    /// It returns the line of the function's label and the numbers in Y and X.
     ///
     /// Run as a program line, the iteration keeps a return to the line after it on the
     /// return stack; every run of the function then needs one more entry. From the
@@ -649,9 +708,10 @@ impl Calculator {
         self.set_line(entry);
     }
 
-    /// The function returned: gives f(x), the real part of X, to the solver, which either
-    /// sets up the next run or finishes. A descriptor in X is Error 1, which stops the
-    /// program and abandons the SOLVE.
+    /// Takes f(x), the real part of X, when the function returns, and gives it to the
+    /// solver, which sets up the next run or finishes.
+    ///
+    /// A descriptor in X is Error 1, which stops the program and abandons the SOLVE.
     fn solver_returned(&mut self) {
         let Some(mut run) = self.solver.take() else {
             self.halt_at_start();
@@ -685,9 +745,10 @@ impl Calculator {
         }
     }
 
-    /// The number the function returned in X for the solver or the integrator. A
-    /// descriptor in X is Error 1: it drops the return line of a program-line iteration,
-    /// stops the program and abandons the SOLVE and the ∫, and gives `None`.
+    /// Returns the number the function returned in X for the solver or the integrator.
+    ///
+    /// A descriptor in X is Error 1: it drops the return line of a program-line
+    /// iteration, stops the program and abandons the SOLVE and the ∫, and gives `None`.
     fn iteration_result(&mut self, in_program: bool) -> Option<Real> {
         match self.stack.number_x() {
             Ok(f) => Some(f),
@@ -740,9 +801,10 @@ impl Calculator {
         Ok(())
     }
 
-    /// How the uncertainty of each sample follows from the display format: FIX is absolute,
-    /// SCI and ENG relative, with the signed digit count that `FIX I` and the like keep
-    /// below the 0 to 9 that [`crate::Notation`] shows.
+    /// Returns how the uncertainty of each sample follows from the display format.
+    ///
+    /// FIX is absolute, SCI and ENG relative, with the signed digit count that `FIX I`
+    /// and the like keep below the 0 to 9 that [`crate::Notation`] shows.
     fn integration_digits(&self) -> Digits {
         match self.notation.kind {
             FormatKind::Fix => Digits::Fixed(self.digits.get()),
@@ -783,9 +845,10 @@ impl Calculator {
         }
     }
 
-    /// The function returned: gives f(x), the real part of X, to the integrator, which
-    /// either sets up the next run or finishes. A descriptor in X is Error 1, which stops
-    /// the program and abandons the ∫.
+    /// Takes f(x), the real part of X, when the function returns, and gives it to the
+    /// integrator, which sets up the next run or finishes.
+    ///
+    /// A descriptor in X is Error 1, which stops the program and abandons the ∫.
     fn integrator_returned(&mut self) {
         let Some(mut run) = self.integrator.take() else {
             self.halt_at_start();

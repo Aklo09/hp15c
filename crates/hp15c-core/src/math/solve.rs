@@ -86,12 +86,13 @@ use super::wide::{Wide, add13, div13, mul13, round10};
 use crate::invariant::Invariant;
 use crate::number::Real;
 
-/// The most calls of the function the emulator allows one search. Past it the search ends
-/// with no root (Error 8), with X the end with the smaller |f| of the newest point and its
-/// partner (in a `SameSide` bracket the partner's f is the f the firmware last stored for
-/// C in SOLVE's hidden registers). This is a guard of the emulator, not firmware behavior:
-/// no logged firmware run needed more than 477, and the search ends by itself in every one
-/// of them.
+/// The most calls of the function the emulator allows one search.
+///
+/// Past it the search ends with no root (Error 8), with X the end with the smaller |f| of
+/// the newest point and its partner (in a `SameSide` bracket the partner's f is the f the
+/// firmware last stored for C in SOLVE's hidden registers). This is a guard of the
+/// emulator, not firmware behavior: no logged firmware run needed more than 477, and the
+/// search ends by itself in every one of them.
 pub const MAX_EVALUATIONS: u32 = 100_000;
 
 /// What a finished search found.
@@ -105,12 +106,12 @@ pub struct Solution {
     pub previous: Real,
     /// The function value at `x`.
     pub f: Real,
-    /// Whether `x` is a root (see the module docs). `false` is Error 8.
+    /// `true` if `x` is a root (see the module docs); `false` is Error 8.
     pub root: bool,
 }
 
 impl Solution {
-    /// f is zero at `x`.
+    /// Returns the solution for an f that is zero at `x`.
     fn zero_at(x: Real) -> Solution {
         Solution {
             x,
@@ -120,8 +121,8 @@ impl Solution {
         }
     }
 
-    /// A root between two points that are a unit of the last digit apart: X is the end
-    /// with the smaller |f|, `newest` on a tie.
+    /// Returns the root between two points that are a unit of the last digit apart: X is
+    /// the end with the smaller |f|, `newest` on a tie.
     fn pair(newest: Point, other: Point) -> Solution {
         let (x, y) = if other.f.abs() < newest.f.abs() {
             (other, newest)
@@ -136,8 +137,8 @@ impl Solution {
         }
     }
 
-    /// The end the emulator imposes at [`MAX_EVALUATIONS`]: no root, X the point with the
-    /// smaller |f| (`other` on a tie) and Y the other.
+    /// Returns the end the emulator imposes at [`MAX_EVALUATIONS`]: no root, X the point
+    /// with the smaller |f| (`other` on a tie) and Y the other.
     fn abandoned(newest: Point, other: Point) -> Solution {
         if newest.f.abs() < other.f.abs() {
             Solution::no_root(newest, other.x)
@@ -146,7 +147,7 @@ impl Solution {
         }
     }
 
-    /// No root: `best` in X and its f in Z, `previous` in Y.
+    /// Returns the solution with no root: `best` in X and its f in Z, `previous` in Y.
     fn no_root(best: Point, previous: Real) -> Solution {
         Solution {
             x: best.x,
@@ -188,7 +189,7 @@ enum Patience {
 }
 
 impl Patience {
-    /// One more, up to 3.
+    /// Returns one more step of patience, up to 3.
     fn gained(self) -> Patience {
         match self {
             Patience::Zero => Patience::One,
@@ -197,7 +198,8 @@ impl Patience {
         }
     }
 
-    /// One less, or `None` if there was none left: the search gives up.
+    /// Returns one less step of patience, or `None` if there was none left: the search
+    /// gives up.
     fn lost(self) -> Option<Patience> {
         match self {
             Patience::Zero => None,
@@ -233,7 +235,7 @@ enum Plan {
 }
 
 impl Plan {
-    /// The x of the step, if there is one.
+    /// Returns the x of the step, if there is one.
     fn at(self) -> Option<Real> {
         match self {
             Plan::Secant(x) | Plan::Vertex(x) => Some(x),
@@ -253,7 +255,7 @@ impl Seeking {
         }
     }
 
-    /// The state after f at the x of [`Seeking::plan`] is `f`.
+    /// Returns the state after the function value `f` at the x of [`Seeking::plan`].
     fn feed(self, f: Real) -> Phase {
         let plan = self.plan();
         let n = Point {
@@ -324,8 +326,10 @@ struct Move {
 }
 
 impl Bracket {
-    /// A at the new point `a`, the older `b`, and `c` the point that the previous A and
-    /// B leave on the other side. The variant follows the signs.
+    /// Creates the bracket with A at the new point `a`, the older `b`, and `c` the point
+    /// that the previous A and B leave on the other side.
+    ///
+    /// The variant follows the signs.
     fn new(a: Point, b: Point, c: Point) -> Bracket {
         if same_side(a.f, b.f) {
             Bracket::SameSide { a, b, c }
@@ -334,8 +338,9 @@ impl Bracket {
         }
     }
 
-    /// The state at the call whose f first has another sign than A's (or is 0). `n` is that
-    /// point and `best` the B that was kept.
+    /// Returns the state at the call whose f first has another sign than A's (or is 0).
+    ///
+    /// `n` is that point and `best` the B that was kept.
     fn first(n: Point, best: Point) -> Phase {
         if n.f.is_zero() {
             Phase::Finished(Solution::zero_at(n.x))
@@ -344,8 +349,8 @@ impl Bracket {
         }
     }
 
-    /// The search in this state: a bracket, or finished when the step finds no new x,
-    /// with the pair of A and its partner.
+    /// Returns the search in this state: a bracket, or finished when the step finds no
+    /// new x, with the pair of A and its partner.
     fn into_phase(self) -> Phase {
         if self.step().x.is_some() {
             Phase::Bracketed(self)
@@ -360,7 +365,7 @@ impl Bracket {
         }
     }
 
-    /// The partner of A as the state holds it.
+    /// Returns the partner of A as the state holds it.
     fn partner(&self) -> Point {
         match *self {
             Bracket::Opposite { b, .. } => b,
@@ -368,7 +373,8 @@ impl Bracket {
         }
     }
 
-    /// The next step: where to evaluate, and the partner with the stored f it used.
+    /// Returns the next step: where to evaluate, and the partner with the stored f it
+    /// used.
     fn step(&self) -> Move {
         let (a, partner, f_used) = match *self {
             Bracket::Opposite { a, b } => (a, b, wide(b.f)),
@@ -402,8 +408,10 @@ impl Bracket {
         Move { x, partner, swap }
     }
 
-    /// The state after f at the x of [`Bracket::step`] is `f`. The firmware sets the
-    /// registers before it evaluates the new point, so f takes part only in the end test.
+    /// Returns the state after the function value `f` at the x of [`Bracket::step`].
+    ///
+    /// The firmware sets the registers before it evaluates the new point, so f takes part
+    /// only in the end test.
     fn feed(self, f: Real) -> Phase {
         let a = self.a();
         let step = self.step();
@@ -440,7 +448,7 @@ enum Phase {
 }
 
 impl Phase {
-    /// The state after f at [`Phase::pending`] is `f`.
+    /// Returns the state after the function value `f` at [`Phase::pending`].
     fn feed(self, f: Real) -> Phase {
         match self {
             Phase::First { at, then } => {
@@ -470,7 +478,7 @@ impl Phase {
         }
     }
 
-    /// The x to evaluate next (the solution's x once finished).
+    /// Returns the x to evaluate next (the solution's x once finished).
     fn pending(&self) -> Real {
         match self {
             Phase::First { at, .. } | Phase::Second { at, .. } => *at,
@@ -571,12 +579,12 @@ impl Solver {
         }
     }
 
-    /// The x at which the function is to be evaluated next.
+    /// Returns the x at which the function is to be evaluated next.
     pub fn pending(&self) -> Real {
         self.phase.pending()
     }
 
-    /// How many function values the solver has taken.
+    /// Returns how many function values the solver has taken.
     #[cfg(test)]
     pub fn evaluations(&self) -> u32 {
         self.evaluations
@@ -638,29 +646,33 @@ const RATIO_MIN: Wide = Wide::literal(-1000, 0);
 /// Half, the weight of the vertex step.
 const HALF: Wide = Wide::literal(5, -1);
 
-/// The value as a 13-digit intermediate.
+/// Returns the value as a 13-digit intermediate.
 fn wide(r: Real) -> Wide {
     Wide::from(r)
 }
 
-/// The number the calculator stores in x for a result: 10 digits, half away from zero, 0
-/// below 1E−99 and clamped at 9.999999999E99. The other 10-digit results of a step (a
-/// quotient, a ratio, a step) are kept with [`Wide::round`] and no limit on the exponent.
+/// Returns the number the calculator stores in x for a result: 10 digits, half away from
+/// zero, 0 below 1E−99 and clamped at 9.999999999E99.
+///
+/// The other 10-digit results of a step (a quotient, a ratio, a step) are kept with
+/// [`Wide::round`] and no limit on the exponent.
 fn stored(w: Wide) -> Real {
     round10(w).value
 }
 
-/// `x − y` in the firmware's 13 digits.
+/// Returns `x − y` in the firmware's 13 digits.
 fn diff(x: Wide, y: Wide) -> Wide {
     add13(x, y.negated())
 }
 
-/// Both f are nonzero and have the same sign.
+/// Returns `true` if both f are nonzero and have the same sign.
 fn same_side(f: Real, g: Real) -> bool {
     !f.is_zero() && !g.is_zero() && f.is_negative() == g.is_negative()
 }
 
-/// The 10-digit number next to `x`, one unit of its last digit up or down (1E−99 from 0).
+/// Returns the 10-digit number next to `x`, one unit of its last digit up or down (1E−99
+/// from 0).
+///
 /// Towards zero from a power of ten the unit is the one of the smaller numbers: below 10
 /// comes 9.999999999, not 9.99999999.
 fn nudge(x: Real, down: bool) -> Real {
@@ -674,8 +686,8 @@ fn nudge(x: Real, down: bool) -> Real {
     stored(wide(x).plus_exact(if down { unit.negated() } else { unit }))
 }
 
-/// The two points with the smallest |f| out of `older`, `newer` and `guard`, in that
-/// order; a tie keeps the earlier one.
+/// Returns the two points with the smallest |f| out of `older`, `newer` and `guard`, in
+/// that order; a tie keeps the earlier one.
 fn best_two(older: Point, newer: Point, guard: Option<Point>) -> (Point, Point) {
     let (mut points, len) = match guard {
         Some(c) => ([older, newer, c], 3),
@@ -689,8 +701,9 @@ fn best_two(older: Point, newer: Point, guard: Option<Point>) -> (Point, Point) 
     }
 }
 
-/// The next x of a search that has seen no sign change, from the two points `a` and `b`:
-/// a secant step from the point m with the smaller |f| (`b` on a tie) towards the other, o.
+/// Returns the next x of a search that has seen no sign change, from the two points `a`
+/// and `b`: a secant step from the point m with the smaller |f| (`b` on a tie) towards
+/// the other, o.
 fn secant(a: Point, b: Point) -> Real {
     let (m, o) = if a.f.abs() < b.f.abs() {
         (a, b)
@@ -719,9 +732,11 @@ fn secant(a: Point, b: Point) -> Real {
     }
 }
 
-/// The next x of a search with a guard `c` when `b` has the smallest |f|: the vertex of the
-/// parabola through `a`, `b` and `c`, or the midpoint of `a` and `b` when the parabola is
-/// degenerate or its vertex is `a` or `b`. `None` when the midpoint is `a` or `b`.
+/// Returns the next x of a search with a guard `c` when `b` has the smallest |f|: the
+/// vertex of the parabola through `a`, `b` and `c`, or the midpoint of `a` and `b` when
+/// the parabola is degenerate or its vertex is `a` or `b`.
+///
+/// Returns `None` when the midpoint is `a` or `b`.
 fn vertex(a: Point, b: Point, c: Point) -> Option<Real> {
     if let Some(x) = parabola_vertex(a, b, c)
         && x != b.x
@@ -733,8 +748,8 @@ fn vertex(a: Point, b: Point, c: Point) -> Option<Real> {
     (midpoint != a.x && midpoint != b.x).then_some(midpoint)
 }
 
-/// The vertex of the parabola through three points, in 13-digit arithmetic with only x
-/// rounded; `None` for a degenerate parabola (no curvature, or coinciding x).
+/// Returns the vertex of the parabola through three points, in 13-digit arithmetic with
+/// only x rounded; `None` for a degenerate parabola (no curvature, or coinciding x).
 fn parabola_vertex(a: Point, b: Point, c: Point) -> Option<Real> {
     let p = diff(wide(a.x), wide(b.x));
     let q = diff(wide(c.x), wide(b.x));
@@ -749,8 +764,8 @@ fn parabola_vertex(a: Point, b: Point, c: Point) -> Option<Real> {
     Some(stored(add13(wide(b.x), mul13(diff(p, g), HALF))))
 }
 
-/// The stored f′ of the guard at `c` that a bracketed step uses as the f of its partner
-/// when A and B lie on one side: r′ f(A) for the ratio r′ of the module docs.
+/// Returns the stored f′ of the guard at `c` that a bracketed step uses as the f of its
+/// partner when A and B lie on one side: r′ f(A) for the ratio r′ of the module docs.
 fn pulled_back_f(a: Point, b: Point, c: Real) -> Wide {
     let r = line_at(a, b, c);
     let r = if r.is_negative() && less(r.abs(), FLOOR) {
@@ -770,8 +785,10 @@ fn pulled_back_f(a: Point, b: Point, c: Real) -> Wide {
     mul13(ratio, wide(a.f)).round()
 }
 
-/// The value at `c` of the line through A and B, divided by f(A), as r = 1 + q u of the
-/// module docs. 1 when the line is flat or A and B coincide.
+/// Returns the value at `c` of the line through A and B, divided by f(A), as r = 1 + q u
+/// of the module docs.
+///
+/// The result is 1 when the line is flat or A and B coincide.
 fn line_at(a: Point, b: Point, c: Real) -> Wide {
     if a.f == b.f {
         return Wide::ONE;
@@ -786,13 +803,13 @@ fn line_at(a: Point, b: Point, c: Real) -> Wide {
     add13(Wide::ONE, mul13(q, u).round()).round()
 }
 
-/// `x` is less than `y`.
+/// Returns `true` if `x` is less than `y`.
 fn less(x: Wide, y: Wide) -> bool {
     x.at_most(y) && x != y
 }
 
-/// The estimate that replaces a single estimate in the first call: one unit in the 7th
-/// significant digit further from zero, or 1E−7 for zero (p. 192).
+/// Returns the estimate that replaces a single estimate in the first call: one unit in
+/// the 7th significant digit further from zero, or 1E−7 for zero (p. 192).
 fn moved_estimate(x: Real) -> Real {
     if x.is_zero() {
         return Real::from_scaled(false, 1, -7);

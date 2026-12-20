@@ -72,7 +72,7 @@ impl TryFrom<EntryRepr> for Entry {
 }
 
 impl Entry {
-    /// Whether a program line run with `SST` started the number.
+    /// Returns `true` if a program line run with `SST` started the number.
     pub fn started_by_program(&self) -> bool {
         self.from_program
     }
@@ -83,10 +83,12 @@ impl Entry {
     }
 
     /// Adds a digit to the mantissa, or to the exponent after EEX, where the last two
-    /// digits typed are kept. Leading zeros are kept and count towards the 10 digits, so
-    /// `0 5` reads `05` and `0 0 0 0 1 2 3 4 5 6 7` shows `0,000,123,456`; digits past
-    /// the tenth are ignored. Measured on an original HP-15C (2026-12-13, checks 69, 82,
-    /// 88 and 89 in `docs/checks-round4.md`).
+    /// digits typed are kept.
+    ///
+    /// Leading zeros are kept and count towards the 10 digits, so `0 5` reads `05` and
+    /// `0 0 0 0 1 2 3 4 5 6 7` shows `0,000,123,456`; digits past the tenth are ignored.
+    /// Measured on an original HP-15C (2026-12-13, checks 69, 82, 88 and 89 in
+    /// `docs/checks-round4.md`).
     pub fn digit(&mut self, d: Digit) {
         let d = d.get();
         if let Some(exp) = &mut self.exponent {
@@ -96,7 +98,9 @@ impl Entry {
         }
     }
 
-    /// Types the decimal point. Ignored if there is one already or after EEX.
+    /// Types the decimal point.
+    ///
+    /// Ignored if there is one already or after EEX.
     pub fn point(&mut self) {
         if self.point.is_some() || self.exponent.is_some() {
             return;
@@ -107,8 +111,10 @@ impl Entry {
         self.point = Some(self.digits.len());
     }
 
-    /// Types EEX. With no digits typed, or a zero mantissa, the mantissa becomes 1 (a
-    /// typed decimal point is dropped). Ignored if the exponent has been started already,
+    /// Types EEX, which starts the exponent.
+    ///
+    /// With no digits typed, or a zero mantissa, the mantissa becomes 1 (a typed decimal
+    /// point is dropped). Ignored if the exponent has been started already,
     /// if more than seven digits precede the decimal point (leading zeros count, which is
     /// *unverified*), or if the mantissa is nonzero and smaller than 0.000001 (Owner's
     /// Handbook, section 1, "Keying in exponents"; confirmed on an original HP-15C,
@@ -140,10 +146,11 @@ impl Entry {
         self.exponent = Some(ExponentEntry::default());
     }
 
-    /// CHS: negates the exponent if EEX was typed, otherwise the mantissa. A mantissa
-    /// of zero is not negated and no sign comes back later: `0 CHS 5` shows `05`, and
-    /// `0 CHS EEX 5` shows a positive `1       05` (measured on an original HP-15C,
-    /// 2026-12-13, checks 69 and 89 in `docs/checks-round4.md`).
+    /// Negates the exponent if EEX was typed, otherwise the mantissa (CHS).
+    ///
+    /// A mantissa of zero is not negated and no sign comes back later: `0 CHS 5` shows
+    /// `05`, and `0 CHS EEX 5` shows a positive `1       05` (measured on an original
+    /// HP-15C, 2026-12-13, checks 69 and 89 in `docs/checks-round4.md`).
     pub fn change_sign(&mut self) {
         if let Some(exp) = &mut self.exponent {
             exp.negative = !exp.negative;
@@ -156,9 +163,10 @@ impl Entry {
         self.digits.iter().all(|&d| d == 0)
     }
 
-    /// `←`: deletes the last character typed. The characters, last first, are: the
-    /// exponent digits (one per press, then the exponent itself), the decimal point if
-    /// it ends the number, then mantissa digits.
+    /// Deletes the last character typed (`←`).
+    ///
+    /// The characters, last first, are: the exponent digits (one per press, then the
+    /// exponent itself), the decimal point if it ends the number, then mantissa digits.
     ///
     /// A mantissa left at zero loses its minus sign, as the calculator has no negative
     /// zero during entry (`0 1 CHS ←` shows `0`; *unverified*).
@@ -182,13 +190,13 @@ impl Entry {
         !self.digits.is_empty()
     }
 
-    /// The number as typed so far, rounded to 10 digits.
+    /// Returns the number as typed so far, rounded to 10 digits.
     pub fn value(&self) -> Real {
         self.value_checked().value
     }
 
-    /// Like [`Entry::value`], but also reports whether the typed value overflowed and
-    /// was clamped to `9.999999999E99`.
+    /// Returns the number as [`Entry::value`] does, and reports whether the typed value
+    /// overflowed and was clamped to `9.999999999E99`.
     pub fn value_checked(&self) -> Arith {
         let magnitude = self
             .digits
@@ -206,10 +214,12 @@ impl Entry {
         Real::from_scaled_checked(self.negative, magnitude, exp10)
     }
 
-    /// The display text: sign, mantissa with comma grouping and the decimal point if one
-    /// was typed, then the exponent at the right with spaces between, so that the
-    /// mantissa digits, the spaces and the exponent characters fill the 10 digit cells
-    /// (see [`crate::display::with_exponent`]). Examples: `12,345`, `12.`, `0,005`,
+    /// Returns the display text: sign, mantissa with comma grouping and the decimal point
+    /// if one was typed, then the exponent at the right.
+    ///
+    /// The exponent has spaces before it, so that the mantissa digits, the spaces and the
+    /// exponent characters fill the 10 digit cells (see
+    /// [`crate::display::with_exponent`]). Examples: `12,345`, `12.`, `0,005`,
     /// `1.23     05`, `-1.23     -05`, `12      00`. Leading zeros are shown. The point
     /// shares a digit's cell, so leaving it out moves nothing. No point without `.`, also
     /// after EEX, and the comma grouping during entry were measured on an original HP-15C

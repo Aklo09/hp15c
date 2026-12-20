@@ -1061,7 +1061,8 @@ impl Calculator {
     ///
     /// It includes the argument keys typed so far. The real calculator does not show
     /// this, so it is an extra for front ends. An `f` or `g` prefix alone is not an
-    /// instruction and gives `None`; see [`Pending`] for what else is left out.
+    /// instruction and gives `None`; see [`Pending`] for what an `f` after an instruction
+    /// does.
     ///
     /// # Examples
     ///
@@ -1463,9 +1464,10 @@ impl Calculator {
     /// effect here.
     ///
     /// It ends the number being keyed in and changes nothing else in the calculator. The
-    /// new marks appear in every displayed number and in the keycodes of a displayed
-    /// program line (`001-42.21.11` for `LBL A`). The display of MEM, matrix descriptors,
-    /// errors and the [program text](crate#program-text) stay the same.
+    /// new marks appear in every displayed number, in the keycodes of a displayed program
+    /// line (`001-42.21.11` for `LBL A`) and in the matrix element shown while its key is
+    /// held (`A  1.1`). The display of MEM, matrix descriptors, errors and the
+    /// [program text](crate#program-text) stay the same.
     ///
     /// # Examples
     ///

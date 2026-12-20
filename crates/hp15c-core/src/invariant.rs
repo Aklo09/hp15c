@@ -16,7 +16,7 @@ thread_local! {
     static PANIC_OFF: Cell<bool> = const { Cell::new(false) };
 }
 
-/// The number of fallbacks taken on the current thread so far.
+/// Returns the number of fallbacks taken on the current thread so far.
 ///
 /// The value only grows (it saturates at `u32::MAX`). Compare two readings with
 /// `wrapping_sub` to count the fallbacks between them.
@@ -57,7 +57,7 @@ impl Drop for NoPanic {
     }
 }
 
-/// Unwraps an `Option` or `Result` that an invariant says holds a value.
+/// The unwrap for an `Option` or `Result` that an invariant says holds a value.
 ///
 /// Where the code can prove a conversion succeeds (a rounded value fits its mantissa, a
 /// text the code formatted itself parses), `.or_invariant(fallback)` replaces

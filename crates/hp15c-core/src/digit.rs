@@ -10,6 +10,8 @@ use std::fmt;
 /// that receives one never checks it again, and a saved state that holds a larger number
 /// is rejected on load. The saved form is the plain number.
 ///
+/// # Examples
+///
 /// ```
 /// use hp15c_core::Digit;
 ///
@@ -44,17 +46,28 @@ impl Digit {
     /// The digit 9.
     pub const D9: Digit = Digit(9);
 
-    /// The digit `n`, or `None` if `n` is above 9.
+    /// Returns the digit `n`, or `None` if `n` is above 9.
+    ///
+    /// [`Digit::try_from`] gives a `Result` instead.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::Digit;
+    ///
+    /// assert_eq!(Digit::new(9), Some(Digit::D9));
+    /// assert_eq!(Digit::new(10), None);
+    /// ```
     pub const fn new(n: u8) -> Option<Digit> {
         if n <= 9 { Some(Digit(n)) } else { None }
     }
 
-    /// The digit `n`, or 9 if `n` is above 9.
+    /// Returns the digit `n`, or 9 if `n` is above 9.
     pub(crate) const fn saturating(n: u8) -> Digit {
         if n <= 9 { Digit(n) } else { Digit(9) }
     }
 
-    /// The value, 0 to 9.
+    /// Returns the value, 0 to 9.
     pub const fn get(self) -> u8 {
         self.0
     }
@@ -76,8 +89,22 @@ impl From<Digit> for i8 {
 impl TryFrom<u8> for Digit {
     type Error = OutOfRange;
 
-    /// The digit `v`, or [`OutOfRange`] if `v` is above 9. [`Digit::new`] gives an
-    /// `Option` instead.
+    /// Converts `v` to a digit.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OutOfRange`] if `v` is above 9. [`Digit::new`] gives an `Option`
+    /// instead.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Digit, OutOfRange};
+    ///
+    /// assert_eq!(Digit::try_from(7)?, Digit::D7);
+    /// assert!(Digit::try_from(12).is_err());
+    /// # Ok::<(), OutOfRange>(())
+    /// ```
     fn try_from(v: u8) -> Result<Digit, OutOfRange> {
         Digit::new(v).ok_or(OutOfRange::new("digit", v))
     }

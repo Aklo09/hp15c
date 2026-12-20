@@ -6,9 +6,23 @@ use crate::matrix::Value;
 use crate::number::Real;
 use std::fmt;
 
-/// One of the five real stack registers, for [`Calculator::stack`].
+/// One of the five real stack registers: X, Y, Z, T and LASTx.
 ///
-/// [`Calculator::stack`]: crate::Calculator::stack
+/// [`Calculator::stack`](crate::Calculator::stack) reads one. Its `Display` text is the
+/// name the calculator uses: `X`, `Y`, `Z`, `T` or `LASTx`.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{Calculator, StackRegister, Value};
+///
+/// let mut calc = Calculator::new();
+/// calc.press_keys("1 ENTER 2 ENTER 3")?;
+/// assert_eq!(calc.stack(StackRegister::X), Value::Number(3_u8.into()));
+/// assert_eq!(calc.stack(StackRegister::Y), Value::Number(2_u8.into()));
+/// assert_eq!(StackRegister::LastX.to_string(), "LASTx");
+/// # Ok::<(), hp15c_core::ParseKeyError>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StackRegister {
     /// Register X, the displayed one.
@@ -19,7 +33,10 @@ pub enum StackRegister {
     Z,
     /// Register T, the top of the stack.
     T,
-    /// The LASTx register, which holds X from before the last operation.
+    /// The LASTx register, which holds X from before the last function that saves it,
+    /// such as `+` or `√x`.
+    ///
+    /// ENTER, STO, RCL and the stack keys leave it alone.
     LastX,
 }
 
@@ -50,7 +67,7 @@ struct Registers<T> {
 }
 
 impl<T: Copy> Registers<T> {
-    /// Every register set to `value`.
+    /// Creates registers that all hold `value`.
     fn filled(value: T) -> Self {
         Registers {
             x: value,
@@ -61,7 +78,7 @@ impl<T: Copy> Registers<T> {
         }
     }
 
-    /// The register `register`.
+    /// Returns the register `register`.
     fn get(&self, register: StackRegister) -> T {
         match register {
             StackRegister::X => self.x,
@@ -123,14 +140,14 @@ impl<T: Copy> Registers<T> {
 }
 
 impl Default for Registers<Value> {
-    /// Every register the number zero.
+    /// Creates registers that all hold the number zero.
     fn default() -> Self {
         Registers::filled(Value::Number(Real::ZERO))
     }
 }
 
 impl Default for Registers<Real> {
-    /// Every register zero.
+    /// Creates registers that all hold zero.
     fn default() -> Self {
         Registers::filled(Real::ZERO)
     }
@@ -139,11 +156,24 @@ impl Default for Registers<Real> {
 /// The imaginary parts of the stack in complex mode: imaginary X, Y, Z and T and
 /// imaginary LASTx.
 ///
-/// It exists exactly while complex mode is on and moves together with the real stack:
-/// every operation of the real stack that lifts, drops, rolls or exchanges the real registers does
-/// the same here. The registers are read through [`Calculator::imaginary_stack`].
+/// [`Calculator::imaginary_stack`](crate::Calculator::imaginary_stack) returns it. It
+/// exists exactly while complex mode is on, and it moves together with the real stack:
+/// every operation that lifts, drops, rolls or exchanges the real registers does the same
+/// here. Its registers hold numbers only, never matrix descriptors.
 ///
-/// [`Calculator::imaginary_stack`]: crate::Calculator::imaginary_stack
+/// # Examples
+///
+/// ```
+/// use hp15c_core::Calculator;
+///
+/// let mut calc = Calculator::new();
+/// // f I turns complex mode on and makes 2 + 3i from Y = 2 and X = 3.
+/// calc.press_keys("2 ENTER 3 f TAN")?;
+/// let imaginary = calc.imaginary_stack().ok_or("complex mode is off")?;
+/// assert_eq!(imaginary.x(), 3_u8.into());
+/// assert_eq!(imaginary.y(), 0_u8.into());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ImaginaryStack {
@@ -154,27 +184,27 @@ pub struct ImaginaryStack {
 }
 
 impl ImaginaryStack {
-    /// Imaginary X.
+    /// Returns imaginary X.
     pub fn x(&self) -> Real {
         self.regs.x
     }
 
-    /// Imaginary Y.
+    /// Returns imaginary Y.
     pub fn y(&self) -> Real {
         self.regs.y
     }
 
-    /// Imaginary Z.
+    /// Returns imaginary Z.
     pub fn z(&self) -> Real {
         self.regs.z
     }
 
-    /// Imaginary T.
+    /// Returns imaginary T.
     pub fn t(&self) -> Real {
         self.regs.t
     }
 
-    /// Imaginary LASTx.
+    /// Returns imaginary LASTx.
     pub fn last_x(&self) -> Real {
         self.regs.last_x
     }
@@ -205,7 +235,8 @@ pub(crate) struct Stack {
 }
 
 impl Default for Stack {
-    /// Every register the number zero, stack lift enabled, no imaginary stack.
+    /// Creates a stack with every register the number zero, stack lift enabled and no
+    /// imaginary stack.
     fn default() -> Self {
         Stack {
             regs: Registers::default(),
@@ -216,55 +247,55 @@ impl Default for Stack {
 }
 
 impl Stack {
-    /// Register X as a number, or zero if it holds a matrix descriptor.
+    /// Returns register X as a number, or zero if it holds a matrix descriptor.
     pub fn x(&self) -> Real {
         self.regs.x.number_or_zero()
     }
 
-    /// Register Y as a number, or zero if it holds a matrix descriptor.
+    /// Returns register Y as a number, or zero if it holds a matrix descriptor.
     pub fn y(&self) -> Real {
         self.regs.y.number_or_zero()
     }
 
-    /// Register Z as a number, or zero if it holds a matrix descriptor.
+    /// Returns register Z as a number, or zero if it holds a matrix descriptor.
     #[cfg(test)]
     pub fn z(&self) -> Real {
         self.regs.z.number_or_zero()
     }
 
-    /// Register T as a number, or zero if it holds a matrix descriptor.
+    /// Returns register T as a number, or zero if it holds a matrix descriptor.
     #[cfg(test)]
     pub fn t(&self) -> Real {
         self.regs.t.number_or_zero()
     }
 
-    /// The LASTx register as a number, or zero if it holds a matrix descriptor.
+    /// Returns the LASTx register as a number, or zero if it holds a matrix descriptor.
     #[cfg(test)]
     pub fn last_x(&self) -> Real {
         self.regs.last_x.number_or_zero()
     }
 
-    /// A register, a number or a matrix descriptor.
+    /// Returns a register, which holds a number or a matrix descriptor.
     pub fn value(&self, register: StackRegister) -> Value {
         self.regs.get(register)
     }
 
-    /// Register X, a number or a matrix descriptor.
+    /// Returns register X, which holds a number or a matrix descriptor.
     pub fn x_value(&self) -> Value {
         self.regs.x
     }
 
-    /// Register Y, a number or a matrix descriptor.
+    /// Returns register Y, which holds a number or a matrix descriptor.
     pub fn y_value(&self) -> Value {
         self.regs.y
     }
 
-    /// Register Z, a number or a matrix descriptor.
+    /// Returns register Z, which holds a number or a matrix descriptor.
     pub fn z_value(&self) -> Value {
         self.regs.z
     }
 
-    /// Register X for a function that needs a number.
+    /// Returns register X for a function that needs a number.
     ///
     /// # Errors
     ///
@@ -273,7 +304,7 @@ impl Stack {
         self.regs.x.number()
     }
 
-    /// Register Y for a function that needs a number.
+    /// Returns register Y for a function that needs a number.
     ///
     /// # Errors
     ///
@@ -282,18 +313,20 @@ impl Stack {
         self.regs.y.number()
     }
 
-    /// Whether stack lift is enabled.
+    /// Returns `true` if stack lift is enabled.
     pub fn lift_enabled(&self) -> bool {
         self.lift
     }
 
-    /// The imaginary stack, or `None` outside complex mode.
+    /// Returns the imaginary stack, or `None` outside complex mode.
     pub fn imaginary(&self) -> Option<&ImaginaryStack> {
         self.imag.as_ref()
     }
 
     /// Puts a new number in X: lifts the stack first if lift is enabled, otherwise
-    /// overwrites X. Enables lift afterwards. Used for keying in and for RCL.
+    /// overwrites X.
+    ///
+    /// Enables lift afterwards. Used for keying in and for RCL.
     ///
     /// The imaginary stack lifts with the real one. After the lift, imaginary X becomes
     /// zero unless the previous operation was `←` or CLx (see [`Stack::set_clear_imaginary`]).
@@ -301,7 +334,7 @@ impl Stack {
         self.push_value(Value::Number(value));
     }
 
-    /// Like [`Stack::push`], for a number or a matrix descriptor.
+    /// Does what [`Stack::push`] does, for a number or a matrix descriptor.
     pub fn push_value(&mut self, value: Value) {
         if self.lift {
             self.regs.lift();
@@ -329,19 +362,21 @@ impl Stack {
     }
 
     /// Records whether the next new number must zero imaginary X: true after an operation
-    /// other than `←`, CLx or a neutral one, false after `←` and CLx. Does nothing outside
-    /// complex mode.
+    /// other than `←`, CLx or a neutral one, false after `←` and CLx.
+    ///
+    /// Does nothing outside complex mode.
     pub(crate) fn set_clear_imaginary(&mut self, clear: bool) {
         if let Some(i) = &mut self.imag {
             i.clear_on_entry = clear;
         }
     }
 
-    /// `I` (`f I`): the new X is (real Y, real X). Imaginary X takes the old real X and
-    /// real X takes the old real Y. Both stacks drop (Z→Y, T→Z, T kept). LASTx and imaginary
-    /// LASTx are unchanged (measured on an original HP-15C, issue 12). Does nothing
-    /// outside complex mode. The caller has checked that
-    /// X is a number.
+    /// `I` (`f I`): the new X is (real Y, real X).
+    ///
+    /// Imaginary X takes the old real X and real X takes the old real Y. Both stacks drop
+    /// (Z→Y, T→Z, T kept). LASTx and imaginary LASTx are unchanged (measured on an
+    /// original HP-15C, issue 12). Does nothing outside complex mode. The caller has
+    /// checked that X is a number.
     pub(crate) fn combine_xy(&mut self) {
         let Some(i) = &mut self.imag else { return };
         let re = self.regs.x.number_or_zero();
@@ -350,8 +385,9 @@ impl Stack {
         i.regs.x = re;
     }
 
-    /// `Re⇄Im`: exchanges real X and imaginary X. Does nothing outside complex mode. The
-    /// caller has checked that X is a number.
+    /// `Re⇄Im`: exchanges real X and imaginary X.
+    ///
+    /// Does nothing outside complex mode. The caller has checked that X is a number.
     pub(crate) fn swap_real_imaginary(&mut self) {
         if let Some(i) = &mut self.imag {
             let re = self.regs.x.number_or_zero();
@@ -373,8 +409,9 @@ impl Stack {
 
     /// Sets the real X, Y, Z and T to `x` and, in complex mode, the imaginary X, Y, Z and
     /// T to zero, as SOLVE and ∫ do before each run of the user's function: x is a real
-    /// sample (Owner's Handbook p. 181; Advanced Functions Handbook p. 63). Both LASTx
-    /// registers and the lift flag are unchanged.
+    /// sample (Owner's Handbook p. 181; Advanced Functions Handbook p. 63).
+    ///
+    /// Both LASTx registers and the lift flag are unchanged.
     pub(crate) fn fill_real(&mut self, x: Real) {
         self.regs.fill_xyzt(Value::Number(x));
         if let Some(i) = &mut self.imag {
@@ -382,14 +419,17 @@ impl Stack {
         }
     }
 
-    /// Sets the real LASTx, as ∫ does with its current approximation (Owner's Handbook
-    /// p. 257). The imaginary LASTx is unchanged.
+    /// Sets the real LASTx, as ∫ does with its current approximation (Owner's
+    /// Handbook p. 257).
+    ///
+    /// The imaginary LASTx is unchanged.
     pub(crate) fn set_real_last_x(&mut self, x: Real) {
         self.regs.last_x = Value::Number(x);
     }
 
-    /// Sets the real X, Y, Z and T, as SOLVE and ∫ do when they finish. LASTx, the
-    /// imaginary stack and the lift flag are unchanged.
+    /// Sets the real X, Y, Z and T, as SOLVE and ∫ do when they finish.
+    ///
+    /// LASTx, the imaginary stack and the lift flag are unchanged.
     pub(crate) fn set_real_stack(&mut self, x: Real, y: Real, z: Real, t: Value) {
         self.regs.x = Value::Number(x);
         self.regs.y = Value::Number(y);
@@ -415,9 +455,10 @@ impl Stack {
         self.binary_result_value(Value::Number(result));
     }
 
-    /// Like [`Stack::binary_result`], for a number or a matrix descriptor. A matrix
-    /// operation that stores its result in the result matrix puts the descriptor here
-    /// (Owner's Handbook p. 174).
+    /// Does what [`Stack::binary_result`] does, for a number or a matrix descriptor.
+    ///
+    /// A matrix operation that stores its result in the result matrix puts the descriptor
+    /// here (Owner's Handbook p. 174).
     pub fn binary_result_value(&mut self, result: Value) {
         self.regs.save_last_x();
         self.regs.drop_down();
@@ -435,9 +476,10 @@ impl Stack {
         self.unary_result_value(Value::Number(result));
     }
 
-    /// Like [`Stack::unary_result`], for a number or a matrix descriptor. LASTx takes the
-    /// old X even when that is a descriptor, as after the determinant or the inverse of a
-    /// matrix (Owner's Handbook p. 175).
+    /// Does what [`Stack::unary_result`] does, for a number or a matrix descriptor.
+    ///
+    /// LASTx takes the old X even when that is a descriptor, as after the determinant or
+    /// the inverse of a matrix (Owner's Handbook p. 175).
     pub fn unary_result_value(&mut self, result: Value) {
         self.regs.save_last_x();
         self.regs.x = result;
@@ -457,8 +499,10 @@ impl Stack {
     }
 
     /// Finishes a one-number complex function: LASTx and imaginary LASTx take the old X,
-    /// X and imaginary X take `re` and `im`. Outside complex mode `im` is ignored and this
-    /// is [`Stack::unary_result`]. Used by →P and →R in complex mode too.
+    /// X and imaginary X take `re` and `im`.
+    ///
+    /// Outside complex mode `im` is ignored and this is [`Stack::unary_result`]. Used by
+    /// →P and →R in complex mode too.
     pub fn complex_unary_result(&mut self, re: Real, im: Real) {
         self.unary_result(re);
         if let Some(i) = &mut self.imag {
@@ -467,9 +511,12 @@ impl Stack {
     }
 
     /// Finishes an operation with two results: LASTx takes the old X, X takes `x` and Y
-    /// takes `y`. Z and T are unchanged. Used by →P and →R outside complex mode, where they
-    /// use X and Y; in complex mode they use [`Stack::complex_unary_result`]. The imaginary
-    /// registers are left as they are, apart from imaginary LASTx taking the old imaginary X.
+    /// takes `y`.
+    ///
+    /// Z and T are unchanged. Used by →P and →R outside complex mode, where they use X
+    /// and Y; in complex mode they use [`Stack::complex_unary_result`]. The imaginary
+    /// registers are left as they are, apart from imaginary LASTx taking the old
+    /// imaginary X.
     pub fn pair_result(&mut self, x: Real, y: Real) {
         self.regs.save_last_x();
         self.regs.x = Value::Number(x);
@@ -480,8 +527,10 @@ impl Stack {
     }
 
     /// Finishes ŷ,r: LASTx takes the old X, the stack lifts once, X takes `yhat` and Y
-    /// takes `r`. In complex mode the imaginary stack lifts once too and imaginary X and Y
-    /// become zero, because both results are new real numbers.
+    /// takes `r`.
+    ///
+    /// In complex mode the imaginary stack lifts once too and imaginary X and Y become
+    /// zero, because both results are new real numbers.
     pub fn estimate_result(&mut self, yhat: Real, r: Real) {
         self.regs.save_last_x();
         self.regs.lift();
@@ -495,9 +544,10 @@ impl Stack {
         }
     }
 
-    /// Finishes Σ+ and Σ−: LASTx takes the old X, X takes `n`, Y is unchanged. In complex
-    /// mode imaginary LASTx takes the old imaginary X and the imaginary registers are left
-    /// as they are.
+    /// Finishes Σ+ and Σ−: LASTx takes the old X, X takes `n`, Y is unchanged.
+    ///
+    /// In complex mode imaginary LASTx takes the old imaginary X and the imaginary
+    /// registers are left as they are.
     pub fn sigma_result(&mut self, n: Real) {
         self.regs.save_last_x();
         self.regs.x = Value::Number(n);
@@ -506,16 +556,18 @@ impl Stack {
         }
     }
 
-    /// Sets X, Y, Z and T to zero. LASTx and, in complex mode, the imaginary stack are
-    /// unchanged (CLEAR Σ; check 51 in `docs/checks-round3.md`, measured on an original
-    /// HP-15C, 2026-12-12).
+    /// Sets X, Y, Z and T to zero.
+    ///
+    /// LASTx and, in complex mode, the imaginary stack are unchanged (CLEAR Σ; check 51
+    /// in `docs/checks-round3.md`, measured on an original HP-15C, 2026-12-12).
     pub fn clear_stack(&mut self) {
         self.regs.fill_xyzt(Value::Number(Real::ZERO));
     }
 
     /// Finishes `STO g A` to `E`, which used Z, Y and X as value, row and column: the
-    /// stack drops twice, so X takes Z and Y and Z take T. LASTx is unchanged. In complex
-    /// mode the imaginary stack drops with it.
+    /// stack drops twice, so X takes Z and Y and Z take T. LASTx is unchanged.
+    ///
+    /// In complex mode the imaginary stack drops with it.
     pub(crate) fn drop_two(&mut self) {
         self.regs.drop_two();
         if let Some(i) = &mut self.imag {
@@ -525,8 +577,10 @@ impl Stack {
 
     /// Finishes `RCL g A` to `E`, which used Y and X as row and column: X takes `value`,
     /// Y takes Z, Z takes T and T keeps its value, the way a two-number function drops
-    /// the stack, but LASTx is unchanged. In complex mode the imaginary stack drops too
-    /// and imaginary X becomes zero. Stack lift is not consulted.
+    /// the stack, but LASTx is unchanged.
+    ///
+    /// In complex mode the imaginary stack drops too and imaginary X becomes zero. Stack
+    /// lift is not consulted.
     pub(crate) fn replace_pair(&mut self, value: Value) {
         self.regs.drop_down();
         self.regs.x = value;
@@ -536,7 +590,9 @@ impl Stack {
         }
     }
 
-    /// `x⇄y`. In complex mode both stacks exchange.
+    /// `x⇄y`.
+    ///
+    /// In complex mode both stacks exchange.
     pub fn swap_xy(&mut self) {
         self.regs.swap_xy();
         if let Some(i) = &mut self.imag {
@@ -544,7 +600,9 @@ impl Stack {
         }
     }
 
-    /// `R↓`: X←Y, Y←Z, Z←T, T←X. In complex mode both stacks roll.
+    /// `R↓`: X←Y, Y←Z, Z←T, T←X.
+    ///
+    /// In complex mode both stacks roll.
     pub fn roll_down(&mut self) {
         self.regs.roll_down();
         if let Some(i) = &mut self.imag {
@@ -552,7 +610,9 @@ impl Stack {
         }
     }
 
-    /// `R↑`: T←Z, Z←Y, Y←X, X←T. In complex mode both stacks roll.
+    /// `R↑`: T←Z, Z←Y, Y←X, X←T.
+    ///
+    /// In complex mode both stacks roll.
     pub fn roll_up(&mut self) {
         self.regs.roll_up();
         if let Some(i) = &mut self.imag {
@@ -560,13 +620,17 @@ impl Stack {
         }
     }
 
-    /// CLx: sets real X to the number zero. LASTx and imaginary X are unchanged.
+    /// CLx: sets real X to the number zero.
+    ///
+    /// LASTx and imaginary X are unchanged.
     pub fn clear_x(&mut self) {
         self.regs.x = Value::Number(Real::ZERO);
     }
 
-    /// LSTx: recalls LASTx into X as a new number (see [`Stack::push`]). In complex mode
-    /// the imaginary stack lifts with the real one and imaginary X takes imaginary LASTx.
+    /// LSTx: recalls LASTx into X as a new number (see [`Stack::push`]).
+    ///
+    /// In complex mode the imaginary stack lifts with the real one and imaginary X takes
+    /// imaginary LASTx.
     pub fn recall_last_x(&mut self) {
         let v = self.regs.last_x;
         self.push_value(v);
@@ -575,8 +639,10 @@ impl Stack {
         }
     }
 
-    /// Sets the stack-lift flag. The other methods, except [`Stack::push`], leave the flag
-    /// alone; the caller sets it after each instruction.
+    /// Sets the stack-lift flag.
+    ///
+    /// The other methods, except [`Stack::push`], leave the flag alone; the caller sets
+    /// it after each instruction.
     pub fn set_lift(&mut self, enabled: bool) {
         self.lift = enabled;
     }

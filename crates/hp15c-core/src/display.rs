@@ -7,19 +7,50 @@ use crate::matrix::MatrixName;
 use crate::number::Real;
 use crate::op::{FormatKind, Op};
 
-/// The number format selected by FIX, SCI or ENG, with the digit count `n` (0 to 9).
+/// The number format that FIX, SCI or ENG selects, with its digit count.
+///
+/// The calculator holds one `Notation`, which
+/// [`Calculator::display`](crate::Calculator::display) and
+/// [`Calculator::format`](crate::Calculator::format) apply to numbers. The default is
+/// `FIX 4`. Read it with [`Calculator::notation`](crate::Calculator::notation).
+///
+/// The display has 10 digit cells, so a format shows fewer digits than `digits` asks for
+/// when they do not fit: FIX gives up decimals to make room for the integer part, and the
+/// exponent of SCI and ENG leaves room for at most 7 mantissa digits. A FIX number that
+/// does not fit, or that would round to zero, is shown in scientific form instead.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{Calculator, Digit, Notation};
+///
+/// let mut calc = Calculator::new();
+/// assert_eq!(calc.notation(), Notation::fix(Digit::D4));
+///
+/// // ENG 2 shows 3 significant digits and an exponent that is a multiple of 3.
+/// calc.press_keys("1 2 3 4 5 6 ENTER f 9 2")?;
+/// assert_eq!(calc.notation(), Notation::eng(Digit::D2));
+/// assert_eq!(calc.display().text, "123.     03");
+///
+/// // SCI 9 asks for 9 decimals, but only 6 fit beside the exponent.
+/// calc.press_keys("f 8 9")?;
+/// assert_eq!(calc.display().text, "1.234560 05");
+/// # Ok::<(), hp15c_core::ParseKeyError>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Notation {
-    /// Fixed point (`n` decimals), scientific (one integer digit, `n` decimals, exponent)
-    /// or engineering (exponent a multiple of 3, `n + 1` significant digits).
+    /// The kind of format: FIX, SCI or ENG.
     pub kind: FormatKind,
     /// The digit count `n`.
+    ///
+    /// FIX shows `n` decimals, SCI shows one integer digit and `n` decimals, and ENG
+    /// shows `n + 1` significant digits with one to three integer digits.
     pub digits: Digit,
 }
 
 impl Notation {
-    /// `FIX n`: fixed point with `digits` decimals.
+    /// Returns `FIX n`: fixed point with `digits` decimals.
     pub const fn fix(digits: Digit) -> Notation {
         Notation {
             kind: FormatKind::Fix,
@@ -27,7 +58,7 @@ impl Notation {
         }
     }
 
-    /// `SCI n`: scientific with `digits` decimals.
+    /// Returns `SCI n`: scientific form with one integer digit and `digits` decimals.
     pub const fn sci(digits: Digit) -> Notation {
         Notation {
             kind: FormatKind::Sci,
@@ -35,7 +66,7 @@ impl Notation {
         }
     }
 
-    /// `ENG n`: engineering with `digits + 1` significant digits.
+    /// Returns `ENG n`: engineering form with `digits + 1` significant digits.
     pub const fn eng(digits: Digit) -> Notation {
         Notation {
             kind: FormatKind::Eng,
@@ -45,22 +76,45 @@ impl Notation {
 }
 
 impl Default for Notation {
-    /// `FIX 4`.
+    /// Returns `FIX 4`.
     fn default() -> Self {
         Notation::fix(Digit::D4)
     }
 }
 
-/// The character that marks the radix (the boundary between the integer and fractional
-/// digits) in displayed numbers; the group separator is the other one of `.` and `,`
-/// (Owner's Handbook p. 61).
+// The swap of the keycodes of `LBL A` and `LBL .2` in program mode was measured on an
+// original HP-15C, 2026-12-09.
+/// The character that marks the radix, the boundary between the integer and fractional
+/// digits.
 ///
-/// This affects displayed numbers and the keycodes of a program line in program mode,
-/// where every `.` and `,` swaps: `LBL A` shows `001-42.21.11` instead of `001-42,21,11`
-/// and `LBL .2` shows `001-42.21. ,2` instead of `001-42,21, .2` (both measured on an
-/// original HP-15C, 2026-12-09). The MEM display, matrix descriptors and error messages
-/// are the same in both conventions, and so are the files of the
+/// The group separator is the other one of `.` and `,`. Switching on the calculator with
+/// `.` held swaps them (Owner's Handbook p. 61);
+/// [`Calculator::swap_digit_separators`](crate::Calculator::swap_digit_separators) does
+/// the same.
+///
+/// The mark applies to displayed numbers and to the keycodes of a program line in program
+/// mode, where every `.` and `,` swaps: `LBL A` shows `001-42.21.11` instead of
+/// `001-42,21,11`, and `LBL .2` shows `001-42.21. ,2` instead of `001-42,21, .2`. The
+/// same holds for the program line that a held `SST` shows in Run mode (`001-42.21.11`),
+/// and for a held matrix element (`A  1.1`). The MEM display, matrix descriptors and
+/// error messages are the same in both conventions, and so are the files of the
 /// [program text](crate#program-text).
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{Calculator, RadixMark};
+///
+/// let mut calc = Calculator::new();
+/// assert_eq!(calc.radix_mark(), RadixMark::Point);
+/// calc.press_keys("1 2 3 4 5 . 6 7 ENTER")?;
+/// assert_eq!(calc.display().text, "12,345.6700");
+///
+/// calc.swap_digit_separators();
+/// assert_eq!(calc.radix_mark(), RadixMark::Comma);
+/// assert_eq!(calc.display().text, "12.345,6700");
+/// # Ok::<(), hp15c_core::ParseKeyError>(())
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum RadixMark {
@@ -74,7 +128,7 @@ pub enum RadixMark {
 }
 
 impl RadixMark {
-    /// The other convention.
+    /// Returns the other convention.
     pub(crate) fn swapped(self) -> RadixMark {
         match self {
             RadixMark::Point => RadixMark::Comma,
@@ -82,8 +136,9 @@ impl RadixMark {
         }
     }
 
-    /// `number`, formatted with the power-up convention, in this convention: `.` and `,`
-    /// trade places for [`RadixMark::Comma`].
+    /// Converts `number`, formatted with the power-up convention, to this convention.
+    ///
+    /// `.` and `,` trade places for [`RadixMark::Comma`].
     pub(crate) fn apply(self, number: String) -> String {
         match self {
             RadixMark::Point => number,
@@ -99,13 +154,14 @@ impl RadixMark {
     }
 }
 
-/// The signed digit count n that the uncertainty of ∫ uses, from
-/// [`crate::math::integrate::MIN_DIGITS`] (−6) to [`crate::math::integrate::MAX_DIGITS`]
-/// (9).
+/// The signed digit count `n` that the uncertainty of ∫ uses, from
+/// [`MIN_DIGITS`](crate::math::integrate::MIN_DIGITS) (−6) to
+/// [`MAX_DIGITS`](crate::math::integrate::MAX_DIGITS) (9).
 ///
-/// FIX, SCI and ENG with a digit n set it to n. With `I` they set it to the integer part of
-/// I limited to that range, while [`Notation`] keeps only 0 to 9 of it for the display, so
-/// `FIX I` with I = −3 shows like FIX 0 but counts as −3 (Owner's Handbook p. 247).
+/// FIX, SCI and ENG with a digit n set it to n. With `I` they set it to the integer part
+/// of I limited to that range, while [`Notation`] keeps only 0 to 9 of it for the
+/// display, so `FIX I` with I = −3 shows like FIX 0 but counts as −3 (Owner's Handbook p.
+/// 247).
 ///
 /// With the `serde` feature, deserializing fails for a count outside the range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,65 +190,118 @@ impl Default for DigitCount {
 }
 
 impl DigitCount {
-    /// The count, limited to the supported range.
+    /// Returns the count `n`, limited to the supported range.
     pub(crate) fn new(n: i8) -> DigitCount {
         DigitCount(n.clamp(MIN_DIGITS, MAX_DIGITS))
     }
 
-    /// The count n.
+    /// Returns the count `n`.
     pub(crate) fn get(self) -> i8 {
         self.0
     }
 
-    /// Whether the count is consistent with the digits that `notation` shows: the same,
-    /// or below 0 when the display shows 0.
+    /// Returns `true` if the count is consistent with the digits that `notation` shows:
+    /// the same, or below 0 when the display shows 0.
     #[cfg(feature = "serde")]
     pub(crate) fn matches(self, notation: Notation) -> bool {
         self.0.max(0) == i8::from(notation.digits)
     }
 }
 
-/// The annunciators below the display digits.
+/// The annunciators below the display digits, each lit or not.
 ///
-/// `user`, `f`, `g`, `rad`, `grad`, `complex` and `prgm` are driven; `star` stays `false`.
+/// None is lit while the display shows `null`.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::Calculator;
+///
+/// let mut calc = Calculator::new();
+/// assert!(!calc.display().annunciators.f);
+/// calc.press_keys("f")?;
+/// assert!(calc.display().annunciators.f);
+///
+/// // `g R/S` turns program mode on.
+/// calc.press_keys("g R/S")?;
+/// assert!(calc.display().annunciators.prgm);
+/// # Ok::<(), hp15c_core::ParseKeyError>(())
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Annunciators {
-    /// USER mode.
+    /// `true` while USER mode is on.
     pub user: bool,
-    /// The `f` prefix is pending.
+    /// `true` while the `f` prefix is active, or an instruction waiting for its argument
+    /// was followed by `f`.
     pub f: bool,
-    /// The `g` prefix is pending.
+    /// `true` while the `g` prefix is active.
     pub g: bool,
-    /// Angle mode is radians.
+    /// `true` while the angle mode is radians.
     pub rad: bool,
-    /// Angle mode is grads.
+    /// `true` while the angle mode is grads.
     pub grad: bool,
-    /// Complex mode is on (flag 8 is set).
+    /// `true` while complex mode is on, which is flag 8.
     pub complex: bool,
-    /// Program mode.
+    /// `true` while program mode is on.
     pub prgm: bool,
-    /// Low battery star.
+    /// The low-battery star. This crate never lights it, so it is always `false`.
     pub star: bool,
 }
 
-/// A snapshot of the display.
+/// A snapshot of the display: the text, whether it blinks, and the annunciators.
+///
+/// [`Calculator::display`](crate::Calculator::display) returns it. The text is not always
+/// a number: it can be an error, a program line, a temporary display such as that of MEM,
+/// or `running`.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::Calculator;
+///
+/// let mut calc = Calculator::new();
+/// calc.press_keys("1 EEX 9 9 ENTER 1 0 *")?;
+/// let display = calc.display();
+/// // 1E99 × 10 overflows to 9.999999999E99 and sets flag 9.
+/// assert_eq!(display.text, "9.999999 99");
+/// assert!(display.blinking);
+/// # Ok::<(), hp15c_core::ParseKeyError>(())
+/// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Display {
-    /// The digits as shown, for example `-1,234.5678`, `1.2346   05` or ` Error  0`.
+    /// The characters as shown, for example `-1,234.5678`, `1.2346   05` or ` Error  0`.
+    ///
+    /// [`Display::cells`] splits it into the cells of the LCD.
     pub text: String,
-    /// `true` while the overflow flag (flag 9) is set; the display flashes.
+    /// `true` while the overflow flag (flag 9) is set, which makes the display flash.
     pub blinking: bool,
     /// The annunciators.
     pub annunciators: Annunciators,
 }
 
 /// One character cell of the LCD: a character and the radix mark drawn at its lower
-/// right, if any. See [`Display::cells`].
+/// right, if any.
+///
+/// [`Display::cells`] returns the cells of a display.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{Calculator, DisplayCell};
+///
+/// let mut calc = Calculator::new();
+/// calc.press_keys("1 . 5")?;
+/// let cells = calc.display().cells();
+/// // The point is drawn in the cell of the `1`, not in a cell of its own.
+/// assert_eq!(cells[1], DisplayCell { ch: '1', mark: Some('.') });
+/// assert_eq!(cells[2], DisplayCell { ch: '5', mark: None });
+/// # Ok::<(), hp15c_core::ParseKeyError>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DisplayCell {
-    /// The character in the cell; a space for a blank cell.
+    /// The character in the cell, or a space for a blank cell.
     pub ch: char,
-    /// The `.` or `,` drawn at the lower right of this cell.
+    /// The `.` or `,` drawn at the lower right of this cell, or `None` if there is none.
     pub mark: Option<char>,
 }
 
@@ -205,11 +314,13 @@ impl DisplayCell {
 }
 
 impl Display {
-    /// Number of character cells the LCD has: a sign cell and ten digit cells.
+    /// The number of character cells the LCD has: a sign cell and ten digit cells.
     pub const CELLS: usize = 11;
 
-    /// The LCD cells to draw for [`Display::text`]: the sign cell, then the ten digit
-    /// cells, with blank cells on the right to make [`Display::CELLS`].
+    /// Returns the LCD cells to draw for [`Display::text`].
+    ///
+    /// The result is the sign cell, then the ten digit cells, with blank cells on the
+    /// right to make [`Display::CELLS`].
     ///
     /// Every character of the text other than `.` and `,` is one cell. A `.` or `,`
     /// belongs to the cell before it, which may be a blank, as in `001-  44 .3`. A mark
@@ -227,19 +338,20 @@ impl Display {
     /// use hp15c_core::{Calculator, DisplayCell};
     ///
     /// let mut calc = Calculator::new();
-    /// calc.press_keys("1 2 CHS").unwrap();
+    /// calc.press_keys("1 2 CHS")?;
     /// let cells = calc.display().cells();
     /// assert_eq!(cells[0], DisplayCell { ch: '-', mark: None });
     /// assert_eq!(cells[1], DisplayCell { ch: '1', mark: None });
     /// assert_eq!(cells[2], DisplayCell { ch: '2', mark: None });
     /// assert_eq!(cells[10], DisplayCell { ch: ' ', mark: None });
+    /// # Ok::<(), hp15c_core::ParseKeyError>(())
     /// ```
     pub fn cells(&self) -> [DisplayCell; Display::CELLS] {
         let all = self.all_cells();
         std::array::from_fn(|i| all.get(i).copied().unwrap_or(DisplayCell::BLANK))
     }
 
-    /// All the cells of the text, with the sign cell in front, even past
+    /// Returns all the cells of the text, with the sign cell in front, even past
     /// [`Display::CELLS`].
     fn all_cells(&self) -> Vec<DisplayCell> {
         let mut out = Vec::new();
@@ -267,7 +379,8 @@ impl Display {
     }
 }
 
-/// Inserts a comma (the power-up group separator) every three digits of an unsigned integer string.
+/// Inserts a comma, the power-up group separator, every three digits of an unsigned
+/// integer string.
 pub(crate) fn group_thousands(int_digits: &str) -> String {
     let len = int_digits.chars().count();
     let mut out = String::with_capacity(len + len / 3);
@@ -281,7 +394,9 @@ pub(crate) fn group_thousands(int_digits: &str) -> String {
 }
 
 /// Formats `x` for the display in the given notation, with a point as the radix mark and
-/// commas between groups. Rounds for display only; [`Calculator::display`](crate::Calculator::display)
+/// commas between groups.
+///
+/// It rounds for display only. [`Calculator::display`](crate::Calculator::display)
 /// applies the [`RadixMark`] setting.
 ///
 /// When rounding would carry past 9.999999999E99 the display does not round: it shows
@@ -307,21 +422,22 @@ fn exponent_text(e: i32) -> String {
     format!("{}{:02}", if e < 0 { "-" } else { "" }, e.unsigned_abs())
 }
 
-/// The mantissa at the left and the exponent at the right, with spaces between them.
+// The layout of the exponent was measured on an original HP-15C (2026-12-09).
+/// Joins the mantissa at the left and the exponent at the right, with spaces between
+/// them.
 ///
 /// The display has 10 digit cells, and the mantissa's minus sign has a cell of its own at
 /// the left. `.` and `,` share the cell of the digit they follow. The spaces fill the gap
 /// so that the mantissa digits, the spaces and the exponent characters (two digits, and a
 /// `-` for a negative exponent) take 10 cells: `1.0000   15`, `2.0000  -10`, `1.000000-04`.
-/// Measured on an original HP-15C (2026-12-09).
 pub(crate) fn with_exponent(mantissa: &str, exponent: &str) -> String {
     let digits = mantissa.chars().filter(char::is_ascii_digit).count();
     let spaces = 10usize.saturating_sub(digits + exponent.chars().count());
     format!("{mantissa}{}{exponent}", " ".repeat(spaces))
 }
 
-/// For FIX `n`: the number of decimals shown and `|x|` rounded to them as an integer, or
-/// `None` when the number must be shown in SCI instead.
+/// Returns, for FIX `n`, the number of decimals shown and `|x|` rounded to them as an
+/// integer, or `None` when the number must be shown in SCI instead.
 fn fix_scaled(x: Real, n: Digit) -> Option<(u32, u128)> {
     let e = i32::from(x.exponent());
     if e >= 10 {
@@ -337,7 +453,8 @@ fn fix_scaled(x: Real, n: Digit) -> Option<(u32, u128)> {
     Some((decimals, scaled))
 }
 
-/// FIX format, or `None` when the number must be shown in SCI instead.
+/// Formats `x` in FIX `n`, or returns `None` when the number must be shown in SCI
+/// instead.
 fn fix(x: Real, n: Digit) -> Option<String> {
     if x.is_zero() {
         return Some(format!("0.{}", "0".repeat(usize::from(n.get()))));
@@ -357,11 +474,12 @@ fn fix(x: Real, n: Digit) -> Option<String> {
     ))
 }
 
-/// The text of a matrix descriptor in X: the matrix name at the left and the numbers of
-/// rows and columns at the right, filling the ten digit cells (Owner's Handbook pp. 140
-/// and 142). The name takes the first cell and the row count is right-aligned in the next
-/// six; the column count is right-aligned in the last three. The HP-15C ROM shows
-/// `A     2  3` and `C    23  2`.
+/// Returns the text of a matrix descriptor in X, filling the ten digit cells.
+///
+/// The matrix name is at the left and the numbers of rows and columns at the right
+/// (Owner's Handbook pp. 140 and 142). The name takes the first cell and the row count is
+/// right-aligned in the next six; the column count is right-aligned in the last three.
+/// The HP-15C ROM shows `A     2  3` and `C    23  2`.
 ///
 /// The name is `A`, `b`, `C`, `d` or `E`, as the seven-segment display draws it. A matrix
 /// in LU form has two dashes after the name (p. 148), as in `A--   2  2`.
@@ -403,7 +521,7 @@ fn round_significant(x: Real, n: Digit) -> Option<Real> {
     Some(Real::from_scaled(x.is_negative(), q, scale))
 }
 
-/// Digits of the mantissa as text, padded with zeros on the right to `width`.
+/// Returns the digits of the mantissa as text, padded with zeros on the right to `width`.
 fn mantissa_text(q: u64, width: usize) -> String {
     let mut s = q.to_string();
     while s.len() < width {
@@ -412,10 +530,12 @@ fn mantissa_text(q: u64, width: usize) -> String {
     s
 }
 
-/// The text shown for `x` when rounding it would carry past `E99`: the number is not
-/// rounded, and the first seven mantissa digits are cut from it, because the display has
-/// room for no more beside the exponent. Measured on an original HP-15C in FIX 4 (issue
-/// 15); *unverified* in SCI and ENG, which use the same rule.
+// Measured on an original HP-15C in FIX 4 (issue 15); *unverified* in SCI and ENG, which
+// use the same rule.
+/// Returns the text shown for `x` when rounding it would carry past `E99`.
+///
+/// The number is not rounded, and the first seven mantissa digits are cut from it,
+/// because the display has room for no more beside the exponent.
 fn unrounded_text(x: Real) -> String {
     let digits = x.digits();
     let head: String = digits.chars().take(1).collect();
@@ -441,7 +561,8 @@ fn sci(x: Real, digit: Digit) -> String {
     with_exponent(&format!("{}{}.{}", sign(x), head, tail), &exponent_text(e))
 }
 
-/// ENG format: `x` rounded to `n + 1` significant digits, with one to three integer digits.
+/// Formats `x` in ENG `n`: rounded to `n + 1` significant digits, with one to three
+/// integer digits.
 ///
 /// Only [`EXPONENT_MANTISSA_DIGITS`] mantissa digits fit beside the exponent, integer
 /// digits included. The rest are cut after the rounding, not rounded again: 12.3456789 in
@@ -466,14 +587,15 @@ fn eng(x: Real, digit: Digit) -> String {
     )
 }
 
-/// The display text in program mode, cell by cell: the line number and a dash (`u` for
-/// the "User" form of STO and RCL, Owner's Handbook p. 176), then the keycodes
-/// right-aligned in the other 6 of the 10 digit cells, such as `001-42,21,11`,
-/// `002- 43 32`, `004-     2`, `001-42,21, .2` and `001-  44 .3`. A decimal point or a
-/// comma shares the cell before it and takes none, so a field `.n` is a blank cell with
-/// the point, then `n` (see
-/// [`Listing::display_cells`](crate::listing::Listing::display_cells)). Line 000, or a line
-/// without a listing, shows only `000-`.
+/// Returns the display text in program mode, cell by cell.
+///
+/// It is the line number and a dash (`u` for the "User" form of STO and RCL, Owner's
+/// Handbook p. 176), then the keycodes right-aligned in the other 6 of the 10 digit
+/// cells, such as `001-42,21,11`, `002- 43 32`, `004-     2`, `001-42,21, .2` and
+/// `001-  44 .3`. A decimal point or a comma shares the cell before it and takes none, so
+/// a field `.n` is a blank cell with the point, then `n` (see
+/// [`Listing::display_cells`](crate::listing::Listing::display_cells)). Line 000, or a
+/// line without a listing, shows only `000-`.
 ///
 /// The text uses the power-up convention;
 /// [`Calculator::display`](crate::Calculator::display) applies the [`RadixMark`].
