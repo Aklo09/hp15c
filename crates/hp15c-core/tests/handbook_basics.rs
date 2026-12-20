@@ -513,10 +513,11 @@ fn angle_mode_annunciators() {
 
 #[test]
 fn f_divide_and_f_multiply_wait_for_a_label() {
-    // f with ÷ and × waits for a label (SOLVE and ∫, tested in handbook_m6), so nothing
-    // happens yet and the f annunciator goes off. (f with the A-E keys is GSB A to
-    // GSB E, tested in handbook_m3; f CHS and f EEX are MATRIX and RESULT, tested in
-    // handbook_m5.) A key that is no label cancels the SOLVE or ∫ and is then a fresh
+    // f with ÷ and × waits for a label (SOLVE and ∫, tested in
+    // handbook_solve_and_integrate), so nothing happens yet and the f annunciator goes
+    // off. (f with the A-E keys is GSB A to GSB E, tested in
+    // handbook_registers_and_programming; f CHS and f EEX are MATRIX and RESULT, tested in
+    // handbook_matrices.) A key that is no label cancels the SOLVE or ∫ and is then a fresh
     // key, after the f inside them too.
     let mut calc = Calculator::new();
     calc.press_keys("5 ENTER f /").unwrap();

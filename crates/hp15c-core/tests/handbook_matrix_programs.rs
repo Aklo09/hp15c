@@ -11,36 +11,11 @@
 
 mod common;
 
-use common::{Numbers, assert_display, key_in_program, run_pauses, run_to_stop};
+use common::{
+    Numbers, assert_display, assert_display_after_run, assert_elements_exact, elements,
+    key_in_program, number_keys, run_pauses, run_to_stop,
+};
 use hp15c_core::{Calculator, MatrixName};
-
-/// The elements of matrix `name` in row order.
-fn elements(c: &Calculator, name: MatrixName) -> Vec<f64> {
-    c.matrix(name)
-        .elements()
-        .iter()
-        .map(|e| e.to_f64())
-        .collect()
-}
-
-/// Asserts that matrix `name` holds exactly `expected`, in row order.
-#[track_caller]
-fn assert_elements(c: &Calculator, name: MatrixName, expected: &[f64]) {
-    assert_eq!(elements(c, name), expected, "matrix {name}");
-}
-
-/// The keys that enter the number `value` (`"-0.5"`, `"3.9"`).
-fn number_keys(value: &str) -> String {
-    let mut keys: Vec<String> = value
-        .trim_start_matches('-')
-        .chars()
-        .map(String::from)
-        .collect();
-    if value.starts_with('-') {
-        keys.push("CHS".into());
-    }
-    keys.join(" ")
-}
 
 /// Stores `values` one after the other in matrix `letter` (a key, `sqrt` for A) from
 /// element (1, 1) on. The caller turns USER mode on first; each `STO` then moves to the
@@ -86,7 +61,7 @@ fn constructing_an_identity_matrix() {
         for i in 0..n {
             identity[i * n + i] = 1.0;
         }
-        assert_elements(&c, MatrixName::D, &identity);
+        assert_elements_exact(&c, MatrixName::D, &identity);
     }
 }
 
@@ -129,7 +104,7 @@ fn one_step_residual_correction() {
     assert_eq!(c.display().text, "b     3  3");
 
     // The uncorrected solution, p. 102.
-    assert_elements(
+    assert_elements_exact(
         &c,
         MatrixName::C,
         &[
@@ -146,7 +121,7 @@ fn one_step_residual_correction() {
     );
     // The corrected solution is the inverse -29/3, -8/3, -32; 8, 5/2, 51/2; 8/3, 2/3, 9
     // to ten digits.
-    assert_elements(
+    assert_elements_exact(
         &c,
         MatrixName::B,
         &[
@@ -738,15 +713,6 @@ fn eigenvalues_of_a_symmetric_real_matrix() {
         }
     }
     assert_display(&mut c, "f RCL", "6.8730");
-}
-
-/// Presses `keys`, runs the program until it stops and asserts the display.
-#[track_caller]
-fn assert_display_after_run(c: &mut Calculator, keys: &str, expected: &str) {
-    c.press_keys(keys)
-        .unwrap_or_else(|e| panic!("bad key sequence `{keys}`: {e}"));
-    run_to_stop(c);
-    assert_eq!(c.display().text, expected, "after keys `{keys}`");
 }
 
 /// The eigenvector program (inverse iteration), pp. 130-133: the eigenvalue goes in X

@@ -21,58 +21,11 @@
 
 mod common;
 
-use common::{Numbers, assert_display, indirect, key_in_program, run_to_stop};
-use hp15c_core::{Calculator, RunState};
-
-type Lines<'a> = &'a [(&'a str, &'a str)];
-
-/// Spaces out the digits of every number in `keys` (`"4.2725"` becomes `"4 . 2 7 2 5"`),
-/// so that the Handbook's keystrokes can be written as printed.
-fn expand(keys: &str) -> String {
-    keys.split_whitespace()
-        .map(|word| {
-            if word.len() > 1 && word.chars().all(|ch| ch.is_ascii_digit() || ch == '.') {
-                word.chars().map(String::from).collect::<Vec<_>>().join(" ")
-            } else {
-                word.to_string()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// Presses `keys`, runs the program to its end and returns the display. An `R/S` key waits
-/// for the program that the keys before it started, so that it continues a halted one.
-#[track_caller]
-fn run(c: &mut Calculator, keys: &str) -> String {
-    for word in expand(keys).split_whitespace() {
-        // An R/S that continues a program waits until the program has halted.
-        if word == "R/S" {
-            run_to_stop(c);
-        }
-        c.press_keys(word)
-            .unwrap_or_else(|e| panic!("bad key `{word}` in `{keys}`: {e}"));
-    }
-    run_to_stop(c);
-    assert_eq!(c.run_state(), RunState::Stopped);
-    c.display().text
-}
-
-#[track_caller]
-fn assert_close(actual: f64, expected: f64, tolerance: f64, what: &str) {
-    assert!(
-        (actual - expected).abs() <= tolerance,
-        "{what}: {actual} is not within {tolerance} of {expected}"
-    );
-}
-
-/// The display after pressing `keys`, for steps that run no program.
-#[track_caller]
-fn keys(c: &mut Calculator, keys: &str) -> String {
-    c.press_keys(&expand(keys))
-        .unwrap_or_else(|e| panic!("bad key sequence `{keys}`: {e}"));
-    c.display().text
-}
+use common::{
+    Lines, Numbers, assert_close, assert_display, indirect, key_in_program, press_expanded,
+    run_expanded_through_halts,
+};
+use hp15c_core::Calculator;
 
 // ---------------------------------------------------------------------------------------
 // Using SOLVE With Polynomials
@@ -112,7 +65,7 @@ fn sunrise() -> Calculator {
         ("3.7680 EEX 1 CHS", 1),
         ("2.8806 CHS", 0),
     ] {
-        keys(&mut c, &format!("{value} STO {register}"));
+        press_expanded(&mut c, &format!("{value} STO {register}"));
     }
     assert_display(&mut c, "RCL 2", "0.0010");
     assert_display(&mut c, "RCL 1", "0.3768");
@@ -127,7 +80,10 @@ fn sunrise() -> Calculator {
 #[test]
 fn sunrise_polynomial_pp14_16() {
     let mut c = sunrise();
-    assert_eq!(run(&mut c, "1 ENTER 32 f / sqrt"), "7.5137");
+    assert_eq!(
+        run_expanded_through_halts(&mut c, "1 ENTER 32 f / sqrt"),
+        "7.5137"
+    );
     assert_display(&mut c, "RDN", "7.5137");
     assert_display(&mut c, "RDN", "0.0000");
     assert_display(&mut c, "g RDN g RDN", "7.5137");
@@ -138,7 +94,7 @@ fn sunrise_polynomial_pp14_16() {
 
     // Negative estimates: the negative root, outside the valid range of the formula.
     assert_eq!(
-        run(&mut c, "1 0 0 0 CHS ENTER 1 1 0 0 CHS f / sqrt"),
+        run_expanded_through_halts(&mut c, "1 0 0 0 CHS ENTER 1 1 0 0 CHS f / sqrt"),
         "-108.9441"
     );
     assert_display(&mut c, "RDN", "-108.9441");
@@ -153,15 +109,24 @@ fn sunrise_polynomial_pp14_16() {
 #[test]
 fn sunrise_no_further_positive_root_pp15_16() {
     let mut c = sunrise();
-    assert_eq!(run(&mut c, "1 0 0 0 ENTER 1 1 0 0 f / sqrt"), " Error  8");
+    assert_eq!(
+        run_expanded_through_halts(&mut c, "1 0 0 0 ENTER 1 1 0 0 f / sqrt"),
+        " Error  8"
+    );
     assert_display(&mut c, "BSP", "278.4497");
     assert_display(&mut c, "RDN", "276.7942");
     assert_display(&mut c, "RDN", "7.8948");
 
     // Again from the stack as the first search left it.
     let mut c = sunrise();
-    assert_eq!(run(&mut c, "1 0 0 0 ENTER 1 1 0 0 f / sqrt"), " Error  8");
-    assert_eq!(run(&mut c, "BSP f / sqrt"), " Error  8");
+    assert_eq!(
+        run_expanded_through_halts(&mut c, "1 0 0 0 ENTER 1 1 0 0 f / sqrt"),
+        " Error  8"
+    );
+    assert_eq!(
+        run_expanded_through_halts(&mut c, "BSP f / sqrt"),
+        " Error  8"
+    );
     assert_display(&mut c, "BSP", "278.4398");
     assert_display(&mut c, "RDN", "278.4497");
     assert_display(&mut c, "RDN", "7.8948");
@@ -220,12 +185,18 @@ fn system_reduced_to_one_equation_pp17_18() {
             ("g GSB", "43 32"),
         ],
     );
-    keys(&mut c, "g 8");
-    keys(&mut c, "1 STO 0");
-    assert_eq!(run(&mut c, ".11 CHS ENTER .2 CHS f / sqrt"), "-0.1497");
+    press_expanded(&mut c, "g 8");
+    press_expanded(&mut c, "1 STO 0");
+    assert_eq!(
+        run_expanded_through_halts(&mut c, ".11 CHS ENTER .2 CHS f / sqrt"),
+        "-0.1497"
+    );
     assert_close(indirect(&c, 1), 2.8319, 5e-5, "y, n = 0");
-    keys(&mut c, "3 STO 0");
-    assert_eq!(run(&mut c, "1 CHS ENTER 2 CHS f / sqrt"), "-0.4198");
+    press_expanded(&mut c, "3 STO 0");
+    assert_eq!(
+        run_expanded_through_halts(&mut c, "1 CHS ENTER 2 CHS f / sqrt"),
+        "-0.4198"
+    );
     assert_close(indirect(&c, 1), 8.6361, 5e-5, "y, n = 1");
 }
 
@@ -306,12 +277,12 @@ const FIELD_APPROXIMATE_SLOPE: Lines = &[
 /// Radians mode and the constants r0 = 2π(0.6), r1 and r2 of p. 19, with the display of
 /// each step checked.
 fn tower_constants(c: &mut Calculator) {
-    keys(c, "g 8");
-    assert_eq!(keys(c, "2 g EEX *"), "6.2832");
-    assert_eq!(keys(c, ".6 * STO 0"), "3.7699");
-    assert_eq!(keys(c, "COS STO 1"), "-0.8090");
-    assert_eq!(keys(c, "CHS 1 +"), "1.8090");
-    assert_eq!(keys(c, "1/x STO 2"), "0.5528");
+    press_expanded(c, "g 8");
+    assert_eq!(press_expanded(c, "2 g EEX *"), "6.2832");
+    assert_eq!(press_expanded(c, ".6 * STO 0"), "3.7699");
+    assert_eq!(press_expanded(c, "COS STO 1"), "-0.8090");
+    assert_eq!(press_expanded(c, "CHS 1 +"), "1.8090");
+    assert_eq!(press_expanded(c, "1/x STO 2"), "0.5528");
 }
 
 /// Pages 18-20: the angle of the most negative field intensity from the derivative.
@@ -323,9 +294,9 @@ fn field_intensity_from_the_derivative_pp18_20() {
     let mut c = Calculator::new();
     key_in_program(&mut c, FIELD_DERIVATIVE);
     tower_constants(&mut c);
-    assert_eq!(keys(&mut c, "10 f 3"), "0.1745");
-    assert_eq!(keys(&mut c, "60 f 3"), "1.0472");
-    assert_eq!(run(&mut c, "f / 0"), "0.4899");
+    assert_eq!(press_expanded(&mut c, "10 f 3"), "0.1745");
+    assert_eq!(press_expanded(&mut c, "60 f 3"), "1.0472");
+    assert_eq!(run_expanded_through_halts(&mut c, "f / 0"), "0.4899");
     assert!(c.z().to_f64().abs() < 1e-8, "slope at the root: {}", c.z());
     assert_display(&mut c, "RDN", "0.4899");
     assert_display(&mut c, "RDN g RDN g RDN", "0.4899");
@@ -340,14 +311,17 @@ fn field_intensity_from_an_approximate_slope_pp20_22() {
     let mut c = Calculator::new();
     key_in_program(&mut c, FIELD_APPROXIMATE_SLOPE);
     tower_constants(&mut c);
-    keys(&mut c, "10 f 3");
-    keys(&mut c, "60 f 3");
-    assert_eq!(run(&mut c, "f / sqrt"), "0.4899");
+    press_expanded(&mut c, "10 f 3");
+    press_expanded(&mut c, "60 f 3");
+    assert_eq!(run_expanded_through_halts(&mut c, "f / sqrt"), "0.4899");
     assert_display(&mut c, "RDN", "0.4899");
     assert_display(&mut c, "RDN", "0.0000");
     assert_display(&mut c, "g RDN g RDN", "0.4899");
     // The intensity at the root: ENTER ENTER puts the angle where B finds it.
-    assert_eq!(run(&mut c, "ENTER ENTER f ex"), "-0.2043");
+    assert_eq!(
+        run_expanded_through_halts(&mut c, "ENTER ENTER f ex"),
+        "-0.2043"
+    );
     assert_display(&mut c, "x<>y", "0.4899");
     assert_display(&mut c, "g 3", "28.0679");
 }
@@ -386,41 +360,56 @@ fn field_intensity_by_repeated_estimation_pp22_24() {
     tower_constants(&mut c);
 
     // Sampling E by hand at 10°, 30° and 50°.
-    assert_eq!(run(&mut c, "10 f 3 ENTER f ex"), "-0.1029");
-    assert_eq!(run(&mut c, "30 f 3 ENTER f ex"), "-0.2028");
-    assert_eq!(run(&mut c, "50 f 3 ENTER f ex"), "0.0405");
+    assert_eq!(
+        run_expanded_through_halts(&mut c, "10 f 3 ENTER f ex"),
+        "-0.1029"
+    );
+    assert_eq!(
+        run_expanded_through_halts(&mut c, "30 f 3 ENTER f ex"),
+        "-0.2028"
+    );
+    assert_eq!(
+        run_expanded_through_halts(&mut c, "50 f 3 ENTER f ex"),
+        "0.0405"
+    );
 
     // e = -0.25, estimates 0.2 and 0.6: no root.
-    assert_eq!(keys(&mut c, ".25 CHS STO 9"), "-0.2500");
-    assert_eq!(keys(&mut c, ".2 ENTER .6"), "0.6");
-    assert_eq!(run(&mut c, "f / 1"), " Error  8");
-    keys(&mut c, "BSP");
+    assert_eq!(press_expanded(&mut c, ".25 CHS STO 9"), "-0.2500");
+    assert_eq!(press_expanded(&mut c, ".2 ENTER .6"), "0.6");
+    assert_eq!(run_expanded_through_halts(&mut c, "f / 1"), " Error  8");
+    press_expanded(&mut c, "BSP");
     let theta1 = c.x().to_f64();
     assert_close(theta1, 0.4899, 0.02, "first θ");
     assert_close(c.z().to_f64(), 0.0457, 1e-3, "distance from extreme");
     // The Handbook stores θ, the previous estimate, and reads the distance in Z.
-    keys(&mut c, "STO 4 RDN STO 5 RDN");
+    press_expanded(&mut c, "STO 4 RDN STO 5 RDN");
     let distance = c.x().to_f64();
     assert_close(distance, 0.0457, 1e-3, "distance in X");
     // Revise e by 90 percent of the distance: -0.25 + 0.0411.
-    keys(&mut c, ".9 * STO + 9");
+    press_expanded(&mut c, ".9 * STO + 9");
     assert_close(indirect(&c, 9), -0.25 + 0.9 * distance, 1e-9, "e");
-    assert_eq!(run(&mut c, "RCL 4 ENTER ENTER f ex"), "-0.2043");
+    assert_eq!(
+        run_expanded_through_halts(&mut c, "RCL 4 ENTER ENTER f ex"),
+        "-0.2043"
+    );
     // BSP clears X without lifting the stack, so RCL 5 puts the other estimate in X and
     // keeps the first in Y.
-    keys(&mut c, "BSP RCL 5");
-    assert_eq!(run(&mut c, "f / 1"), " Error  8");
-    keys(&mut c, "BSP");
+    press_expanded(&mut c, "BSP RCL 5");
+    assert_eq!(run_expanded_through_halts(&mut c, "f / 1"), " Error  8");
+    press_expanded(&mut c, "BSP");
     let theta2 = c.x().to_f64();
     assert_close(theta2, 0.4899, 0.02, "second θ");
     assert_close(c.y().to_f64(), 0.4899, 0.02, "previous θ");
     assert_close(theta2, theta1, 0.005, "θ barely moves");
     // The intensity at θ, and θ in degrees.
-    assert_eq!(run(&mut c, "ENTER ENTER f ex"), "-0.2043");
-    keys(&mut c, "x<>y");
-    let degrees = keys(&mut c, "g 3");
+    assert_eq!(
+        run_expanded_through_halts(&mut c, "ENTER ENTER f ex"),
+        "-0.2043"
+    );
+    press_expanded(&mut c, "x<>y");
+    let degrees = press_expanded(&mut c, "g 3");
     assert_close(degrees.parse().unwrap(), 28.066, 0.05, "angle in degrees");
-    assert_eq!(keys(&mut c, "g 7"), degrees);
+    assert_eq!(press_expanded(&mut c, "g 7"), degrees);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -554,9 +543,9 @@ fn annuity() -> Calculator {
     let mut c = Calculator::new();
     key_in_program(&mut c, ANNUITY);
     assert_eq!(c.program_lines().len(), 108);
-    keys(&mut c, "8 f SIN COS");
-    keys(&mut c, "f 7 2");
-    keys(&mut c, "f RCL");
+    press_expanded(&mut c, "8 f SIN COS");
+    press_expanded(&mut c, "f 7 2");
+    press_expanded(&mut c, "f RCL");
     c
 }
 
@@ -570,67 +559,100 @@ fn annuities_and_compound_amounts_pp28_34() {
     let mut c = annuity();
 
     // 9 years of monthly compounding at 5 3/4 percent on $155: the sum after 9 years.
-    keys(&mut c, "f x<>y g 5 0");
-    assert_eq!(keys(&mut c, "9 ENTER 12 *"), "108.00");
-    assert_eq!(run(&mut c, "sqrt"), "108.00");
-    assert_eq!(run(&mut c, "5.75 ENTER 12 / ex"), "0.48");
-    assert_eq!(run(&mut c, "155 CHS 10x"), "-155.00");
-    assert_eq!(run(&mut c, "1/x R/S"), "259.74");
+    press_expanded(&mut c, "f x<>y g 5 0");
+    assert_eq!(press_expanded(&mut c, "9 ENTER 12 *"), "108.00");
+    assert_eq!(run_expanded_through_halts(&mut c, "sqrt"), "108.00");
+    assert_eq!(
+        run_expanded_through_halts(&mut c, "5.75 ENTER 12 / ex"),
+        "0.48"
+    );
+    assert_eq!(run_expanded_through_halts(&mut c, "155 CHS 10x"), "-155.00");
+    assert_eq!(run_expanded_through_halts(&mut c, "1/x R/S"), "259.74");
     // The yield for a sum of $275.
-    assert_eq!(run(&mut c, "275 1/x"), "275.00");
-    assert_eq!(run(&mut c, "ex R/S"), "0.53");
-    assert_eq!(keys(&mut c, "12 *"), "6.39");
+    assert_eq!(run_expanded_through_halts(&mut c, "275 1/x"), "275.00");
+    assert_eq!(run_expanded_through_halts(&mut c, "ex R/S"), "0.53");
+    assert_eq!(press_expanded(&mut c, "12 *"), "6.39");
 
     // A 30-year, 13 percent mortgage of $30,000: the monthly payment.
-    keys(&mut c, "f x<>y");
-    assert_eq!(run(&mut c, "30 ENTER 12 * sqrt"), "360.00");
-    assert_eq!(run(&mut c, "13 ENTER 12 / ex"), "1.08");
-    assert_eq!(run(&mut c, "30000 10x"), "30,000.00");
-    assert_eq!(run(&mut c, "yx R/S"), "-331.86");
+    press_expanded(&mut c, "f x<>y");
+    assert_eq!(
+        run_expanded_through_halts(&mut c, "30 ENTER 12 * sqrt"),
+        "360.00"
+    );
+    assert_eq!(
+        run_expanded_through_halts(&mut c, "13 ENTER 12 / ex"),
+        "1.08"
+    );
+    assert_eq!(run_expanded_through_halts(&mut c, "30000 10x"), "30,000.00");
+    assert_eq!(run_expanded_through_halts(&mut c, "yx R/S"), "-331.86");
 
     // A $3600 loan repaid in 36 payments of $100 at 10 percent: the balloon payment.
-    keys(&mut c, "f x<>y");
-    assert_eq!(run(&mut c, "36 sqrt"), "36.00");
-    assert_eq!(run(&mut c, "10 ENTER 12 / ex"), "0.83");
+    press_expanded(&mut c, "f x<>y");
+    assert_eq!(run_expanded_through_halts(&mut c, "36 sqrt"), "36.00");
+    assert_eq!(
+        run_expanded_through_halts(&mut c, "10 ENTER 12 / ex"),
+        "0.83"
+    );
     // The Handbook prints -3600.00 here, without the thousands comma every other display has.
-    assert_eq!(run(&mut c, "3600 CHS 10x"), "-3,600.00");
-    assert_eq!(run(&mut c, "100 yx"), "100.00");
-    assert_eq!(run(&mut c, "1/x R/S"), "675.27");
+    assert_eq!(
+        run_expanded_through_halts(&mut c, "3600 CHS 10x"),
+        "-3,600.00"
+    );
+    assert_eq!(run_expanded_through_halts(&mut c, "100 yx"), "100.00");
+    assert_eq!(run_expanded_through_halts(&mut c, "1/x R/S"), "675.27");
 
     // A $50,000 loan at 14 percent over 360 months: the payment, the balances after 24
     // and 12 payments, the principal reduction and the interest accrued in between.
-    keys(&mut c, "f x<>y");
-    assert_eq!(run(&mut c, "360 sqrt"), "360.00");
-    assert_eq!(run(&mut c, "14 ENTER 12 / ex"), "1.17");
-    assert_eq!(run(&mut c, "50000 CHS 10x"), "-50,000.00");
-    assert_eq!(run(&mut c, "yx R/S"), "592.44");
-    assert_eq!(run(&mut c, "24 sqrt"), "24.00");
-    assert_eq!(run(&mut c, "1/x R/S"), "49,749.56");
-    assert_eq!(keys(&mut c, "STO TAN"), "49,749.56");
-    assert_eq!(run(&mut c, "12 sqrt"), "12.00");
-    assert_eq!(run(&mut c, "1/x R/S"), "49,883.48");
-    assert_eq!(keys(&mut c, "RCL TAN"), "49,749.56");
-    assert_eq!(keys(&mut c, "-"), "133.92");
-    assert_eq!(keys(&mut c, "RCL 4"), "592.44");
-    assert_eq!(keys(&mut c, "12 *"), "7,109.23");
-    assert_eq!(keys(&mut c, "x<>y -"), "6,975.31");
+    press_expanded(&mut c, "f x<>y");
+    assert_eq!(run_expanded_through_halts(&mut c, "360 sqrt"), "360.00");
+    assert_eq!(
+        run_expanded_through_halts(&mut c, "14 ENTER 12 / ex"),
+        "1.17"
+    );
+    assert_eq!(
+        run_expanded_through_halts(&mut c, "50000 CHS 10x"),
+        "-50,000.00"
+    );
+    assert_eq!(run_expanded_through_halts(&mut c, "yx R/S"), "592.44");
+    assert_eq!(run_expanded_through_halts(&mut c, "24 sqrt"), "24.00");
+    assert_eq!(run_expanded_through_halts(&mut c, "1/x R/S"), "49,749.56");
+    assert_eq!(press_expanded(&mut c, "STO TAN"), "49,749.56");
+    assert_eq!(run_expanded_through_halts(&mut c, "12 sqrt"), "12.00");
+    assert_eq!(run_expanded_through_halts(&mut c, "1/x R/S"), "49,883.48");
+    assert_eq!(press_expanded(&mut c, "RCL TAN"), "49,749.56");
+    assert_eq!(press_expanded(&mut c, "-"), "133.92");
+    assert_eq!(press_expanded(&mut c, "RCL 4"), "592.44");
+    assert_eq!(press_expanded(&mut c, "12 *"), "7,109.23");
+    assert_eq!(press_expanded(&mut c, "x<>y -"), "6,975.31");
 
     // A lease of a $63,000 computer, payments due at the start of each month (flag 0 set),
     // a $10,000 residual at 13 percent over 5 years.
-    keys(&mut c, "f x<>y g 4 0");
-    assert_eq!(run(&mut c, "5 ENTER 12 * sqrt"), "60.00");
-    assert_eq!(run(&mut c, "13 ENTER 12 / ex"), "1.08");
-    assert_eq!(run(&mut c, "63000 CHS 10x"), "-63,000.00");
-    assert_eq!(run(&mut c, "10000 1/x"), "10,000.00");
-    assert_eq!(run(&mut c, "yx R/S"), "1,300.16");
+    press_expanded(&mut c, "f x<>y g 4 0");
+    assert_eq!(
+        run_expanded_through_halts(&mut c, "5 ENTER 12 * sqrt"),
+        "60.00"
+    );
+    assert_eq!(
+        run_expanded_through_halts(&mut c, "13 ENTER 12 / ex"),
+        "1.08"
+    );
+    assert_eq!(
+        run_expanded_through_halts(&mut c, "63000 CHS 10x"),
+        "-63,000.00"
+    );
+    assert_eq!(run_expanded_through_halts(&mut c, "10000 1/x"), "10,000.00");
+    assert_eq!(run_expanded_through_halts(&mut c, "yx R/S"), "1,300.16");
     // The computer costs $70,000.
-    assert_eq!(run(&mut c, "70000 CHS 10x"), "-70,000.00");
-    assert_eq!(run(&mut c, "yx R/S"), "1,457.73");
+    assert_eq!(
+        run_expanded_through_halts(&mut c, "70000 CHS 10x"),
+        "-70,000.00"
+    );
+    assert_eq!(run_expanded_through_halts(&mut c, "yx R/S"), "1,457.73");
     // Payments of $1500: the monthly yield, then the annual one.
-    assert_eq!(run(&mut c, "1500 yx"), "1,500.00");
-    assert_eq!(run(&mut c, "ex R/S"), "1.18");
-    assert_eq!(keys(&mut c, "12 *"), "14.12");
-    keys(&mut c, "f RCL");
+    assert_eq!(run_expanded_through_halts(&mut c, "1500 yx"), "1,500.00");
+    assert_eq!(run_expanded_through_halts(&mut c, "ex R/S"), "1.18");
+    assert_eq!(press_expanded(&mut c, "12 *"), "14.12");
+    press_expanded(&mut c, "f RCL");
 }
 
 /// Pages 26-27: the inputs for which the annuity program stops with an error.
@@ -659,26 +681,26 @@ fn annuity_error_exits_pp26_27() {
         ("100 CHS", "1/x R/S"),
     ];
     for (rate, calculate) in cases {
-        keys(&mut c, "f x<>y");
-        run(&mut c, "12 sqrt");
-        run(&mut c, &format!("{rate} ex"));
-        run(&mut c, "100 CHS 10x");
-        run(&mut c, "50 yx");
-        run(&mut c, "70 1/x");
+        press_expanded(&mut c, "f x<>y");
+        run_expanded_through_halts(&mut c, "12 sqrt");
+        run_expanded_through_halts(&mut c, &format!("{rate} ex"));
+        run_expanded_through_halts(&mut c, "100 CHS 10x");
+        run_expanded_through_halts(&mut c, "50 yx");
+        run_expanded_through_halts(&mut c, "70 1/x");
         assert_eq!(
-            run(&mut c, calculate),
+            run_expanded_through_halts(&mut c, calculate),
             " Error  4",
             "i = {rate}, {calculate}"
         );
-        keys(&mut c, "BSP");
+        press_expanded(&mut c, "BSP");
     }
     // n = 0 gives Error 4 when solving for PMT.
-    keys(&mut c, "f x<>y");
-    run(&mut c, "0 sqrt");
-    run(&mut c, "1 ex");
-    run(&mut c, "100 CHS 10x");
-    assert_eq!(run(&mut c, "yx R/S"), " Error  4");
-    keys(&mut c, "BSP f RCL");
+    press_expanded(&mut c, "f x<>y");
+    run_expanded_through_halts(&mut c, "0 sqrt");
+    run_expanded_through_halts(&mut c, "1 ex");
+    run_expanded_through_halts(&mut c, "100 CHS 10x");
+    assert_eq!(run_expanded_through_halts(&mut c, "yx R/S"), " Error  4");
+    press_expanded(&mut c, "BSP f RCL");
 }
 
 // ---------------------------------------------------------------------------------------
@@ -768,8 +790,8 @@ fn cash_flow() -> Calculator {
     let mut c = Calculator::new();
     key_in_program(&mut c, CASH_FLOW);
     assert_eq!(c.program_lines().len(), 68);
-    keys(&mut c, "f 7 2");
-    assert_eq!(keys(&mut c, "5 f SIN COS"), "5.00");
+    press_expanded(&mut c, "f 7 2");
+    assert_eq!(press_expanded(&mut c, "5 f SIN COS"), "5.00");
     c
 }
 
@@ -778,14 +800,14 @@ fn cash_flow() -> Calculator {
 /// stores the next element. Returns the display after each of the elements.
 #[track_caller]
 fn store_cash_flows(c: &mut Calculator, groups: &[(&str, &str)]) -> Vec<String> {
-    assert_eq!(keys(c, &format!("{} ENTER 2", groups.len())), "2");
-    assert_eq!(keys(c, "f SIN 10x"), "2.00");
-    assert_eq!(keys(c, "f CHS 1"), "2.00");
-    assert_eq!(keys(c, "f RCL"), "2.00");
+    assert_eq!(press_expanded(c, &format!("{} ENTER 2", groups.len())), "2");
+    assert_eq!(press_expanded(c, "f SIN 10x"), "2.00");
+    assert_eq!(press_expanded(c, "f CHS 1"), "2.00");
+    assert_eq!(press_expanded(c, "f RCL"), "2.00");
     let mut shown = Vec::new();
     for (amount, number) in groups {
-        shown.push(keys(c, &format!("{amount} STO 10x")));
-        shown.push(keys(c, &format!("{number} STO 10x")));
+        shown.push(press_expanded(c, &format!("{amount} STO 10x")));
+        shown.push(press_expanded(c, &format!("{number} STO 10x")));
     }
     shown
 }
@@ -828,11 +850,11 @@ fn discounted_cash_flow_analysis_pp35_39() {
             "1.00"
         ]
     );
-    assert_eq!(run(&mut c, "9 sqrt"), "-4,108.06");
-    assert_eq!(run(&mut c, "ex"), "8.04");
+    assert_eq!(run_expanded_through_halts(&mut c, "9 sqrt"), "-4,108.06");
+    assert_eq!(run_expanded_through_halts(&mut c, "ex"), "8.04");
 
     // The $620 million investment: 100 million for 10 years, 5 million for 5 more.
-    keys(&mut c, "f RCL");
+    press_expanded(&mut c, "f RCL");
     store_cash_flows(
         &mut c,
         &[
@@ -841,7 +863,7 @@ fn discounted_cash_flow_analysis_pp35_39() {
             ("5000000", "5"),
         ],
     );
-    assert_eq!(run(&mut c, "ex"), "10.06");
-    assert_eq!(keys(&mut c, "f 7 4"), "10.0649");
-    keys(&mut c, "f RCL");
+    assert_eq!(run_expanded_through_halts(&mut c, "ex"), "10.06");
+    assert_eq!(press_expanded(&mut c, "f 7 4"), "10.0649");
+    press_expanded(&mut c, "f RCL");
 }

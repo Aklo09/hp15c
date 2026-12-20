@@ -3,30 +3,11 @@
 
 mod common;
 
-use common::{Numbers, assert_display, assert_stack, indirect, reg, run_pauses, run_to_stop};
+use common::{
+    Numbers, assert_display, assert_error, assert_error_keeps_stack, assert_stack, indirect, reg,
+    run_pauses, run_to_stop,
+};
 use hp15c_core::{Calculator, Digit, Error, Key, Real, RunState, Value};
-
-/// Presses `keys` and asserts that an error was shown, then clears it.
-#[track_caller]
-fn assert_error(calc: &mut Calculator, keys: &str, error: u8) {
-    assert_display(calc, keys, &format!(" Error {error:>2}"));
-    // The next key only clears the error.
-    calc.press_keys("ENTER").unwrap();
-}
-
-/// Like [`assert_error`] for keys that enter no digits, and checks that the stack is
-/// unchanged.
-#[track_caller]
-fn assert_op_error(calc: &mut Calculator, keys: &str, error: u8) {
-    let stack = [calc.x(), calc.y(), calc.z(), calc.t()];
-    assert_display(calc, keys, &format!(" Error {error:>2}"));
-    assert_eq!(
-        [calc.x(), calc.y(), calc.z(), calc.t()],
-        stack,
-        "after `{keys}`"
-    );
-    calc.press_keys("ENTER").unwrap();
-}
 
 /// DIM (i) and RCL DIM (i), pp. 76-77 and p. 216.
 #[test]
@@ -39,7 +20,7 @@ fn dim_examples() {
     assert_eq!(c.highest_register(), 1);
     // R1 and R0 are allocated; R2 is not.
     assert_display(&mut c, "5 STO 1", "5.0000");
-    assert_op_error(&mut c, "STO 2", 3);
+    assert_error_keeps_stack(&mut c, "STO 2", 3);
     assert_display(&mut c, "1 9 f SIN COS", "19.0000");
     assert_display(&mut c, "RCL SIN COS", "19.0000");
     assert_stack(&c, [19.0, 19.0, 5.0, 1.0]);
@@ -93,10 +74,10 @@ fn direct_registers_follow_dim() {
     let mut c = Calculator::new();
     c.press_keys("1 0 f SIN COS").unwrap();
     assert_error(&mut c, "7 STO . 5", 3);
-    assert_op_error(&mut c, "RCL . 5", 3);
-    assert_op_error(&mut c, "f 4 . 5", 3);
-    assert_op_error(&mut c, "STO + . 5", 3);
-    assert_op_error(&mut c, "f 6 . 5", 3);
+    assert_error_keeps_stack(&mut c, "RCL . 5", 3);
+    assert_error_keeps_stack(&mut c, "f 4 . 5", 3);
+    assert_error_keeps_stack(&mut c, "STO + . 5", 3);
+    assert_error_keeps_stack(&mut c, "f 6 . 5", 3);
     assert!(c.register(hp15c_core::Reg::dotted(Digit::D5)).is_err());
     assert_display(&mut c, "7 STO . 0", "7.0000");
     assert_eq!(
@@ -175,17 +156,17 @@ fn indirect_numbering() {
 fn indirect_errors() {
     let mut c = Calculator::new();
     c.press_keys("2 0 STO TAN").unwrap();
-    assert_op_error(&mut c, "RCL COS", 3);
-    assert_op_error(&mut c, "STO COS", 3);
-    assert_op_error(&mut c, "f 4 COS", 3);
-    assert_op_error(&mut c, "RCL * COS", 3);
-    assert_op_error(&mut c, "STO - COS", 3);
-    assert_op_error(&mut c, "f 5 COS", 3);
-    assert_op_error(&mut c, "f 6 COS", 3);
+    assert_error_keeps_stack(&mut c, "RCL COS", 3);
+    assert_error_keeps_stack(&mut c, "STO COS", 3);
+    assert_error_keeps_stack(&mut c, "f 4 COS", 3);
+    assert_error_keeps_stack(&mut c, "RCL * COS", 3);
+    assert_error_keeps_stack(&mut c, "STO - COS", 3);
+    assert_error_keeps_stack(&mut c, "f 5 COS", 3);
+    assert_error_keeps_stack(&mut c, "f 6 COS", 3);
     c.press_keys("6 6 STO TAN 6 5 f SIN COS").unwrap();
-    assert_op_error(&mut c, "RCL COS", 3);
+    assert_error_keeps_stack(&mut c, "RCL COS", 3);
     c.press_keys("1 EEX 1 0 STO TAN").unwrap();
-    assert_op_error(&mut c, "RCL COS", 3);
+    assert_error_keeps_stack(&mut c, "RCL COS", 3);
     // A failed register arithmetic leaves the register alone.
     c.press_keys("1 9 f SIN COS 5 STO 3 2 0 STO TAN 2 ENTER")
         .unwrap();
@@ -293,11 +274,11 @@ fn flag_reads_every_flag() {
 fn indirect_flag_errors() {
     let mut c = Calculator::new();
     c.press_keys("1 0 STO TAN").unwrap();
-    assert_op_error(&mut c, "g 4 TAN", 6);
-    assert_op_error(&mut c, "g 5 TAN", 6);
-    assert_op_error(&mut c, "g 6 TAN", 6);
+    assert_error_keeps_stack(&mut c, "g 4 TAN", 6);
+    assert_error_keeps_stack(&mut c, "g 5 TAN", 6);
+    assert_error_keeps_stack(&mut c, "g 6 TAN", 6);
     c.press_keys("1 EEX 1 5 STO TAN").unwrap();
-    assert_op_error(&mut c, "g 4 TAN", 6);
+    assert_error_keeps_stack(&mut c, "g 4 TAN", 6);
 }
 
 /// FIX I, SCI I and ENG I take n from I and clamp it to 0 to 9, p. 116.

@@ -910,10 +910,7 @@ pub fn atanh(x: Real) -> Result<Arith, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn r(neg: bool, mag: u64, exp10: i32) -> Real {
-        Real::from_scaled(neg, mag, exp10)
-    }
+    use crate::test_util::r;
 
     fn n(v: u64) -> Real {
         r(false, v, 0)

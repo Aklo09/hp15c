@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::{Numbers, assert_display};
+use common::{Numbers, assert_display, elements};
 use hp15c_core::{Calculator, Key, MatrixName};
 
 /// Presses `keys` one at a time and returns the display after each.
@@ -350,14 +350,6 @@ fn inverse_for_exchange_of_rows_1_and_2(lu: &[f64]) -> Vec<f64> {
     aug.iter().flat_map(|row| row[3..].to_vec()).collect()
 }
 
-fn elements_of(c: &Calculator, name: MatrixName) -> Vec<f64> {
-    c.matrix(name)
-        .elements()
-        .iter()
-        .map(|e| e.to_f64())
-        .collect()
-}
-
 /// 1/x ignores the exchange of the last column: storing B(3, 3) back leaves the inverse as
 /// it was, while the determinant changes sign (rule of the firmware simulator).
 #[test]
@@ -379,11 +371,11 @@ fn the_inverse_ignores_the_last_columns_exchange() {
 #[test]
 fn the_inverse_uses_the_exchanges_that_are_left() {
     let mut c = lu_3x3();
-    let before = elements_of(&c, MatrixName::B);
+    let before = elements(&c, MatrixName::B);
     c.press_keys("1 STO 0 1 STO 1 RCL ex STO ex f EEX 10x RCL CHS ex 1/x")
         .unwrap();
     let expected = inverse_for_exchange_of_rows_1_and_2(&before);
-    let actual = elements_of(&c, MatrixName::C);
+    let actual = elements(&c, MatrixName::C);
     for (a, e) in actual.iter().zip(&expected) {
         assert!((a - e).abs() < 1e-6, "{actual:?} against {expected:?}");
     }
@@ -469,12 +461,12 @@ fn solve_with_record(lu: &[f64], record: [usize; 3], b: &[f64]) -> Vec<f64> {
 #[test]
 fn division_uses_the_record_a_write_left() {
     let mut c = lu_3x3();
-    let lu = elements_of(&c, MatrixName::B);
+    let lu = elements(&c, MatrixName::B);
     c.press_keys("1 STO 0 1 STO 1 RCL ex STO ex").unwrap();
     c.press_keys("f EEX 10x RCL CHS sqrt RCL CHS ex /").unwrap();
     let a = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 10.0];
     let expected = solve_with_record(&lu, [0, 2, 2], &a);
-    let actual = elements_of(&c, MatrixName::C);
+    let actual = elements(&c, MatrixName::C);
     for (x, e) in actual.iter().zip(&expected) {
         assert!((x - e).abs() < 1e-6, "{actual:?} against {expected:?}");
     }

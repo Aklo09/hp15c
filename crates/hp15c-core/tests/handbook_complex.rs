@@ -7,21 +7,18 @@
 
 mod common;
 
-use common::{Numbers, assert_display, assert_stack, key_in_program, reg, run_to_stop};
+use common::{
+    Numbers, assert_display, assert_parts, assert_stack, imaginary_f64, key_in_program, reg,
+    run_to_stop, stack_f64,
+};
 use hp15c_core::{Calculator, ProgramTextErrorKind, RunState};
 
 /// Asserts the real stack and the imaginary stack, each as `[x, y, z, t]`.
 #[track_caller]
 fn assert_stacks(calc: &Calculator, re: [f64; 4], im: [f64; 4]) {
     assert_stack(calc, re);
-    let i = calc.imaginary_stack().expect("complex mode is on");
-    let actual = [
-        i.x().to_f64(),
-        i.y().to_f64(),
-        i.z().to_f64(),
-        i.t().to_f64(),
-    ];
-    assert_eq!(actual, im, "imaginary stack [x, y, z, t]");
+    let [x, y, z, t, _] = imaginary_f64(calc);
+    assert_eq!([x, y, z, t], im, "imaginary stack [x, y, z, t]");
 }
 
 /// Presses `keys`, then checks the display text and both stacks.
@@ -713,12 +710,6 @@ fn shown_parts(calc: &mut Calculator) -> (String, String) {
     (re, calc.display().text)
 }
 
-/// Asserts the two displayed parts of X.
-#[track_caller]
-fn assert_parts(calc: &mut Calculator, re: &str, im: &str) {
-    assert_eq!(shown_parts(calc), (re.to_string(), im.to_string()));
-}
-
 /// Adding 2 + 3i and 4 + 5i, p. 122: the sum is 6 + 8i and both stacks drop.
 #[test]
 fn add_two_complex_numbers() {
@@ -929,25 +920,8 @@ fn real_numbers_in_complex_mode() {
 
 /// The snapshot of everything an undefined function must leave alone.
 fn snapshot(c: &Calculator) -> ([f64; 4], Option<[f64; 5]>, f64) {
-    let i = c.imaginary_stack().map(|i| {
-        [
-            i.x().to_f64(),
-            i.y().to_f64(),
-            i.z().to_f64(),
-            i.t().to_f64(),
-            i.last_x().to_f64(),
-        ]
-    });
-    (
-        [
-            c.x().to_f64(),
-            c.y().to_f64(),
-            c.z().to_f64(),
-            c.t().to_f64(),
-        ],
-        i,
-        c.last_x().to_f64(),
-    )
+    let i = c.imaginary_stack().map(|_| imaginary_f64(c));
+    (stack_f64(c), i, c.last_x().to_f64())
 }
 
 /// A complex function saves both parts of X in LASTx, and LSTx recalls both parts.

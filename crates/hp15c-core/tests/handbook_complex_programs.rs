@@ -8,7 +8,9 @@
 
 mod common;
 
-use common::{Numbers, assert_display, assert_parts, key_in_program, run_pauses, run_to_stop};
+use common::{
+    Numbers, assert_close, assert_display, assert_parts, key_in_program, run_pauses, run_to_stop,
+};
 use hp15c_core::{Calculator, MatrixName};
 
 /// Problem 2, p. 136: the linear fractional transformation w = (2z + 1) / (5z + 3), for
@@ -784,12 +786,12 @@ fn equipotential_line_of_a_complex_potential_p81() {
     );
     // The rows are on the curve.
     for (x, y) in &rows {
-        assert_close_to(x + x / (x * x + y * y), 2.4, 1e-8);
+        assert_close(x + x / (x * x + y * y), 2.4, 1e-8, "x + x / (x² + y²)");
     }
     // Rows 0 to 3 in full, then the x of row 4.
     assert_eq!(rows[0], (2.0, 1.0));
     assert_eq!(format!("{:.4}", rows[1].0), "1.8750");
-    assert_close_to(rows[1].1, 0.2363, 1e-4);
+    assert_close(rows[1].1, 0.2363, 1e-4, "y of row 1");
     assert_eq!(
         format!("{:.4} {:.4}", rows[2].0, rows[2].1),
         "1.8672 0.1342"
@@ -805,13 +807,4 @@ fn equipotential_line_of_a_complex_potential_p81() {
         assert!(pair[1].0 < pair[0].0, "{pair:?}");
     }
     assert!(rows[5].0 > 1.863_32, "{:?}", rows[5]);
-}
-
-/// Asserts that `actual` is within `tolerance` of `expected`.
-#[track_caller]
-fn assert_close_to(actual: f64, expected: f64, tolerance: f64) {
-    assert!(
-        (actual - expected).abs() <= tolerance,
-        "{actual} is not within {tolerance} of {expected}"
-    );
 }

@@ -287,10 +287,7 @@ pub fn to_degrees(x: Real) -> Result<Arith, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn r(neg: bool, mag: u64, exp10: i32) -> Real {
-        Real::from_scaled(neg, mag, exp10)
-    }
+    use crate::test_util::r;
 
     #[test]
     fn hours_to_hms_and_back() {

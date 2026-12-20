@@ -1178,10 +1178,7 @@ impl fmt::Display for Real {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn r(neg: bool, mag: u64, exp10: i32) -> Real {
-        Real::from_scaled(neg, mag, exp10)
-    }
+    use crate::test_util::r;
 
     #[test]
     fn neighbors_step_one_unit_in_the_tenth_digit() {

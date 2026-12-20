@@ -621,6 +621,7 @@ pub(crate) fn program_line_text(line: usize, op: Option<Op>) -> String {
 mod tests {
     use super::*;
     use crate::Digit;
+    use crate::test_util::r;
     use std::collections::BTreeSet;
 
     #[test]
@@ -638,7 +639,6 @@ mod tests {
 
     #[test]
     fn exponent_layout_fills_ten_cells() {
-        let r = |neg, m, e| Real::from_scaled(neg, m, e);
         // Measured on an original HP-15C (2026-12-09).
         let f4 = Notation::fix(Digit::D4);
         assert_eq!(format_real(r(false, 1, 15), f4), "1.0000   15");
@@ -658,7 +658,6 @@ mod tests {
     /// Issue 51. The texts are what the HP-15C ROM shows.
     #[test]
     fn eng_shows_at_most_seven_mantissa_digits() {
-        let r = |neg, m, e| Real::from_scaled(neg, m, e);
         let eng = |x, n| format_real(x, Notation::eng(n));
         assert_eq!(eng(r(false, 123_456_789, -9), Digit::D9), "123.4567-03");
         assert_eq!(eng(r(true, 123_456_789, -9), Digit::D9), "-123.4567-03");
@@ -725,10 +724,6 @@ mod tests {
             round_to_notation(x, Notation::sci(Digit::D2)).to_string(),
             "1.230000000E4"
         );
-    }
-
-    fn r(neg: bool, mag: u64, exp10: i32) -> Real {
-        Real::from_scaled(neg, mag, exp10)
     }
 
     #[test]

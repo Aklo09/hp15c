@@ -1,21 +1,13 @@
 //! Programs from Sections 6 to 10 of the HP-15C Owner's Handbook, keyed in in P/R mode
 //! with their listings checked and then run. Page numbers are the printed ones.
 //!
-//! The can program (pp. 71-75) and its edit (pp. 83-86) are in `handbook_m3.rs`.
+//! The can program (pp. 71-75) and its edit (pp. 83-86) are in
+//! `handbook_registers_and_programming.rs`.
 
 mod common;
 
-use common::{assert_display, key_in_program, run_pauses, run_to_stop};
+use common::{assert_display, assert_display_after_run, key_in_program, run_pauses, run_to_stop};
 use hp15c_core::Calculator;
-
-/// Runs the program that `keys` start, to its end, and asserts the display afterwards.
-#[track_caller]
-fn run_and_check(calc: &mut Calculator, keys: &str, expected: &str) {
-    calc.press_keys(keys)
-        .unwrap_or_else(|e| panic!("bad key sequence `{keys}`: {e}"));
-    run_to_stop(calc);
-    assert_eq!(calc.display().text, expected, "after running `{keys}`");
-}
 
 /// Problem 1, the sound level (p. 81): 3 km gives 78.5606.
 #[test]
@@ -41,7 +33,7 @@ fn sound_level_problem() {
             ("g GSB", "43 32"),
         ],
     );
-    run_and_check(&mut c, "3 0 0 0 f 10x", "78.5606");
+    assert_display_after_run(&mut c, "3 0 0 0 f 10x", "78.5606");
 }
 
 /// Problem 2, the tomato (p. 81): the program stops twice for data and gives -5.1804.
@@ -67,8 +59,8 @@ fn tomato_problem() {
     c.press_keys("f yx").unwrap();
     run_to_stop(&mut c);
     assert_eq!(c.display().text, "0.9400");
-    run_and_check(&mut c, "2 0 5 R/S", "205.0000");
-    run_and_check(&mut c, "2 3 0 R/S", "-5.1804");
+    assert_display_after_run(&mut c, "2 0 5 R/S", "205.0000");
+    assert_display_after_run(&mut c, "2 3 0 R/S", "-5.1804");
 }
 
 /// Problem 1, the future value (pp. 87-88), then the same program edited for 8%.
@@ -91,8 +83,8 @@ fn future_value_problem_and_edit() {
             ("g GSB", "43 32"),
         ],
     );
-    run_and_check(&mut c, "1 0 0 0 ENTER 5 GSB . 1", "1,435.63");
-    run_and_check(&mut c, "2 3 0 0 ENTER 4 GSB . 1", "3,071.58");
+    assert_display_after_run(&mut c, "1 0 0 0 ENTER 5 GSB . 1", "1,435.63");
+    assert_display_after_run(&mut c, "2 3 0 0 ENTER 4 GSB . 1", "3,071.58");
 
     // 1.075 becomes 1.08: delete the 5 and the 7, and insert an 8 after the 0.
     assert_display(&mut c, "g R/S GTO CHS 0 0 7", "007-     5");
@@ -100,8 +92,8 @@ fn future_value_problem_and_edit() {
     assert_display(&mut c, "BSP", "005-     0");
     assert_display(&mut c, "8", "006-     8");
     c.press_keys("g R/S").unwrap();
-    run_and_check(&mut c, "5 0 0 ENTER 4 GSB . 1", "680.24");
-    run_and_check(&mut c, "2 0 0 0 ENTER 1 0 GSB . 1", "4,317.85");
+    assert_display_after_run(&mut c, "5 0 0 ENTER 4 GSB . 1", "680.24");
+    assert_display_after_run(&mut c, "2 0 0 0 ENTER 1 0 GSB . 1", "4,317.85");
 }
 
 /// Problem 2, the chord (p. 88): 30 degrees and r = 25 give 12.9410.
@@ -124,7 +116,7 @@ fn chord_length_problem() {
             ("g GSB", "43 32"),
         ],
     );
-    run_and_check(&mut c, "3 0 ENTER 2 5 f sqrt", "12.9410");
+    assert_display_after_run(&mut c, "3 0 ENTER 2 5 f sqrt", "12.9410");
 }
 
 /// Problem 2 continued (p. 89): the chord program extended to show the arc length too.
@@ -250,8 +242,8 @@ fn annuity_flag_program() {
         ],
     );
     let entries = "2 5 0 ENTER 4 8 ENTER . 0 0 5";
-    run_and_check(&mut c, &format!("{entries} f ex"), "10,698.3049");
-    run_and_check(&mut c, &format!("{entries} f 1/x"), "10,645.0795");
+    assert_display_after_run(&mut c, &format!("{entries} f ex"), "10,698.3049");
+    assert_display_after_run(&mut c, &format!("{entries} f 1/x"), "10,645.0795");
 }
 
 /// The Celsius or Kelvin input flag (p. 99). The Handbook gives only the fragment, with
@@ -263,8 +255,8 @@ fn celsius_or_kelvin_flag() {
     c.press_keys("f SST 10x g 5 7 GTO 1 f SST yx g 4 7 f SST 1 g 6 7 GTO 2 2 7 3 + f SST 2 g GSB")
         .unwrap();
     c.press_keys("g R/S").unwrap();
-    run_and_check(&mut c, "2 7 f 10x", "300.0000");
-    run_and_check(&mut c, "3 0 0 f yx", "300.0000");
+    assert_display_after_run(&mut c, "2 7 f 10x", "300.0000");
+    assert_display_after_run(&mut c, "3 0 0 f yx", "300.0000");
 }
 
 /// The secant slope program (pp. 102-103) with its 18 numbered lines, and its three
@@ -301,7 +293,7 @@ fn secant_slope_listing_and_answers() {
         ("1 CHS ENTER 1", "-0.8415"),
         ("0 . 8 1 ENTER 0 . 9 8", "1.1652"),
     ] {
-        run_and_check(&mut c, &format!("{keys} GSB 9"), slope);
+        assert_display_after_run(&mut c, &format!("{keys} GSB 9"), slope);
     }
 }
 

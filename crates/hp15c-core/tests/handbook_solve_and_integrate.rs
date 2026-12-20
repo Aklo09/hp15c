@@ -9,31 +9,11 @@
 
 mod common;
 
-use common::{Numbers, assert_display, indirect, key_in_program, run_to_stop, shown_line};
+use common::{
+    Lines, Numbers, assert_close, assert_display, clear_error, indirect, key_in_program, programs,
+    run_keys, run_to_stop, shown_line, stack_f64,
+};
 use hp15c_core::{Calculator, Digit, Notation, Op, RunState};
-
-type Lines<'a> = &'a [(&'a str, &'a str)];
-
-/// Joins routines into one program listing.
-fn program<'a>(parts: &[Lines<'a>]) -> Vec<(&'a str, &'a str)> {
-    parts.iter().flat_map(|p| p.iter().copied()).collect()
-}
-
-/// A calculator with the program keyed in, its listing checked.
-fn with(parts: &[Lines]) -> Calculator {
-    let mut c = Calculator::new();
-    key_in_program(&mut c, &program(parts));
-    c
-}
-
-/// Presses `keys`, runs the program to its end and returns the display.
-#[track_caller]
-fn run(c: &mut Calculator, keys: &str) -> String {
-    c.press_keys(keys)
-        .unwrap_or_else(|e| panic!("bad key sequence `{keys}`: {e}"));
-    run_to_stop(c);
-    c.display().text
-}
 
 /// Runs the program that `keys` start to its end one line at a time and returns how many
 /// times the function at line `entry` was started (the lines at its label count once per
@@ -51,27 +31,12 @@ fn count_runs(c: &mut Calculator, keys: &str, entry: usize) -> usize {
     panic!("the program did not stop");
 }
 
-/// Clears an error display with a key that is not executed.
-#[track_caller]
-fn clear_error(c: &mut Calculator, error: u8) {
-    assert_eq!(c.display().text, format!(" Error {error:>2}"));
-    c.press_keys("ENTER").unwrap();
-}
-
 /// Clears an error display and then drops the SOLVE or ∫ that an error in the function
 /// leaves halted, with a keyboard RTN.
 #[track_caller]
 fn clear_error_and_drop(c: &mut Calculator, error: u8) {
     clear_error(c, error);
     c.press_keys("g GSB").unwrap();
-}
-
-#[track_caller]
-fn assert_close(actual: f64, expected: f64, tolerance: f64, what: &str) {
-    assert!(
-        (actual - expected).abs() <= tolerance,
-        "{what}: {actual} is not within {tolerance} of {expected}"
-    );
 }
 
 /// Pages 181-183: x² − 3x − 10 as (x − 3)x − 10, the routine at label 0.
@@ -138,22 +103,12 @@ const BOX: Lines = &[
     ("g GSB", "43 32"),
 ];
 
-/// Reads X, Y, Z and T as numbers.
-fn stack(c: &Calculator) -> [f64; 4] {
-    [
-        c.x().to_f64(),
-        c.y().to_f64(),
-        c.z().to_f64(),
-        c.t().to_f64(),
-    ]
-}
-
 /// Pages 181-183: the two roots of x² − 3x − 10, with the previous estimate in Y and
 /// f(root) in Z.
 #[test]
 fn quadratic_roots_p183() {
-    let mut c = with(&[QUADRATIC]);
-    assert_eq!(run(&mut c, "0 ENTER 1 0 f / 0"), "5.0000");
+    let mut c = programs(&[QUADRATIC]);
+    assert_eq!(run_keys(&mut c, "0 ENTER 1 0 f / 0"), "5.0000");
     assert_eq!(c.x().to_f64(), 5.0);
     assert_eq!(c.display().text, "5.0000");
     assert_eq!(c.run_state(), RunState::Stopped);
@@ -164,7 +119,7 @@ fn quadratic_roots_p183() {
     assert_display(&mut c, "RDN", "5.0000");
     assert_display(&mut c, "RDN", "0.0000");
     // The second root, from 0 and -10.
-    assert_eq!(run(&mut c, "0 ENTER 1 0 CHS f / 0"), "-2.0000");
+    assert_eq!(run_keys(&mut c, "0 ENTER 1 0 CHS f / 0"), "-2.0000");
     assert_eq!(c.x().to_f64(), -2.0);
     assert_eq!(c.y(), c.x());
     assert_eq!(c.z().to_f64(), 0.0);
@@ -175,8 +130,8 @@ fn quadratic_roots_p183() {
 /// Pages 184-185: the ridget hits the ground after 9.2843 seconds.
 #[test]
 fn ridget_lands_p185() {
-    let mut c = with(&[RIDGET]);
-    assert_eq!(run(&mut c, "5 ENTER 6 f / sqrt"), "9.2843");
+    let mut c = programs(&[RIDGET]);
+    assert_eq!(run_keys(&mut c, "5 ENTER 6 f / sqrt"), "9.2843");
     assert_close(c.z().to_f64(), 0.0, 5e-5, "Z");
     assert_close(c.y().to_f64(), 9.2843, 5e-5, "Y");
 }
@@ -185,8 +140,8 @@ fn ridget_lands_p185() {
 /// it, showing the best estimate near 0.
 #[test]
 fn no_root_is_error_8_p187() {
-    let mut c = with(&[ABSOLUTE_PLUS_ONE]);
-    assert_eq!(run(&mut c, "1 ENTER 1 CHS f / 1"), " Error  8");
+    let mut c = programs(&[ABSOLUTE_PLUS_ONE]);
+    assert_eq!(run_keys(&mut c, "1 ENTER 1 CHS f / 1"), " Error  8");
     assert_eq!(c.run_state(), RunState::Stopped);
     // The stack is set as for a root: X the estimate with the smallest |f|.
     assert_close(c.x().to_f64(), 0.0, 1e-4, "X");
@@ -201,12 +156,12 @@ fn no_root_is_error_8_p187() {
 /// Pages 189-191: the box. The routine is the same for the three searches.
 #[test]
 fn box_heights_pp190_191() {
-    let mut c = with(&[BOX]);
-    assert_eq!(run(&mut c, "1 ENTER 2 f / 3"), "1.5000");
+    let mut c = programs(&[BOX]);
+    assert_eq!(run_keys(&mut c, "1 ENTER 2 f / 3"), "1.5000");
     assert_close(c.y().to_f64(), 1.5, 5e-5, "Y");
     assert_close(c.z().to_f64(), 0.0, 5e-5, "Z");
-    assert_eq!(run(&mut c, "3 ENTER 4 f / 3"), "4.2026");
-    assert_eq!(run(&mut c, "0 ENTER 1 f / 3"), "0.2974");
+    assert_eq!(run_keys(&mut c, "3 ENTER 4 f / 3"), "4.2026");
+    assert_eq!(run_keys(&mut c, "0 ENTER 1 f / 3"), "0.2974");
 }
 
 /// x³ − 8 at label 4, with an R/S first so that a test can see the x of every run.
@@ -243,7 +198,7 @@ fn halted_xs(c: &mut Calculator, keys: &str) -> Vec<f64> {
 /// (2026-12-09), checks 29, 29b and 29c.
 #[test]
 fn estimates_and_the_single_estimate_rule_p192() {
-    let mut c = with(&[CUBE_HALTING]);
+    let mut c = programs(&[CUBE_HALTING]);
     let xs = halted_xs(&mut c, "1 ENTER 3 f / 4");
     assert_eq!(&xs[..2], &[1.0, 3.0]);
     let xs = halted_xs(&mut c, "3 ENTER 1 f / 4");
@@ -276,8 +231,8 @@ fn ridget_height_with_a_tolerance_pp225_226() {
         ("-", "30"),
         ("g GSB", "43 32"),
     ];
-    let mut c = with(&[RIDGET, routine_b]);
-    assert_eq!(run(&mut c, "0 ENTER 1 f / ex"), "4.1718");
+    let mut c = programs(&[RIDGET, routine_b]);
+    assert_eq!(run_keys(&mut c, "0 ENTER 1 f / ex"), "4.1718");
     assert_close(c.z().to_f64(), 0.0, 5e-5, "Z");
     // Insert the tolerance lines after line 027, before the RTN.
     assert_display(&mut c, "g R/S", "000-");
@@ -333,12 +288,12 @@ fn discontinuity_is_a_root_pp227_229() {
         ("3", "3"),
         ("g GSB", "43 32"),
     ];
-    let mut c = with(&[shear]);
-    assert_eq!(run(&mut c, "7 ENTER 1 4 f / 2"), "10.0000");
+    let mut c = programs(&[shear]);
+    assert_eq!(run_keys(&mut c, "7 ENTER 1 4 f / 2"), "10.0000");
     assert_eq!(c.x().to_f64(), 10.0);
     assert_eq!(c.z().to_f64(), 1000.0);
     assert_display(&mut c, "RDN RDN", "1,000.0000");
-    assert_eq!(run(&mut c, "0 ENTER 7 f / 2"), "3.1358");
+    assert_eq!(run_keys(&mut c, "0 ENTER 7 f / 2"), "3.1358");
     assert_close(c.z().to_f64(), 0.0, 1e-5, "Z");
 }
 
@@ -362,9 +317,9 @@ fn absolute_value_of_a_square_p223() {
         "2 ENTER 2 . 3",
         "1 ENTER ENTER",
     ] {
-        let mut c = with(&[routine]);
+        let mut c = programs(&[routine]);
         assert_eq!(
-            run(&mut c, &format!("{estimates} f / 1")),
+            run_keys(&mut c, &format!("{estimates} f / 1")),
             " Error  8",
             "{estimates}"
         );
@@ -391,7 +346,7 @@ fn a_nonzero_minimum_ends_in_error_8_p187() {
         ("g GSB", "43 32"),
     ];
     for estimates in ["1 ENTER 2", "0 ENTER 1", "4 ENTER 5"] {
-        let mut c = with(&[routine]);
+        let mut c = programs(&[routine]);
         c.press_keys("g 8").unwrap();
         let runs = count_runs(&mut c, &format!("{estimates} f / 0"), 1);
         assert_eq!(c.display().text, " Error  8", "{estimates}");
@@ -412,7 +367,7 @@ fn underflow_ends_with_f_zero_p223() {
         ("g sqrt", "43 11"),
         ("g GSB", "43 32"),
     ];
-    let mut c = with(&[fourth]);
+    let mut c = programs(&[fourth]);
     let runs = count_runs(&mut c, "1 ENTER 2 f / 1", 1);
     assert_eq!(runs, 289);
     assert_ne!(c.display().text, " Error  8");
@@ -425,7 +380,7 @@ fn underflow_ends_with_f_zero_p223() {
         ("1/x", "15"),
         ("g GSB", "43 32"),
     ];
-    let mut c = with(&[inverse_square]);
+    let mut c = programs(&[inverse_square]);
     let runs = count_runs(&mut c, "1 0 ENTER 2 0 f / 1", 1);
     assert_eq!(runs, 397);
     assert_ne!(c.display().text, " Error  8");
@@ -452,8 +407,8 @@ fn round_off_makes_a_root_p224() {
         ("-", "30"),
         ("g GSB", "43 32"),
     ];
-    let mut c = with(&[routine]);
-    assert_eq!(run(&mut c, "1 ENTER 2 f / 1"), "1.0000");
+    let mut c = programs(&[routine]);
+    assert_eq!(run_keys(&mut c, "1 ENTER 2 f / 1"), "1.0000");
     assert_eq!(c.z().to_f64(), 0.0);
 }
 
@@ -486,20 +441,20 @@ fn error_8_cases_pp231_233() {
         ("g GSB", "43 32"),
     ];
     // The asymptote: f approaches 1 as x grows.
-    let mut c = with(&[g]);
-    assert_eq!(run(&mut c, "1 0 ENTER ENTER f / . 0"), " Error  8");
+    let mut c = programs(&[g]);
+    assert_eq!(run_keys(&mut c, "1 0 ENTER ENTER f / . 0"), " Error  8");
     assert_close(c.z().to_f64(), 1.0, 1e-4, "Z at the asymptote");
     assert!(c.x().to_f64() > 100.0, "X = {}", c.x());
     clear_error(&mut c, 8);
     // The minimum of |f|, which is 0.3784 at 2.0915 (the Handbook's search stops earlier,
     // at 2.1213 where f is 0.3788).
-    assert_eq!(run(&mut c, "1 ENTER ENTER f / . 0"), " Error  8");
+    assert_eq!(run_keys(&mut c, "1 ENTER ENTER f / . 0"), " Error  8");
     assert_close(c.x().to_f64(), 2.0915, 0.04, "X at the minimum");
     assert_close(c.z().to_f64(), 0.3784, 5e-4, "Z at the minimum");
     clear_error(&mut c, 8);
     // A flat start: f is 2.0000 for every x near 1E-20.
     assert_eq!(
-        run(&mut c, "1 EEX CHS 2 0 ENTER ENTER f / . 0"),
+        run_keys(&mut c, "1 EEX CHS 2 0 ENTER ENTER f / . 0"),
         " Error  8"
     );
     assert_close(c.z().to_f64(), 2.0, 1e-9, "Z in the flat region");
@@ -565,21 +520,21 @@ fn deflate(c: &mut Calculator, line: usize, register: u8) {
 /// double root, which the Handbook finds near 8.4999 and 8.5001.
 #[test]
 fn deflation_pp234_238() {
-    let mut c = with(&[POLYNOMIAL]);
+    let mut c = programs(&[POLYNOMIAL]);
     let estimates = "1 0 CHS ENTER 2 0 CHS f / 2";
-    assert_eq!(run(&mut c, estimates), "-1.6667");
+    assert_eq!(run_keys(&mut c, estimates), "-1.6667");
     c.press_keys("STO 0").unwrap();
     assert_close(c.z().to_f64(), 0.0, 1e-4, "Z");
     deflate(&mut c, 26, 0);
-    assert_eq!(run(&mut c, estimates), "0.4000");
+    assert_eq!(run_keys(&mut c, estimates), "0.4000");
     c.press_keys("STO 1").unwrap();
     deflate(&mut c, 30, 1);
-    let shown = run(&mut c, estimates);
+    let shown = run_keys(&mut c, estimates);
     assert_ne!(shown, " Error  8", "third root");
     assert_close(c.x().to_f64(), 8.5, 2e-4, "third root");
     c.press_keys("STO 2").unwrap();
     deflate(&mut c, 34, 2);
-    let shown = run(&mut c, estimates);
+    let shown = run_keys(&mut c, estimates);
     assert_ne!(shown, " Error  8", "fourth root");
     assert_close(c.x().to_f64(), 8.5, 2e-4, "fourth root");
 }
@@ -600,9 +555,9 @@ const SOLVE_IN_A_PROGRAM: Lines = &[
 /// the same way and give no Error 8.
 #[test]
 fn solve_in_a_program_skips_without_a_root_p192() {
-    let mut c = with(&[SOLVE_IN_A_PROGRAM, QUADRATIC]);
+    let mut c = programs(&[SOLVE_IN_A_PROGRAM, QUADRATIC]);
     c.press_keys("9 9 STO 1").unwrap();
-    assert_eq!(run(&mut c, "f sqrt"), "5.0000");
+    assert_eq!(run_keys(&mut c, "f sqrt"), "5.0000");
     assert_eq!(indirect(&c, 1), 5.0);
     assert_eq!(c.run_state(), RunState::Stopped);
 
@@ -615,9 +570,9 @@ fn solve_in_a_program_skips_without_a_root_p192() {
         ("+", "40"),
         ("g GSB", "43 32"),
     ];
-    let mut c = with(&[SOLVE_IN_A_PROGRAM, no_root]);
+    let mut c = programs(&[SOLVE_IN_A_PROGRAM, no_root]);
     c.press_keys("9 9 STO 1").unwrap();
-    let shown = run(&mut c, "f sqrt");
+    let shown = run_keys(&mut c, "f sqrt");
     assert_ne!(shown, " Error  8");
     assert_eq!(indirect(&c, 1), 99.0);
     assert_close(c.x().to_f64(), 0.0, 1e-4, "X");
@@ -635,9 +590,9 @@ fn solve_inside_the_function_is_error_7_p193() {
         ("f SST 2", "42,21, 2"),
         ("g GSB", "43 32"),
     ];
-    let mut c = with(&[nested]);
+    let mut c = programs(&[nested]);
     let free = c.memory_status().uncommitted_registers;
-    assert_eq!(run(&mut c, "0 ENTER 1 f / 1"), " Error  7");
+    assert_eq!(run_keys(&mut c, "0 ENTER 1 f / 1"), " Error  7");
     assert_eq!(c.run_state(), RunState::Stopped);
     // The program stops at the SOLVE inside the function, and the SOLVE stays.
     assert_eq!(c.current_line(), 2);
@@ -645,7 +600,7 @@ fn solve_inside_the_function_is_error_7_p193() {
     clear_error_and_drop(&mut c, 7);
     assert_eq!(c.memory_status().uncommitted_registers, free);
     // A new SOLVE works (and fails the same way) because nothing is left over.
-    assert_eq!(run(&mut c, "0 ENTER 1 f / 1"), " Error  7");
+    assert_eq!(run_keys(&mut c, "0 ENTER 1 f / 1"), " Error  7");
 }
 
 /// Page 192: a SOLVE in a program uses one pending return and the function another, so
@@ -700,12 +655,12 @@ fn pending_returns_p192() {
     ];
     parts.push(seventh);
     parts.push(QUADRATIC);
-    let mut c = with(&parts);
+    let mut c = programs(&parts);
     // GSB 2 reaches label 7 with 5 returns pending: with the SOLVE's own and the
     // function's that is all seven.
-    assert_eq!(run(&mut c, "GSB 2"), "5.0000");
+    assert_eq!(run_keys(&mut c, "GSB 2"), "5.0000");
     // GSB 1 leaves 6 pending: the SOLVE has no room.
-    assert_eq!(run(&mut c, "GSB 1"), " Error  5");
+    assert_eq!(run_keys(&mut c, "GSB 1"), " Error  5");
     assert_eq!(c.current_line(), 24);
     clear_error(&mut c, 5);
 
@@ -735,8 +690,8 @@ fn pending_returns_p192() {
         ("-", "30"),
         ("g GSB", "43 32"),
     ];
-    let mut c = with(&[deep]);
-    assert_eq!(run(&mut c, "0 ENTER 1 0 f / 0"), "3.0000");
+    let mut c = programs(&[deep]);
+    assert_eq!(run_keys(&mut c, "0 ENTER 1 0 f / 0"), "3.0000");
     // As a program line the same function has one level less: the GSB at line 17 meets
     // the full stack, and the program stops there with Error 5, keeping the SOLVE.
     let main: Lines = &[
@@ -748,9 +703,9 @@ fn pending_returns_p192() {
         ("f / 0", "42,10, 0"),
         ("g GSB", "43 32"),
     ];
-    let mut c = with(&[deep, main]);
+    let mut c = programs(&[deep, main]);
     let free = c.memory_status().uncommitted_registers;
-    assert_eq!(run(&mut c, "f sqrt"), " Error  5");
+    assert_eq!(run_keys(&mut c, "f sqrt"), " Error  5");
     assert_eq!(c.current_line(), 17);
     assert_eq!(c.memory_status().uncommitted_registers, free - 5);
     clear_error_and_drop(&mut c, 5);
@@ -771,9 +726,9 @@ fn a_root_approached_from_one_side_is_found() {
         ("-", "30"),
         ("g GSB", "43 32"),
     ];
-    let mut c = with(&[routine]);
+    let mut c = programs(&[routine]);
     c.press_keys("1 4 . 8 4 6 7 4 2 3 6 STO 1").unwrap();
-    let shown = run(
+    let shown = run_keys(
         &mut c,
         "6 . 4 0 7 2 1 4 0 3 6 ENTER 1 1 . 4 0 8 9 6 8 0 7 f / 0",
     );
@@ -795,7 +750,7 @@ fn recording_a_line_while_halted_ignores_the_solve_registers() {
         ("1", "1"),
     ];
     parts.push(padding);
-    let mut c = with(&parts);
+    let mut c = programs(&parts);
     // 14 bytes fill 2 registers. Start the SOLVE, halt it, then take all but 5 of the
     // free registers: R2 to R57 (56) and 2 for the program leave 6, 5 of them the SOLVE's.
     c.press_keys("0 ENTER 1 0 f / 0").unwrap();
@@ -813,20 +768,20 @@ fn recording_a_line_while_halted_ignores_the_solve_registers() {
 /// as used while the search is in progress.
 #[test]
 fn solve_needs_five_registers_p193() {
-    let mut c = with(&[QUADRATIC]);
+    let mut c = programs(&[QUADRATIC]);
     let program_registers = usize::from(c.memory_status().program_registers);
     // Leave 4 free: R2 to R(dd) take dd - 1 of the 64, program memory the rest.
     let dd = 61 - program_registers;
     assert_display(&mut c, &dim_keys(dd), &format!("{dd}.0000"));
     assert_eq!(c.memory_status().uncommitted_registers, 4);
-    assert_eq!(run(&mut c, "0 ENTER 1 0 f / 0"), " Error 10");
+    assert_eq!(run_keys(&mut c, "0 ENTER 1 0 f / 0"), " Error 10");
     // Nothing changed: the estimates are still there.
     assert_eq!([c.x().to_f64(), c.y().to_f64()], [10.0, 0.0]);
     c.press_keys("ENTER").unwrap();
     // One more register and it runs.
     c.press_keys(&dim_keys(dd - 1)).unwrap();
     assert_eq!(c.memory_status().uncommitted_registers, 5);
-    assert_eq!(run(&mut c, "0 ENTER 1 0 f / 0"), "5.0000");
+    assert_eq!(run_keys(&mut c, "0 ENTER 1 0 f / 0"), "5.0000");
     // It holds no registers once it has finished.
     assert_eq!(c.memory_status().uncommitted_registers, 5);
 }
@@ -841,7 +796,7 @@ fn dim_keys(dd: usize) -> String {
 /// the function, and released when it is dropped.
 #[test]
 fn halted_solve_holds_its_registers() {
-    let mut c = with(&[QUADRATIC]);
+    let mut c = programs(&[QUADRATIC]);
     let free = c.memory_status().uncommitted_registers;
     c.press_keys("0 ENTER 1 0 f / 0").unwrap();
     assert_eq!(c.run_state(), RunState::Running);
@@ -865,14 +820,14 @@ fn halted_solve_holds_its_registers() {
 #[test]
 fn clearing_the_return_stack_drops_the_solve() {
     let halted = || {
-        let mut c = with(&[QUADRATIC]);
+        let mut c = programs(&[QUADRATIC]);
         c.press_keys("0 ENTER 1 0 f / 0").unwrap();
         c.step(3);
         c.press_keys("ON").unwrap();
         assert_eq!(c.run_state(), RunState::Stopped);
         c
     };
-    let free = with(&[QUADRATIC]).memory_status().uncommitted_registers;
+    let free = programs(&[QUADRATIC]).memory_status().uncommitted_registers;
     for keys in [
         "GSB 0",
         "f RDN",
@@ -901,8 +856,8 @@ fn clearing_the_return_stack_drops_the_solve() {
 #[test]
 fn run_stop_halts_and_resumes_the_solve() {
     let plain = {
-        let mut c = with(&[QUADRATIC]);
-        run(&mut c, "0 ENTER 1 0 f / 0")
+        let mut c = programs(&[QUADRATIC]);
+        run_keys(&mut c, "0 ENTER 1 0 f / 0")
     };
     // The same function with an R/S at its start halts at every evaluation.
     let halting: Lines = &[
@@ -916,7 +871,7 @@ fn run_stop_halts_and_resumes_the_solve() {
         ("-", "30"),
         ("g GSB", "43 32"),
     ];
-    let mut c = with(&[halting]);
+    let mut c = programs(&[halting]);
     c.press_keys("0 ENTER 1 0 f / 0").unwrap();
     let mut halts = 0;
     loop {
@@ -926,7 +881,7 @@ fn run_stop_halts_and_resumes_the_solve() {
         }
         // Halted inside the function with x in X (and in Y, Z and T).
         let x = c.x().to_f64();
-        assert_eq!(stack(&c), [x, x, x, x]);
+        assert_eq!(stack_f64(&c), [x, x, x, x]);
         halts += 1;
         c.press_keys("R/S").unwrap();
         assert_eq!(c.run_state(), RunState::Running);
@@ -953,7 +908,7 @@ const SINGLE_DIGIT_QUADRATIC: Lines = &[
 /// the solver run, and the last SST ends as SOLVE does.
 #[test]
 fn single_step_through_a_solve() {
-    let mut c = with(&[SOLVE_IN_A_PROGRAM, SINGLE_DIGIT_QUADRATIC]);
+    let mut c = programs(&[SOLVE_IN_A_PROGRAM, SINGLE_DIGIT_QUADRATIC]);
     c.press_keys("GTO sqrt").unwrap();
     assert_eq!(c.current_line(), 1);
     // LBL A, 0, ENTER and 8 run first.
@@ -967,7 +922,7 @@ fn single_step_through_a_solve() {
     // estimate.
     assert_eq!(c.current_line(), 9);
     assert_eq!(c.run_state(), RunState::Stopped);
-    assert_eq!(stack(&c), [0.0, 0.0, 0.0, 0.0]);
+    assert_eq!(stack_f64(&c), [0.0, 0.0, 0.0, 0.0]);
     let mut evaluations = 1;
     let mut steps = 0;
     while c.current_line() != 6 {
@@ -997,12 +952,12 @@ fn single_step_through_a_solve() {
 /// descriptor given as an estimate.
 #[test]
 fn missing_label_and_descriptor_estimates() {
-    let mut c = with(&[QUADRATIC]);
+    let mut c = programs(&[QUADRATIC]);
     assert_display(&mut c, "0 ENTER 1 0 f / 9", " Error  4");
     clear_error(&mut c, 4);
     assert_eq!(c.run_state(), RunState::Stopped);
     // The same SOLVE as a program line: the program stops at it.
-    let mut c = with(&[
+    let mut c = programs(&[
         &[
             ("f SST sqrt", "42,21,11"),
             ("f / 9", "42,10, 9"),
@@ -1010,11 +965,11 @@ fn missing_label_and_descriptor_estimates() {
         ],
         QUADRATIC,
     ]);
-    assert_eq!(run(&mut c, "f sqrt"), " Error  4");
+    assert_eq!(run_keys(&mut c, "f sqrt"), " Error  4");
     assert_eq!(c.current_line(), 2);
     clear_error(&mut c, 4);
     // A descriptor in X: DIM A, then RCL MATRIX A.
-    let mut c = with(&[QUADRATIC]);
+    let mut c = programs(&[QUADRATIC]);
     assert_display(&mut c, "2 ENTER 2 f SIN sqrt RCL CHS sqrt", "A     2  2");
     assert_display(&mut c, "f / 0", " Error  1");
 }
@@ -1031,7 +986,7 @@ fn complex_mode_uses_the_real_stack() {
         ("RCL + 5", "45,40, 5"),
         ("g GSB", "43 32"),
     ];
-    let mut c = with(&[add_r5]);
+    let mut c = programs(&[add_r5]);
     c.press_keys("3 CHS STO 5").unwrap();
     // f I with 4 in Y and 5 in X leaves 4 + 5i in X, 0 in Y.
     c.press_keys("4 ENTER 5 f TAN").unwrap();
@@ -1041,7 +996,7 @@ fn complex_mode_uses_the_real_stack() {
         [i.x(), i.y(), i.z(), i.t()].map(|r| r.to_f64())
     };
     assert_eq!(before[0], 5.0);
-    assert_eq!(run(&mut c, "f / 0"), "3.0000");
+    assert_eq!(run_keys(&mut c, "f / 0"), "3.0000");
     assert_eq!(c.x().to_f64(), 3.0);
     let after = {
         let i = c.imaginary_stack().unwrap();
@@ -1148,7 +1103,7 @@ const ZERO_TO_PI_RADIANS: &str = "0 ENTER g EEX g 8";
 /// Runs the ∫ that `keys` start and returns the integral and its uncertainty.
 #[track_caller]
 fn integral(c: &mut Calculator, keys: &str) -> (f64, f64) {
-    let shown = run(c, keys);
+    let shown = run_keys(c, keys);
     assert!(!shown.starts_with(" Error"), "{keys}: {shown}");
     (c.x().to_f64(), c.y().to_f64())
 }
@@ -1157,15 +1112,15 @@ fn integral(c: &mut Calculator, keys: &str) -> (f64, f64) {
 /// then divided by π.
 #[test]
 fn bessel_integrals_pp196_198() {
-    let mut c = with(&[COS_SIN, COS_THETA_MINUS_SIN]);
+    let mut c = programs(&[COS_SIN, COS_THETA_MINUS_SIN]);
     assert_display(&mut c, ZERO_TO_PI_RADIANS, "3.1416");
     // Page 196: 2.4040. The value is 2.404005432, which an original HP-15C also returns
     // (docs/measurements.md runs 2, 3, 10 and 12); the exact integral is 2.40393943.
-    assert_eq!(run(&mut c, "f * 0"), "2.4040");
+    assert_eq!(run_keys(&mut c, "f * 0"), "2.4040");
     assert_close(c.x().to_f64(), 2.404_005_432, 1e-8, "J0(1) × π");
     assert_display(&mut c, "g EEX /", "0.7652");
     c.press_keys(ZERO_TO_PI_RADIANS).unwrap();
-    assert_eq!(run(&mut c, "f * 1"), "1.3825");
+    assert_eq!(run_keys(&mut c, "f * 1"), "1.3825");
     assert_display(&mut c, "g EEX /", "0.4401");
 }
 
@@ -1173,9 +1128,9 @@ fn bessel_integrals_pp196_198() {
 /// sampled the lower limit 0.
 #[test]
 fn sine_integral_does_not_sample_the_limit_p199() {
-    let mut c = with(&[SINC]);
+    let mut c = programs(&[SINC]);
     assert_display(&mut c, "0 ENTER 2 g 8", "2.0000");
-    assert_eq!(run(&mut c, "f * . 2"), "1.6054");
+    assert_eq!(run_keys(&mut c, "f * . 2"), "1.6054");
     // Si(2) = 1.6054129768; the FIX 4 uncertainty is 1E-4, and the error is well inside it.
     assert_close(c.x().to_f64(), 1.605_412_977, 1e-4, "Si(2)");
 }
@@ -1184,11 +1139,11 @@ fn sine_integral_does_not_sample_the_limit_p199() {
 /// Z and T, and the actual error below the uncertainty.
 #[test]
 fn uncertainty_follows_the_display_format_pp201_203() {
-    let mut c = with(&[COS_THETA_MINUS_SIN]);
+    let mut c = programs(&[COS_THETA_MINUS_SIN]);
     c.press_keys(ZERO_TO_PI_RADIANS).unwrap();
     c.press_keys("f 8 2").unwrap();
     // Page 201: 1.38 00.
-    assert_eq!(run(&mut c, "f * 1"), "1.38     00");
+    assert_eq!(run_keys(&mut c, "f * 1"), "1.38     00");
     let (i2, u2) = (c.x().to_f64(), c.y().to_f64());
     // Z holds the upper limit π (to 10 digits) and T the lower limit 0.
     assert_close(c.z().to_f64(), std::f64::consts::PI, 1e-9, "Z");
@@ -1208,7 +1163,7 @@ fn uncertainty_follows_the_display_format_pp201_203() {
     );
     assert_eq!(c.y().to_f64(), 0.0);
     assert_eq!([c.z().to_f64(), c.t().to_f64()], [i2, u2]);
-    assert_eq!(run(&mut c, "f * 1"), "1.3825   00");
+    assert_eq!(run_keys(&mut c, "f * 1"), "1.3825   00");
     let (i4, u4) = (c.x().to_f64(), c.y().to_f64());
     // The Handbook prints 1.7091E-05.
     assert!(u4 > 1.7091e-5 / 3.0 && u4 < 1.7091e-5 * 3.0, "{u4}");
@@ -1222,7 +1177,7 @@ fn uncertainty_follows_the_display_format_pp201_203() {
 /// and 7.7807E-3 in SCI 4, which takes about twice as long as SCI 2.
 #[test]
 fn j4_integral_pp242_245() {
-    let mut c = with(&[J4_INTEGRAND]);
+    let mut c = programs(&[J4_INTEGRAND]);
     c.press_keys(ZERO_TO_PI_RADIANS).unwrap();
     c.press_keys("f 8 2").unwrap();
     let (i2, u2) = integral(&mut c, "f * 0");
@@ -1232,7 +1187,7 @@ fn j4_integral_pp242_245() {
     assert!((i2 - J4_TIMES_PI).abs() < u2, "{i2} ± {u2}");
     assert!(u2 > 1.44e-3 && u2 < 1.46e-3, "{u2}");
     let runs2 = {
-        let mut c = with(&[J4_INTEGRAND]);
+        let mut c = programs(&[J4_INTEGRAND]);
         c.press_keys(ZERO_TO_PI_RADIANS).unwrap();
         c.press_keys("f 8 2").unwrap();
         count_runs(&mut c, "f * 0", 1)
@@ -1244,7 +1199,7 @@ fn j4_integral_pp242_245() {
     assert_eq!(i3, i2);
     assert_close(u3, 1.448e-4, 1e-7, "Y in SCI 3");
     let runs3 = {
-        let mut c = with(&[J4_INTEGRAND]);
+        let mut c = programs(&[J4_INTEGRAND]);
         c.press_keys(ZERO_TO_PI_RADIANS).unwrap();
         c.press_keys("f 8 3").unwrap();
         count_runs(&mut c, "f * 0", 1)
@@ -1258,7 +1213,7 @@ fn j4_integral_pp242_245() {
     // The error is smaller than in SCI 2, as the Handbook shows (5.3E-6 and 2E-7).
     assert!((i4 - J4_TIMES_PI).abs() < (i2 - J4_TIMES_PI).abs());
     let runs4 = {
-        let mut c = with(&[J4_INTEGRAND]);
+        let mut c = programs(&[J4_INTEGRAND]);
         c.press_keys(ZERO_TO_PI_RADIANS).unwrap();
         c.press_keys("f 8 4").unwrap();
         count_runs(&mut c, "f * 0", 1)
@@ -1278,17 +1233,17 @@ fn the_function_sees_x_in_every_register_p197() {
         ("+", "40"),
         ("g GSB", "43 32"),
     ];
-    let mut c = with(&[sum_of_stack]);
-    assert_eq!(run(&mut c, "0 ENTER 2 f * 1"), "8.0000");
+    let mut c = programs(&[sum_of_stack]);
+    assert_eq!(run_keys(&mut c, "0 ENTER 2 f * 1"), "8.0000");
 }
 
 /// Page 202: after an integral X is the integral, Y its uncertainty, Z the upper and T
 /// the lower limit; stack lift is enabled, so a number keyed next lifts the stack.
 #[test]
 fn stack_after_the_integral_p202() {
-    let mut c = with(&[IDENTITY]);
+    let mut c = programs(&[IDENTITY]);
     c.press_keys("1 ENTER 3").unwrap();
-    assert_eq!(run(&mut c, "f * 1"), "4.0000");
+    assert_eq!(run_keys(&mut c, "f * 1"), "4.0000");
     assert_eq!(c.run_state(), RunState::Stopped);
     assert_eq!(c.current_line(), 0);
     let (y, z, t) = (c.y().to_f64(), c.z().to_f64(), c.t().to_f64());
@@ -1297,7 +1252,7 @@ fn stack_after_the_integral_p202() {
     // LASTx holds the integral (p. 257).
     assert_eq!(c.last_x().to_f64(), 4.0);
     c.press_keys("7").unwrap();
-    assert_eq!(stack(&c), [7.0, 4.0, y, 3.0]);
+    assert_eq!(stack_f64(&c), [7.0, 4.0, y, 3.0]);
 }
 
 /// An integral with a = b has the value 0 and the uncertainty 0 without a sample (*not
@@ -1305,15 +1260,15 @@ fn stack_after_the_integral_p202() {
 #[test]
 fn equal_and_reversed_limits() {
     // A line before the label would show if the program ran after the integral.
-    let mut c = with(&[&[("7", "7")], IDENTITY]);
+    let mut c = programs(&[&[("7", "7")], IDENTITY]);
     c.press_keys("5 ENTER 5 f * 1").unwrap();
     assert_eq!(c.run_state(), RunState::Stopped);
     assert_eq!(c.current_line(), 0);
     assert_eq!(c.step(100), RunState::Stopped);
-    assert_eq!(stack(&c), [0.0, 0.0, 5.0, 5.0]);
-    let mut c = with(&[IDENTITY]);
+    assert_eq!(stack_f64(&c), [0.0, 0.0, 5.0, 5.0]);
+    let mut c = programs(&[IDENTITY]);
     assert_eq!(count_runs(&mut c, "5 ENTER 5 f * 1", 1), 0);
-    assert_eq!(stack(&c), [0.0, 0.0, 5.0, 5.0]);
+    assert_eq!(stack_f64(&c), [0.0, 0.0, 5.0, 5.0]);
     assert_eq!(c.last_x().to_f64(), 0.0);
 
     let (forward, forward_u) = integral(&mut c, "0 ENTER 3 f * 1");
@@ -1337,7 +1292,7 @@ fn lastx_holds_the_current_approximation_p257() {
         ("COS", "24"),
         ("g GSB", "43 32"),
     ];
-    let mut c = with(&[halting]);
+    let mut c = programs(&[halting]);
     c.press_keys(ZERO_TO_PI_RADIANS).unwrap();
     c.press_keys("f * 0").unwrap();
     let mut seen = Vec::new();
@@ -1371,9 +1326,9 @@ fn lastx_holds_the_current_approximation_p257() {
 #[test]
 fn run_stop_halts_and_resumes_the_integral_p257() {
     let plain = {
-        let mut c = with(&[COS_SIN]);
+        let mut c = programs(&[COS_SIN]);
         c.press_keys(ZERO_TO_PI_RADIANS).unwrap();
-        (run(&mut c, "f * 0"), c.x().to_f64(), c.y().to_f64())
+        (run_keys(&mut c, "f * 0"), c.x().to_f64(), c.y().to_f64())
     };
     let halting: Lines = &[
         ("f SST 0", "42,21, 0"),
@@ -1382,7 +1337,7 @@ fn run_stop_halts_and_resumes_the_integral_p257() {
         ("COS", "24"),
         ("g GSB", "43 32"),
     ];
-    let mut c = with(&[halting]);
+    let mut c = programs(&[halting]);
     c.press_keys(ZERO_TO_PI_RADIANS).unwrap();
     c.press_keys("f * 0").unwrap();
     let mut halts = 0;
@@ -1393,7 +1348,7 @@ fn run_stop_halts_and_resumes_the_integral_p257() {
         }
         // Halted inside the function with x in X, Y, Z and T.
         let x = c.x().to_f64();
-        assert_eq!(stack(&c), [x, x, x, x]);
+        assert_eq!(stack_f64(&c), [x, x, x, x]);
         halts += 1;
         c.press_keys("R/S").unwrap();
         assert_eq!(c.run_state(), RunState::Running);
@@ -1415,7 +1370,7 @@ fn single_step_through_an_integral() {
         ("f * 1", "42,20, 1"),
         ("STO 1", "44  1"),
     ];
-    let mut c = with(&[main, IDENTITY]);
+    let mut c = programs(&[main, IDENTITY]);
     c.press_keys("GTO sqrt").unwrap();
     for _ in 0..4 {
         c.press_keys("SST").unwrap();
@@ -1426,7 +1381,7 @@ fn single_step_through_an_integral() {
     // The function starts at line 7 (LBL 1), which SST ran too, so it stops at the RTN on
     // line 8; the stack holds the first x, the middle.
     assert_eq!(c.current_line(), 8);
-    assert_eq!(stack(&c), [0.5, 0.5, 0.5, 0.5]);
+    assert_eq!(stack_f64(&c), [0.5, 0.5, 0.5, 0.5]);
     let mut runs = 1;
     let mut steps = 0;
     while c.current_line() != 6 {
@@ -1459,8 +1414,8 @@ fn integral_as_a_program_line_p203() {
         ("x<>y", "34"),
         ("STO 2", "44  2"),
     ];
-    let mut c = with(&[main, IDENTITY]);
-    run(&mut c, "f sqrt");
+    let mut c = programs(&[main, IDENTITY]);
+    run_keys(&mut c, "f sqrt");
     assert_eq!(c.run_state(), RunState::Stopped);
     // The lines after the ∫ ran: R1 is the integral and R2 its uncertainty.
     assert_eq!(indirect(&c, 1), 4.5);
@@ -1481,16 +1436,16 @@ fn integral_inside_an_integral_is_error_7_p203() {
         ("f SST 2", "42,21, 2"),
         ("g GSB", "43 32"),
     ];
-    let mut c = with(&[nested]);
+    let mut c = programs(&[nested]);
     let free = c.memory_status().uncommitted_registers;
-    assert_eq!(run(&mut c, "0 ENTER 1 f * 1"), " Error  7");
+    assert_eq!(run_keys(&mut c, "0 ENTER 1 f * 1"), " Error  7");
     assert_eq!(c.run_state(), RunState::Stopped);
     // The program stops at the ∫ inside the function, and the ∫ stays.
     assert_eq!(c.current_line(), 2);
     assert_eq!(c.memory_status().uncommitted_registers, free - 23);
     clear_error_and_drop(&mut c, 7);
     assert_eq!(c.memory_status().uncommitted_registers, free);
-    assert_eq!(run(&mut c, "0 ENTER 1 f * 1"), " Error  7");
+    assert_eq!(run_keys(&mut c, "0 ENTER 1 f * 1"), " Error  7");
     clear_error_and_drop(&mut c, 7);
 
     // ∫ → function SOLVEs label 4 → whose function integrates again.
@@ -1502,16 +1457,16 @@ fn integral_inside_an_integral_is_error_7_p203() {
         ("f * 1", "42,20, 1"),
         ("g GSB", "43 32"),
     ];
-    let mut c = with(&[through_a_solve]);
+    let mut c = programs(&[through_a_solve]);
     let free = c.memory_status().uncommitted_registers;
-    assert_eq!(run(&mut c, "0 ENTER 1 f * 1"), " Error  7");
+    assert_eq!(run_keys(&mut c, "0 ENTER 1 f * 1"), " Error  7");
     assert_eq!(c.current_line(), 5);
     assert_eq!(c.memory_status().uncommitted_registers, free - 23);
     clear_error_and_drop(&mut c, 7);
     assert_eq!(c.memory_status().uncommitted_registers, free);
     // Nothing is left over: the returns are empty and a plain integral works.
-    let mut c = with(&[IDENTITY]);
-    assert_eq!(run(&mut c, "0 ENTER 2 f * 1"), "2.0000");
+    let mut c = programs(&[IDENTITY]);
+    assert_eq!(run_keys(&mut c, "0 ENTER 2 f * 1"), "2.0000");
 }
 
 /// Page 193: a SOLVE can run inside the function of a ∫. The function r with r² = x is
@@ -1532,12 +1487,12 @@ fn solve_inside_the_function_of_an_integral_p193() {
         ("-", "30"),
         ("g GSB", "43 32"),
     ];
-    let mut c = with(&[root_of_x]);
-    assert_eq!(run(&mut c, "0 ENTER 4 f * 1"), "5.3333");
+    let mut c = programs(&[root_of_x]);
+    assert_eq!(run_keys(&mut c, "0 ENTER 4 f * 1"), "5.3333");
     assert_close(c.x().to_f64(), 16.0 / 3.0, 5e-5, "∫ √x dx");
     assert_eq!(c.run_state(), RunState::Stopped);
     // Neither is left running.
-    let free = with(&[root_of_x]).memory_status().uncommitted_registers;
+    let free = programs(&[root_of_x]).memory_status().uncommitted_registers;
     assert_eq!(c.memory_status().uncommitted_registers, free);
 }
 
@@ -1554,8 +1509,8 @@ fn integral_inside_the_function_of_a_solve_p193() {
         ("-", "30"),
         ("g GSB", "43 32"),
     ];
-    let mut c = with(&[area_minus_two, IDENTITY]);
-    assert_eq!(run(&mut c, "1 ENTER 3 f / 2"), "2.0000");
+    let mut c = programs(&[area_minus_two, IDENTITY]);
+    assert_eq!(run_keys(&mut c, "1 ENTER 3 f / 2"), "2.0000");
     assert_close(c.x().to_f64(), 2.0, 1e-8, "b");
     // The same as a program line of the SOLVE.
     let main: Lines = &[
@@ -1566,8 +1521,8 @@ fn integral_inside_the_function_of_a_solve_p193() {
         ("f / 2", "42,10, 2"),
         ("g GSB", "43 32"),
     ];
-    let mut c = with(&[main, area_minus_two, IDENTITY]);
-    assert_eq!(run(&mut c, "f sqrt"), "2.0000");
+    let mut c = programs(&[main, area_minus_two, IDENTITY]);
+    assert_eq!(run_keys(&mut c, "f sqrt"), "2.0000");
 }
 
 /// Page 204 and Appendix C: ∫ needs 23 pool registers, a SOLVE needs 5, and a ∫ inside a
@@ -1583,20 +1538,20 @@ fn integral_needs_23_registers_p204() {
         ("-", "30"),
         ("g GSB", "43 32"),
     ];
-    let mut c = with(&[area_minus_two, IDENTITY]);
+    let mut c = programs(&[area_minus_two, IDENTITY]);
     let program_registers = usize::from(c.memory_status().program_registers);
     // Leave 22 free: R2 to R(dd) take dd - 1 of the 64, program memory the rest.
     let dd = 43 - program_registers;
     assert_display(&mut c, &dim_keys(dd), &format!("{dd}.0000"));
     assert_eq!(c.memory_status().uncommitted_registers, 22);
     // A ∫ alone.
-    assert_eq!(run(&mut c, "0 ENTER 2 f * 1"), " Error 10");
+    assert_eq!(run_keys(&mut c, "0 ENTER 2 f * 1"), " Error 10");
     // Nothing changed: the limits are still there.
     assert_eq!([c.x().to_f64(), c.y().to_f64()], [2.0, 0.0]);
     clear_error(&mut c, 10);
     // A SOLVE already holding 5 does not help: its function's ∫ is Error 10, and the
     // SOLVE stays until a keyboard RTN drops it.
-    assert_eq!(run(&mut c, "1 ENTER 3 f / 2"), " Error 10");
+    assert_eq!(run_keys(&mut c, "1 ENTER 3 f / 2"), " Error 10");
     assert_eq!(c.current_line(), 4);
     assert_eq!(c.memory_status().uncommitted_registers, 17);
     clear_error_and_drop(&mut c, 10);
@@ -1604,8 +1559,8 @@ fn integral_needs_23_registers_p204() {
     // One more register and both run.
     c.press_keys(&dim_keys(dd - 1)).unwrap();
     assert_eq!(c.memory_status().uncommitted_registers, 23);
-    assert_eq!(run(&mut c, "0 ENTER 2 f * 1"), "2.0000");
-    assert_eq!(run(&mut c, "1 ENTER 3 f / 2"), "2.0000");
+    assert_eq!(run_keys(&mut c, "0 ENTER 2 f * 1"), "2.0000");
+    assert_eq!(run_keys(&mut c, "1 ENTER 3 f / 2"), "2.0000");
     // Both hold nothing once they have finished.
     assert_eq!(c.memory_status().uncommitted_registers, 23);
 }
@@ -1638,13 +1593,13 @@ fn halted_integrals_hold_their_registers_and_are_dropped_with_the_returns() {
         ("g GSB", "43 32"),
     ];
     let halted = |keys: &str| {
-        let mut c = with(&[halting_identity]);
+        let mut c = programs(&[halting_identity]);
         c.press_keys(keys).unwrap();
         run_to_stop(&mut c);
         assert_ne!(c.current_line(), 0, "{keys}");
         c
     };
-    let free = with(&[halting_identity])
+    let free = programs(&[halting_identity])
         .memory_status()
         .uncommitted_registers;
     for (keys, held) in [
@@ -1677,7 +1632,7 @@ fn halted_integrals_hold_their_registers_and_are_dropped_with_the_returns() {
         // An edit in P/R mode and a program load.
         let mut c = halted(keys);
         c.press_keys("g R/S 1").unwrap();
-        let mut edited = with(&[halting_identity]);
+        let mut edited = programs(&[halting_identity]);
         edited.press_keys("g R/S 1").unwrap();
         assert_eq!(
             c.memory_status().uncommitted_registers,
@@ -1759,12 +1714,12 @@ fn pending_returns_p203() {
     let mut parts: Vec<Lines> = chain.to_vec();
     parts.push(seventh);
     parts.push(identity);
-    let mut c = with(&parts);
+    let mut c = programs(&parts);
     // GSB 2 reaches label 7 with 5 returns pending: the ∫'s own and the function's make
     // seven.
-    assert_eq!(run(&mut c, "GSB 2"), "0.5000");
+    assert_eq!(run_keys(&mut c, "GSB 2"), "0.5000");
     // GSB 1 leaves 6 pending: the ∫ has no room.
-    assert_eq!(run(&mut c, "GSB 1"), " Error  5");
+    assert_eq!(run_keys(&mut c, "GSB 1"), " Error  5");
     assert_eq!(c.current_line(), 23);
     clear_error(&mut c, 5);
 
@@ -1794,9 +1749,9 @@ fn pending_returns_p203() {
         ("-", "30"),
         ("g GSB", "43 32"),
     ];
-    let mut c = with(&[deep]);
+    let mut c = programs(&[deep]);
     // ∫₀¹⁰ (x − 3) dx = 50 − 30.
-    assert_eq!(run(&mut c, "0 ENTER 1 0 f * 0"), "20.0000");
+    assert_eq!(run_keys(&mut c, "0 ENTER 1 0 f * 0"), "20.0000");
     // As a program line the same function has one level less.
     let main: Lines = &[
         ("f SST sqrt", "42,21,11"),
@@ -1807,9 +1762,9 @@ fn pending_returns_p203() {
         ("f * 0", "42,20, 0"),
         ("g GSB", "43 32"),
     ];
-    let mut c = with(&[deep, main]);
+    let mut c = programs(&[deep, main]);
     let free = c.memory_status().uncommitted_registers;
-    assert_eq!(run(&mut c, "f sqrt"), " Error  5");
+    assert_eq!(run_keys(&mut c, "f sqrt"), " Error  5");
     assert_eq!(c.current_line(), 17);
     assert_eq!(c.memory_status().uncommitted_registers, free - 23);
     clear_error_and_drop(&mut c, 5);
@@ -1820,12 +1775,12 @@ fn pending_returns_p203() {
 /// descriptor in the limits or returned by the function.
 #[test]
 fn missing_label_and_descriptors() {
-    let mut c = with(&[IDENTITY]);
+    let mut c = programs(&[IDENTITY]);
     assert_display(&mut c, "0 ENTER 1 f * 9", " Error  4");
     clear_error(&mut c, 4);
     assert_eq!(c.run_state(), RunState::Stopped);
     // The same ∫ as a program line: the program stops at it.
-    let mut c = with(&[
+    let mut c = programs(&[
         &[
             ("f SST sqrt", "42,21,11"),
             ("f * 9", "42,20, 9"),
@@ -1833,22 +1788,22 @@ fn missing_label_and_descriptors() {
         ],
         IDENTITY,
     ]);
-    assert_eq!(run(&mut c, "f sqrt"), " Error  4");
+    assert_eq!(run_keys(&mut c, "f sqrt"), " Error  4");
     assert_eq!(c.current_line(), 2);
     clear_error(&mut c, 4);
     // A descriptor in X: DIM A, then RCL MATRIX A.
-    let mut c = with(&[IDENTITY]);
+    let mut c = programs(&[IDENTITY]);
     assert_display(&mut c, "2 ENTER 2 f SIN sqrt RCL CHS sqrt", "A     2  2");
     assert_display(&mut c, "f * 1", " Error  1");
     // The function leaves the descriptor of A in X: Error 1 at its RTN, and the ∫ is gone.
-    let mut c = with(&[&[
+    let mut c = programs(&[&[
         ("f SST 1", "42,21, 1"),
         ("RCL CHS sqrt", "45,16,11"),
         ("g GSB", "43 32"),
     ]]);
     let free = c.memory_status().uncommitted_registers;
     c.press_keys("2 ENTER 2 f SIN sqrt").unwrap();
-    assert_eq!(run(&mut c, "0 ENTER 1 f * 1"), " Error  1");
+    assert_eq!(run_keys(&mut c, "0 ENTER 1 f * 1"), " Error  1");
     c.press_keys("ENTER").unwrap();
     assert!(c.memory_status().uncommitted_registers >= free - 4);
 }
@@ -1859,17 +1814,17 @@ fn missing_label_and_descriptors() {
 #[test]
 fn an_error_in_the_function_keeps_the_integral() {
     let reciprocal: Lines = &[("f SST 1", "42,21, 1"), ("1/x", "15"), ("g GSB", "43 32")];
-    let mut c = with(&[reciprocal]);
+    let mut c = programs(&[reciprocal]);
     let free = c.memory_status().uncommitted_registers;
     // The middle of −1 to 1 is 0.
-    assert_eq!(run(&mut c, "1 CHS ENTER 1 f * 1"), " Error  0");
+    assert_eq!(run_keys(&mut c, "1 CHS ENTER 1 f * 1"), " Error  0");
     assert_eq!(c.current_line(), 2);
     assert_eq!(c.memory_status().uncommitted_registers, free - 23);
     clear_error(&mut c, 0);
     c.press_keys("g GSB").unwrap();
     assert_eq!(c.memory_status().uncommitted_registers, free);
     // As a program line.
-    let mut c = with(&[
+    let mut c = programs(&[
         &[
             ("f SST sqrt", "42,21,11"),
             ("1", "1"),
@@ -1881,7 +1836,7 @@ fn an_error_in_the_function_keeps_the_integral() {
         ],
         reciprocal,
     ]);
-    let free = with(&[
+    let free = programs(&[
         &[
             ("f SST sqrt", "42,21,11"),
             ("1", "1"),
@@ -1895,7 +1850,7 @@ fn an_error_in_the_function_keeps_the_integral() {
     ])
     .memory_status()
     .uncommitted_registers;
-    assert_eq!(run(&mut c, "f sqrt"), " Error  0");
+    assert_eq!(run_keys(&mut c, "f sqrt"), " Error  0");
     assert_eq!(c.memory_status().uncommitted_registers, free - 23);
     clear_error(&mut c, 0);
     // R/S runs the failing line again, which fails again at the same x.
@@ -1913,7 +1868,7 @@ fn an_error_in_the_function_keeps_the_integral() {
 #[test]
 fn uncertainty_for_each_digit_count_p247() {
     let uncertainty = |format: &str| {
-        let mut c = with(&[COS_SIN]);
+        let mut c = programs(&[COS_SIN]);
         c.press_keys(ZERO_TO_PI_RADIANS).unwrap();
         c.press_keys(format).unwrap();
         integral(&mut c, "f * 0").1
@@ -1962,11 +1917,11 @@ fn negative_digit_counts_from_i_p247() {
     // Runs the integral of cos (sin θ) from 0 to π with `format` selected, after storing
     // `i` in I; returns the display format, the shown integral and the uncertainty.
     let integrate = |setup: &str| {
-        let mut c = with(&[COS_SIN]);
+        let mut c = programs(&[COS_SIN]);
         c.press_keys(ZERO_TO_PI_RADIANS).unwrap();
         c.press_keys(setup).unwrap();
         c.press_keys("0 ENTER g EEX").unwrap();
-        let shown = run(&mut c, "f * 0");
+        let shown = run_keys(&mut c, "f * 0");
         (c.notation(), shown, c.y().to_f64())
     };
     for (direct, indirect, zero) in [
@@ -2011,7 +1966,7 @@ fn complex_mode_uses_the_real_stack_for_an_integral() {
         ("RCL + 5", "45,40, 5"),
         ("g GSB", "43 32"),
     ];
-    let mut c = with(&[add_r5]);
+    let mut c = programs(&[add_r5]);
     c.press_keys("3 STO 5").unwrap();
     // f I with 0, 4 and 5 in Z, Y and X leaves 4 + 5i in X with real Y = 0.
     c.press_keys("0 ENTER 4 ENTER 5 f TAN").unwrap();
@@ -2023,7 +1978,7 @@ fn complex_mode_uses_the_real_stack_for_an_integral() {
     assert_eq!(before[0], 5.0);
     // The limits are the real parts: 0 in Y and 4 in X. ∫₀⁴ (x + 3) dx = 8 + 12.
     assert_eq!([c.x().to_f64(), c.y().to_f64()], [4.0, 0.0]);
-    assert_eq!(run(&mut c, "f * 1"), "20.0000");
+    assert_eq!(run_keys(&mut c, "f * 1"), "20.0000");
     assert!(c.is_complex_mode());
     let after = {
         let i = c.imaginary_stack().unwrap();
@@ -2169,11 +2124,11 @@ fn measured_integrals() {
         (16, '3', "g EEX", "f 7 4", 31, 1_382_459_022, 1_570_801_327),
     ];
     for (run_number, label, upper, format, count, x_digits, y_digits) in runs {
-        let mut c = with(&[measured_integrand(label)]);
+        let mut c = programs(&[measured_integrand(label)]);
         c.press_keys("g 8").unwrap();
         c.press_keys(format).unwrap();
         c.press_keys(&format!("0 STO 0 0 ENTER {upper}")).unwrap();
-        let shown = run(&mut c, &format!("f * {label}"));
+        let shown = run_keys(&mut c, &format!("f * {label}"));
         assert!(!shown.starts_with(" Error"), "run {run_number}: {shown}");
         let runs_counted = indirect(&c, 0);
         assert_eq!(
@@ -2201,7 +2156,7 @@ fn measured_integrals() {
 /// makes the display blink.
 #[test]
 fn an_overflowing_integral_sets_flag_9() {
-    let mut c = with(&[&[
+    let mut c = programs(&[&[
         ("f SST 1", "42,21, 1"),
         ("9", "9"),
         ("EEX", "26"),
@@ -2212,7 +2167,7 @@ fn an_overflowing_integral_sets_flag_9() {
     // The integral of 9E99 from 0 to 9E99.
     c.press_keys("0 ENTER 9 EEX 9 9").unwrap();
     assert!(!c.display().blinking);
-    run(&mut c, "f * 1");
+    run_keys(&mut c, "f * 1");
     assert_eq!(c.x().to_f64(), 9.999_999_999e99);
     assert!(c.display().blinking);
     // ON clears flag 9.

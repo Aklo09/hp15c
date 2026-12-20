@@ -22,58 +22,8 @@
 
 mod common;
 
-use common::{Numbers, indirect, key_in_program, run_to_stop};
-use hp15c_core::{Calculator, RunState, StackRegister};
-
-type Lines<'a> = &'a [(&'a str, &'a str)];
-
-/// Spaces out the digits of every number in `keys` (`"4.2725"` becomes `"4 . 2 7 2 5"`),
-/// so that the Handbook's keystrokes can be written as printed.
-fn expand(keys: &str) -> String {
-    keys.split_whitespace()
-        .map(|word| {
-            if word.len() > 1 && word.chars().all(|ch| ch.is_ascii_digit() || ch == '.') {
-                word.chars().map(String::from).collect::<Vec<_>>().join(" ")
-            } else {
-                word.to_string()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// Presses `keys`, runs the program to its end and returns the display.
-#[track_caller]
-fn run(c: &mut Calculator, keys: &str) -> String {
-    c.press_keys(&expand(keys))
-        .unwrap_or_else(|e| panic!("bad key sequence `{keys}`: {e}"));
-    run_to_stop(c);
-    assert_eq!(c.run_state(), RunState::Stopped);
-    c.display().text
-}
-
-/// The display after pressing `keys`, for steps that run no program.
-#[track_caller]
-fn keys(c: &mut Calculator, keys: &str) -> String {
-    c.press_keys(&expand(keys))
-        .unwrap_or_else(|e| panic!("bad key sequence `{keys}`: {e}"));
-    c.display().text
-}
-
-#[track_caller]
-fn assert_close(actual: f64, expected: f64, tolerance: f64, what: &str) {
-    assert!(
-        (actual - expected).abs() <= tolerance,
-        "{what}: {actual} is not within {tolerance} of {expected}"
-    );
-}
-
-/// A calculator with `lines` keyed in.
-fn with(lines: Lines) -> Calculator {
-    let mut c = Calculator::new();
-    key_in_program(&mut c, lines);
-    c
-}
+use common::{Lines, Numbers, assert_close, indirect, press_expanded, program, run_expanded};
+use hp15c_core::{Calculator, StackRegister};
 
 // ---------------------------------------------------------------------------------------
 // Subdividing the Interval of Integration
@@ -94,22 +44,22 @@ const X_EXP_MINUS_X: Lines = &[
 /// uncertainties are summed with Σ+ into R3 and R5.
 #[test]
 fn subdividing_the_interval_pp43_46() {
-    let mut c = with(X_EXP_MINUS_X);
-    assert_eq!(keys(&mut c, "f 8 3"), "0.000    00");
+    let mut c = program(X_EXP_MINUS_X);
+    assert_eq!(press_expanded(&mut c, "f 8 3"), "0.000    00");
     // The calculator underflows at 1000 and 300, but not at 200 or 225.
-    assert_eq!(keys(&mut c, "EEX 3"), "1       03");
-    assert_eq!(keys(&mut c, "ENTER ENTER ENTER"), "1.000    03");
-    assert_eq!(run(&mut c, "GSB 1"), "0.000    00");
-    assert_eq!(keys(&mut c, "300 ENTER"), "3.000    02");
-    assert_eq!(run(&mut c, "GSB 1"), "0.000    00");
-    keys(&mut c, "200 ENTER ENTER");
-    assert_eq!(run(&mut c, "GSB 1"), "2.768   -85");
-    keys(&mut c, "225 ENTER ENTER");
-    assert_eq!(run(&mut c, "GSB 1"), "4.324   -96");
+    assert_eq!(press_expanded(&mut c, "EEX 3"), "1       03");
+    assert_eq!(press_expanded(&mut c, "ENTER ENTER ENTER"), "1.000    03");
+    assert_eq!(run_expanded(&mut c, "GSB 1"), "0.000    00");
+    assert_eq!(press_expanded(&mut c, "300 ENTER"), "3.000    02");
+    assert_eq!(run_expanded(&mut c, "GSB 1"), "0.000    00");
+    press_expanded(&mut c, "200 ENTER ENTER");
+    assert_eq!(run_expanded(&mut c, "GSB 1"), "2.768   -85");
+    press_expanded(&mut c, "225 ENTER ENTER");
+    assert_eq!(run_expanded(&mut c, "GSB 1"), "4.324   -96");
     // SOLVE finds a place where the function has underflowed to 0: about 228 (e^-x is below
     // 1E-99 beyond 227.96). The Handbook shows 2.280 02 for the sample it stops at.
-    keys(&mut c, "RDN");
-    let shown = run(&mut c, "f / 1");
+    press_expanded(&mut c, "RDN");
+    let shown = run_expanded(&mut c, "f / 1");
     assert!(!shown.starts_with(" Error"), "{shown}");
     let limit = c.x().to_f64();
     assert!((227.9..=229.0).contains(&limit), "limit {limit}");
@@ -120,17 +70,17 @@ fn subdividing_the_interval_pp43_46() {
 /// Σ+. Leaves the upper limit 10 in X, ready for the second piece.
 #[track_caller]
 fn first_piece(c: &mut Calculator) {
-    keys(c, "f 8 3");
+    press_expanded(c, "f 8 3");
     // Allocate the statistics registers and clear them.
-    assert_eq!(keys(c, "7 f SIN COS"), "7.000    00");
-    assert_eq!(keys(c, "f GSB"), "0.000    00");
-    keys(c, "0 ENTER 10");
+    assert_eq!(press_expanded(c, "7 f SIN COS"), "7.000    00");
+    assert_eq!(press_expanded(c, "f GSB"), "0.000    00");
+    press_expanded(c, "0 ENTER 10");
     // The Handbook shows 9.995 -01 and its uncertainty 1.841 -04.
-    assert_eq!(run(c, "f * 1"), "9.995   -01");
-    assert_eq!(keys(c, "S+"), "1.000    00");
-    assert_eq!(keys(c, "x<>y"), "1.841   -04");
+    assert_eq!(run_expanded(c, "f * 1"), "9.995   -01");
+    assert_eq!(press_expanded(c, "S+"), "1.000    00");
+    assert_eq!(press_expanded(c, "x<>y"), "1.841   -04");
     // Two R↓ bring the upper limit 10 to X; keying 228 then lifts it to Y.
-    assert_eq!(keys(c, "RDN RDN"), "1.000    01");
+    assert_eq!(press_expanded(c, "RDN RDN"), "1.000    01");
 }
 
 /// Pages 45-46: the integral of x e^-x over (0, 228) as two pieces, whose approximations
@@ -142,20 +92,20 @@ fn first_piece(c: &mut Calculator) {
 /// uncertainty of the true value 1.
 #[test]
 fn subdividing_the_integral_pp45_46() {
-    let mut c = with(X_EXP_MINUS_X);
+    let mut c = program(X_EXP_MINUS_X);
     first_piece(&mut c);
-    assert_eq!(keys(&mut c, "228"), "228");
-    assert_eq!(keys(&mut c, "f 8 0"), "2.       02");
-    run(&mut c, "f * 1");
-    keys(&mut c, "f 8 3");
+    assert_eq!(press_expanded(&mut c, "228"), "228");
+    assert_eq!(press_expanded(&mut c, "f 8 0"), "2.       02");
+    run_expanded(&mut c, "f * 1");
+    press_expanded(&mut c, "f 8 3");
     let (second, second_uncertainty) = (c.x().to_f64(), c.y().to_f64());
     assert!(second_uncertainty < 1.841e-4, "{second_uncertainty}");
     assert!(second > 1e-4 && second < 1e-3, "{second}");
-    assert_eq!(keys(&mut c, "S+"), "2.000    00");
+    assert_eq!(press_expanded(&mut c, "S+"), "2.000    00");
     // R3 and R5 hold the two sums; `rcl_sigma_plus_p46` recalls them as the Handbook does.
-    keys(&mut c, "RCL 3");
+    press_expanded(&mut c, "RCL 3");
     let total = c.x().to_f64();
-    keys(&mut c, "RCL 5");
+    press_expanded(&mut c, "RCL 5");
     let total_uncertainty = c.x().to_f64();
     assert_close(total, 1.0, total_uncertainty, "the total");
     assert!(total_uncertainty < 5e-4, "{total_uncertainty}");
@@ -166,14 +116,14 @@ fn subdividing_the_integral_pp45_46() {
 /// (Owner's Handbook p. 50 describes the key).
 #[test]
 fn rcl_sigma_plus_p46() {
-    let mut c = with(X_EXP_MINUS_X);
+    let mut c = program(X_EXP_MINUS_X);
     first_piece(&mut c);
-    keys(&mut c, "228");
-    keys(&mut c, "f 8 0");
-    run(&mut c, "f * 1");
-    keys(&mut c, "f 8 3");
-    keys(&mut c, "S+");
-    keys(&mut c, "RCL S+");
+    press_expanded(&mut c, "228");
+    press_expanded(&mut c, "f 8 0");
+    run_expanded(&mut c, "f * 1");
+    press_expanded(&mut c, "f 8 3");
+    press_expanded(&mut c, "S+");
+    press_expanded(&mut c, "RCL S+");
     assert_eq!(c.stack(StackRegister::Y), c.register_by_number(5).unwrap());
     assert_eq!(c.stack(StackRegister::X), c.register_by_number(3).unwrap());
 }
@@ -183,13 +133,13 @@ fn rcl_sigma_plus_p46() {
 /// 11 e^-10 = 4.994E-04) is below the uncertainty.
 #[test]
 fn subdividing_second_piece_pp46() {
-    let mut c = with(X_EXP_MINUS_X);
+    let mut c = program(X_EXP_MINUS_X);
     first_piece(&mut c);
-    keys(&mut c, "228");
-    keys(&mut c, "f 8 0");
-    assert_eq!(run(&mut c, "f * 1"), "5.      -04");
-    assert_eq!(keys(&mut c, "f 8 3"), "5.328   -04");
-    assert_eq!(keys(&mut c, "x<>y"), "7.568   -05");
+    press_expanded(&mut c, "228");
+    press_expanded(&mut c, "f 8 0");
+    assert_eq!(run_expanded(&mut c, "f * 1"), "5.      -04");
+    assert_eq!(press_expanded(&mut c, "f 8 3"), "5.328   -04");
+    assert_eq!(press_expanded(&mut c, "x<>y"), "7.568   -05");
     let error = (c.y().to_f64() - 11.0 * (-10.0f64).exp()).abs();
     assert!(error < c.x().to_f64(), "error {error}");
 }
@@ -215,13 +165,13 @@ const NINE_U_SQUARED_LN_U: Lines = &[
 /// uncertainty 3.020 -04, in agreement with the sum of the pieces on p. 46.
 #[test]
 fn transformation_of_variables_pp47_48() {
-    let mut c = with(NINE_U_SQUARED_LN_U);
-    keys(&mut c, "f 8 3");
-    assert_eq!(keys(&mut c, "1 ENTER 0"), "0");
-    assert_eq!(run(&mut c, "f * 3"), "1.000    00");
+    let mut c = program(NINE_U_SQUARED_LN_U);
+    press_expanded(&mut c, "f 8 3");
+    assert_eq!(press_expanded(&mut c, "1 ENTER 0"), "0");
+    assert_eq!(run_expanded(&mut c, "f * 3"), "1.000    00");
     // The emulator's uncertainty is 3.194 -04, 6 percent above the Handbook's: it is
     // checked to within 15 percent, and the actual error (0) is well inside it.
-    keys(&mut c, "x<>y");
+    press_expanded(&mut c, "x<>y");
     assert_close(c.x().to_f64(), 3.020e-4, 0.15 * 3.020e-4, "the uncertainty");
 }
 
@@ -300,19 +250,19 @@ const LN_COS_BY_U: Lines = &[
 /// The integral over (0, 1) of the better form is compared with a quadrature in `f64`.
 #[test]
 fn integrand_that_loses_accuracy_near_zero_p48() {
-    let mut c = with(&[LN_COS_NAIVE, LN_COS_BY_U].concat());
-    keys(&mut c, "g 8");
+    let mut c = program(&[LN_COS_NAIVE, LN_COS_BY_U].concat());
+    press_expanded(&mut c, "g 8");
     // At x = 1E-5 the naive form is 0 and the better form 1.
-    keys(&mut c, "EEX CHS 5 ENTER ENTER ENTER");
-    assert_eq!(run(&mut c, "GSB 0"), "0.0000");
-    keys(&mut c, "EEX CHS 5 ENTER ENTER ENTER");
-    assert_eq!(run(&mut c, "GSB 1"), "1.0000");
+    press_expanded(&mut c, "EEX CHS 5 ENTER ENTER ENTER");
+    assert_eq!(run_expanded(&mut c, "GSB 0"), "0.0000");
+    press_expanded(&mut c, "EEX CHS 5 ENTER ENTER ENTER");
+    assert_eq!(run_expanded(&mut c, "GSB 1"), "1.0000");
     // At x = 0.5 the two agree: √(-2 ln cos 0.25) / 0.25.
-    keys(&mut c, ".5 ENTER ENTER ENTER");
-    run(&mut c, "GSB 0");
+    press_expanded(&mut c, ".5 ENTER ENTER ENTER");
+    run_expanded(&mut c, "GSB 0");
     let naive = c.x().to_f64();
-    keys(&mut c, ".5 ENTER ENTER ENTER");
-    run(&mut c, "GSB 1");
+    press_expanded(&mut c, ".5 ENTER ENTER ENTER");
+    run_expanded(&mut c, "GSB 1");
     assert_close(c.x().to_f64(), naive, 1e-8, "f(0.5)");
     assert_close(
         naive,
@@ -322,9 +272,9 @@ fn integrand_that_loses_accuracy_near_zero_p48() {
     );
 
     // The integral over (0, 1) of the better form, in SCI 6.
-    keys(&mut c, "f 8 6");
-    assert_eq!(keys(&mut c, "0 ENTER 1"), "1");
-    run(&mut c, "f * 1");
+    press_expanded(&mut c, "f 8 6");
+    assert_eq!(press_expanded(&mut c, "0 ENTER 1"), "1");
+    run_expanded(&mut c, "f * 1");
     let (integral, uncertainty) = (c.x().to_f64(), c.y().to_f64());
     let reference = gauss(
         |x| {
@@ -389,13 +339,13 @@ const U_SQUARED_FORM: Lines = &[
 /// quadrature of the u form in `f64`, in SCI 6.
 #[test]
 fn square_root_substitution_p49() {
-    let mut c = with(&[SQRT_X_FORM, U_SQUARED_FORM].concat());
-    keys(&mut c, "f 8 6");
-    keys(&mut c, "0 ENTER 1");
-    run(&mut c, "f * 3");
+    let mut c = program(&[SQRT_X_FORM, U_SQUARED_FORM].concat());
+    press_expanded(&mut c, "f 8 6");
+    press_expanded(&mut c, "0 ENTER 1");
+    run_expanded(&mut c, "f * 3");
     let (by_x, by_x_uncertainty) = (c.x().to_f64(), c.y().to_f64());
-    keys(&mut c, "0 ENTER 1");
-    run(&mut c, "f * 2");
+    press_expanded(&mut c, "0 ENTER 1");
+    run_expanded(&mut c, "f * 2");
     let (by_u, by_u_uncertainty) = (c.x().to_f64(), c.y().to_f64());
     // The reference: the u form is smooth, with a removable singularity at u = 1, so the
     // quadrature stops 1E-5 short of it and the last sliver uses one midpoint sample.
@@ -456,12 +406,12 @@ const LORENTZIAN_BY_TAN: Lines = &[
 /// with b = 10⁻⁵ is 2·10⁵ tan⁻¹ (10⁵ t), and half of it is checked for t = 1000.
 #[test]
 fn long_tails_with_a_tangent_substitution_pp49_50() {
-    let mut c = with(&[GAUSSIAN_BY_TAN, LORENTZIAN_BY_TAN].concat());
-    keys(&mut c, "g 8");
-    keys(&mut c, "f 8 8");
+    let mut c = program(&[GAUSSIAN_BY_TAN, LORENTZIAN_BY_TAN].concat());
+    press_expanded(&mut c, "g 8");
+    press_expanded(&mut c, "f 8 8");
     // The upper limit tan⁻¹ 10¹⁰ (the integrand underflows to 0 where tan u is huge).
-    keys(&mut c, "0 ENTER 1 EEX 10 g TAN");
-    run(&mut c, "f * 6");
+    press_expanded(&mut c, "0 ENTER 1 EEX 10 g TAN");
+    run_expanded(&mut c, "f * 6");
     let (integral, uncertainty) = (c.x().to_f64(), c.y().to_f64());
     assert_close(
         integral,
@@ -472,9 +422,9 @@ fn long_tails_with_a_tangent_substitution_pp49_50() {
     assert!(uncertainty > 0.0 && uncertainty < 1e-6, "{uncertainty}");
 
     // g with b = 1E-5: from 0 to tan⁻¹ (t / b) = tan⁻¹ 1E8, the integral is 1E5 times that.
-    keys(&mut c, "f 8 6");
-    keys(&mut c, "0 ENTER 1 EEX 8 g TAN");
-    run(&mut c, "f * 7");
+    press_expanded(&mut c, "f 8 6");
+    press_expanded(&mut c, "0 ENTER 1 EEX 8 g TAN");
+    run_expanded(&mut c, "f * 7");
     let expected = 1e5 * 1e8f64.atan();
     assert_close(c.x().to_f64(), expected, 1e-5 * expected, "∫ g from 0 to t");
     assert_close(
@@ -521,10 +471,10 @@ const SPLIT_INFINITE_INTEGRAND: Lines = &[
 /// 7.5E-13, only to the Handbook's order of magnitude.
 #[test]
 fn integral_on_an_infinite_interval_p50() {
-    let mut c = with(SPLIT_INFINITE_INTEGRAND);
-    keys(&mut c, "f 8 8");
-    keys(&mut c, "0 ENTER 1");
-    run(&mut c, "f * 8");
+    let mut c = program(SPLIT_INFINITE_INTEGRAND);
+    press_expanded(&mut c, "f 8 8");
+    press_expanded(&mut c, "0 ENTER 1");
+    run_expanded(&mut c, "f * 8");
     let (integral, uncertainty) = (c.x().to_f64(), c.y().to_f64());
     assert_close(
         1.0 + integral / 8.0,
@@ -594,29 +544,29 @@ const PROBE_WITHOUT_THE_TROUBLE: Lines = &[
 /// the transformed form shows in the comparison.
 #[test]
 fn field_of_an_ellipsoidal_probe_pp50_51() {
-    let mut c = with(&[PROBE_DIRECT, PROBE_WITHOUT_THE_TROUBLE].concat());
-    keys(&mut c, "f 8 9");
+    let mut c = program(&[PROBE_DIRECT, PROBE_WITHOUT_THE_TROUBLE].concat());
+    press_expanded(&mut c, "f 8 9");
     // p, q and W by keystrokes.
-    keys(&mut c, "9996 sqrt 9999 * 1/x 2 * STO 4");
+    press_expanded(&mut c, "9996 sqrt 9999 * 1/x 2 * STO 4");
     assert_close(c.x().to_f64(), 2.000_600_18e-6, 5e-15, "p");
-    keys(&mut c, "3 ENTER 9996 / STO 0");
+    press_expanded(&mut c, "3 ENTER 9996 / STO 0");
     assert_close(c.x().to_f64(), 3.001_200_480e-4, 5e-13, "q");
-    keys(
+    press_expanded(
         &mut c,
         "1 RCL 0 + sqrt 1 + . 0 1 g sqrt RCL + 0 sqrt . 0 1 + /",
     );
-    keys(&mut c, "g ex RCL 4 * STO 5");
+    press_expanded(&mut c, "g ex RCL 4 * STO 5");
     assert_close(c.x().to_f64(), 8.401_880_708_11e-6, 2e-15, "W");
     // The constant (W / p) / (1 − r), r = 0.01.
-    keys(&mut c, "RCL 5 RCL 4 / . 9 9 / STO 3");
+    press_expanded(&mut c, "RCL 5 RCL 4 / . 9 9 / STO 3");
     let (p, q) = (2.000_600_18e-6, 3.0012_0048e-4);
 
     // V / p from the direct form and from the form with W removed, both over (r, 1).
-    keys(&mut c, ". 0 1 ENTER 1");
-    run(&mut c, "f * 8");
+    press_expanded(&mut c, ". 0 1 ENTER 1");
+    run_expanded(&mut c, "f * 8");
     let (direct, direct_uncertainty) = (c.x().to_f64(), c.y().to_f64());
-    keys(&mut c, ". 0 1 ENTER 1");
-    run(&mut c, "f * 9");
+    press_expanded(&mut c, ". 0 1 ENTER 1");
+    run_expanded(&mut c, "f * 9");
     let (smooth, smooth_uncertainty) = (c.x().to_f64(), c.y().to_f64());
 
     let reference = gauss(
@@ -730,9 +680,9 @@ const SPECIAL_FUNCTIONS: Lines = &[
 
 /// The special functions program keyed in, with SCI 3 as the Handbook's examples use.
 fn special_functions() -> Calculator {
-    let mut c = with(SPECIAL_FUNCTIONS);
+    let mut c = program(SPECIAL_FUNCTIONS);
     assert_eq!(c.program_lines().len(), 83);
-    keys(&mut c, "f 8 3");
+    press_expanded(&mut c, "f 8 3");
     c
 }
 
@@ -743,13 +693,13 @@ fn special_functions() -> Calculator {
 #[test]
 fn special_functions_examples_p54() {
     let mut c = special_functions();
-    assert_eq!(run(&mut c, "20 f ex"), "2.754   -89");
+    assert_eq!(run_expanded(&mut c, "20 f ex"), "2.754   -89");
     assert_eq!(indirect(&c, 0), 20.0);
     // Y holds the uncertainty of the integral, a tiny positive number here.
-    keys(&mut c, "x<>y");
+    press_expanded(&mut c, "x<>y");
     assert!(c.x().to_f64() >= 0.0, "uncertainty {}", c.x());
-    assert_eq!(run(&mut c, "1.234 f sqrt"), "8.914   -01");
-    assert_eq!(run(&mut c, ".5 f 1/x"), "5.205   -01");
+    assert_eq!(run_expanded(&mut c, "1.234 f sqrt"), "8.914   -01");
+    assert_eq!(run_expanded(&mut c, ".5 f 1/x"), "5.205   -01");
     assert_eq!(indirect(&c, 0), 0.5);
 }
 
@@ -760,16 +710,16 @@ fn special_functions_examples_p54() {
 #[test]
 fn probability_example_p55() {
     let mut c = special_functions();
-    assert_eq!(keys(&mut c, "2 ENTER 2.151 -"), "-1.510   -01");
-    assert_eq!(keys(&mut c, "1.085 /"), "-1.392   -01");
-    assert_eq!(run(&mut c, "f sqrt"), "4.447   -01");
-    assert_eq!(keys(&mut c, "STO 3"), "4.447   -01");
-    assert_eq!(keys(&mut c, "3 ENTER 2.151 -"), "8.490   -01");
-    assert_eq!(keys(&mut c, "1.085 /"), "7.825   -01");
-    assert_eq!(run(&mut c, "f sqrt"), "7.830   -01");
-    assert_eq!(keys(&mut c, "RCL 3"), "4.447   -01");
-    assert_eq!(keys(&mut c, "-"), "3.384   -01");
-    assert_eq!(keys(&mut c, "f 7 4"), "0.3384");
+    assert_eq!(press_expanded(&mut c, "2 ENTER 2.151 -"), "-1.510   -01");
+    assert_eq!(press_expanded(&mut c, "1.085 /"), "-1.392   -01");
+    assert_eq!(run_expanded(&mut c, "f sqrt"), "4.447   -01");
+    assert_eq!(press_expanded(&mut c, "STO 3"), "4.447   -01");
+    assert_eq!(press_expanded(&mut c, "3 ENTER 2.151 -"), "8.490   -01");
+    assert_eq!(press_expanded(&mut c, "1.085 /"), "7.825   -01");
+    assert_eq!(run_expanded(&mut c, "f sqrt"), "7.830   -01");
+    assert_eq!(press_expanded(&mut c, "RCL 3"), "4.447   -01");
+    assert_eq!(press_expanded(&mut c, "-"), "3.384   -01");
+    assert_eq!(press_expanded(&mut c, "f 7 4"), "0.3384");
 }
 
 /// Pages 51-54: P, Q, erf and erfc at arguments on both sides of 1.6 against the error
@@ -781,7 +731,7 @@ fn probability_example_p55() {
 #[test]
 fn special_functions_against_reference_values_pp51_54() {
     let mut c = special_functions();
-    keys(&mut c, "f 8 8");
+    press_expanded(&mut c, "f 8 8");
     // (keys, expected). erf and erfc: values of the error function; P and Q: of the normal
     // distribution.
     let cases: [(&str, f64); 12] = [
@@ -799,7 +749,7 @@ fn special_functions_against_reference_values_pp51_54() {
         ("2 0 CHS f sqrt", 2.753_624_118_606_331e-89),
     ];
     for (key_string, expected) in cases {
-        run(&mut c, key_string);
+        run_expanded(&mut c, key_string);
         let actual = c.x().to_f64();
         assert!(
             (actual - expected).abs() <= 1e-6 * expected.abs(),

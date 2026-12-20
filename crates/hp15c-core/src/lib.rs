@@ -169,6 +169,8 @@ mod pending;
 mod program;
 mod program_text;
 mod stack;
+#[cfg(test)]
+pub(crate) mod test_util;
 
 pub use digit::Digit;
 pub use display::{Annunciators, Display, DisplayCell, Notation, RadixMark};
