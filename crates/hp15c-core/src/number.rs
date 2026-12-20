@@ -15,13 +15,29 @@ const EXPONENT_MIN: i16 = -99;
 
 /// A decimal number of 10 significant digits, as held in an HP-15C register.
 ///
-/// The value is `±mantissa × 10^(exponent − 9)`. The mantissa is `0` or lies in
-/// `1_000_000_000..=9_999_999_999`, and the exponent lies in `-99..=99`. Zero is always
-/// stored as positive with exponent 0, so equal values compare equal.
+/// A number is zero or `±d.ddddddddd × 10^e`, where the first digit is not 0 and the
+/// exponent `e` lies in `-99..=99`. There is one zero, which is positive, and there are
+/// no infinities or NaN. Each number has a single representation, so `==` compares
+/// numeric values.
 ///
-/// Arithmetic is exact in integer arithmetic and rounds half away from zero to 10
-/// digits. A result above `9.999999999E99` clamps to that value and reports overflow;
-/// a result below `1E-99` in magnitude becomes zero.
+/// # Creating a value
+///
+/// - From a `u8`, `u16` or `u32` with `From`, which is exact.
+/// - From text with [`str::parse`], which accepts forms such as `-1.5e3`.
+/// - From an integer and a power of ten with [`Real::from_scaled`].
+/// - From an `f64` with [`Real::from_f64`].
+///
+/// # Rounding and range
+///
+/// The arithmetic methods work on exact values and round the result once, to 10 digits,
+/// with ties going away from zero. After rounding:
+///
+/// - a magnitude above `9.999999999E99` becomes `9.999999999E99`, and [`Arith::overflow`]
+///   reports it;
+/// - a magnitude below `1E-99` becomes zero, which is not reported.
+///
+/// With the `serde` feature, deserializing fails for a mantissa or exponent outside these
+/// ranges.
 ///
 /// # Examples
 ///
@@ -30,10 +46,11 @@ const EXPONENT_MIN: i16 = -99;
 ///
 /// let two = Real::from(2_u8);
 /// let three = Real::from(3_u8);
-/// let two_thirds = two.divided_by(three).unwrap().value;
+/// let two_thirds = two.divided_by(three)?.value;
 /// assert_eq!(two_thirds.to_string(), "6.666666667E-1");
-/// // Rounding to 10 digits makes 2/3 × 3 exactly 2.
+/// // 2/3 × 3 is 2.0000000001 before rounding, and exactly 2 after it.
 /// assert_eq!(two_thirds.times(three).value, two);
+/// # Ok::<(), hp15c_core::Error>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -76,16 +93,31 @@ impl TryFrom<RealRepr> for Real {
     }
 }
 
-/// The result of an arithmetic operation together with its overflow status.
+/// The result of an arithmetic operation, with a flag that reports overflow.
 ///
-/// `T` is `Real` for a single number; operations with several results use a tuple or
-/// another type.
+/// `T` is [`Real`] for a single number. Operations with several results use a pair or a
+/// type such as [`Complex`](crate::math::complex::Complex), with one flag for all of
+/// them.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::Real;
+///
+/// let x: Real = "5e99".parse()?;
+/// let sum = x.plus(x);
+/// assert!(sum.overflow);
+/// assert_eq!(sum.value, "9.999999999e99".parse()?);
+/// # Ok::<(), hp15c_core::ParseRealError>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Arith<T = Real> {
-    /// The rounded (and, on overflow, clamped) result.
+    /// The rounded result. On overflow, the part that is too large is `±9.999999999E99`.
     pub value: T,
-    /// `true` if the exact result exceeded `9.999999999E99` in magnitude. The caller
-    /// sets flag 9 in that case.
+    /// `true` if a result was above `9.999999999E99` in magnitude after rounding.
+    ///
+    /// [`Calculator`](crate::Calculator) sets flag 9 in that case, which makes the
+    /// display blink.
     pub overflow: bool,
 }
 
@@ -229,15 +261,38 @@ impl Real {
         exponent: 0,
     };
 
-    /// Builds `±magnitude × 10^exp10`, rounded to 10 digits.
+    /// Creates the number `±magnitude × 10^exp10`, rounded to 10 digits.
     ///
-    /// Values above `9.999999999E99` clamp to it; values below `1E-99` become zero.
-    /// Digit entry uses this to turn typed digits into a number.
+    /// A result above `9.999999999E99` in magnitude becomes `±9.999999999E99` without
+    /// notice. Use [`Real::from_scaled_checked`] to detect that. A result below `1E-99`
+    /// becomes zero.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::Real;
+    ///
+    /// assert_eq!(Real::from_scaled(true, 25, -2), "-0.25".parse()?);
+    /// // The 11th digit is rounded away.
+    /// assert_eq!(Real::from_scaled(false, 12_345_678_905, 0), "12345678910".parse()?);
+    /// # Ok::<(), hp15c_core::ParseRealError>(())
+    /// ```
     pub fn from_scaled(negative: bool, magnitude: u64, exp10: i32) -> Real {
         Real::from_scaled_checked(negative, magnitude, exp10).value
     }
 
-    /// Like [`Real::from_scaled`], but also reports whether the value overflowed.
+    /// Creates the number `±magnitude × 10^exp10` and reports whether it overflowed.
+    ///
+    /// The value is the one that [`Real::from_scaled`] returns.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::Real;
+    ///
+    /// assert!(!Real::from_scaled_checked(false, 1, 99).overflow);
+    /// assert!(Real::from_scaled_checked(false, 1, 100).overflow);
+    /// ```
     pub fn from_scaled_checked(negative: bool, magnitude: u64, exp10: i32) -> Arith {
         normalize(negative, u128::from(magnitude), exp10)
     }
@@ -250,14 +305,26 @@ impl Real {
         normalize(negative, magnitude, exp10)
     }
 
-    /// Converts a binary float, rounding to 10 significant digits.
+    /// Converts a binary floating-point number, rounding it to 10 significant digits.
     ///
-    /// Infinities clamp to `±9.999999999E99` with `overflow` set. Functions
-    /// computed in `f64` can round back to a `Real` through here.
+    /// An infinity or a magnitude that is too large gives `±9.999999999E99` with
+    /// [`Arith::overflow`] set. A magnitude below `1E-99` gives zero, and so does `-0.0`.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::ImproperMath`] for NaN.
+    /// Returns [`Error::ImproperMath`] if `x` is NaN.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Error, Real};
+    ///
+    /// // The binary sum is 0.30000000000000004.
+    /// assert_eq!(Real::from_f64(0.1 + 0.2)?.value, Real::from_scaled(false, 3, -1));
+    /// assert!(Real::from_f64(f64::INFINITY)?.overflow);
+    /// assert_eq!(Real::from_f64(f64::NAN), Err(Error::ImproperMath));
+    /// # Ok::<(), Error>(())
+    /// ```
     pub fn from_f64(x: f64) -> Result<Arith, Error> {
         if x.is_nan() {
             return Err(Error::ImproperMath);
@@ -282,7 +349,11 @@ impl Real {
         Ok(normalize(negative, mag, exp - 9))
     }
 
-    /// Converts to the nearest `f64`.
+    /// Returns the `f64` nearest to this number.
+    ///
+    /// Most decimal fractions have no exact binary form, so the result can differ from
+    /// this number after about 16 digits. Converting it back with [`Real::from_f64`]
+    /// gives the same number again.
     pub fn to_f64(self) -> f64 {
         let text = format!(
             "{}{}e{}",
@@ -293,32 +364,52 @@ impl Real {
         text.parse().or_invariant(0.0)
     }
 
-    /// `true` for zero.
+    /// Returns `true` if the number is zero.
     pub fn is_zero(self) -> bool {
         self.mantissa == 0
     }
 
-    /// `true` for negative non-zero values.
+    /// Returns `true` if the number is less than zero.
     pub fn is_negative(self) -> bool {
         self.negative
     }
 
-    /// The 10-digit mantissa as an integer (`0` or `1_000_000_000..=9_999_999_999`).
+    /// Returns the 10 digits of the number as an integer, without sign or exponent.
+    ///
+    /// The number is `±mantissa × 10^(exponent − 9)`. The result lies in
+    /// `1_000_000_000..=9_999_999_999`, or is 0 for zero.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::Real;
+    ///
+    /// let x: Real = "-0.025".parse()?;
+    /// assert_eq!(x.mantissa(), 2_500_000_000);
+    /// assert_eq!(x.exponent(), -2);
+    /// # Ok::<(), hp15c_core::ParseRealError>(())
+    /// ```
     pub fn mantissa(self) -> u64 {
         self.mantissa
     }
 
-    /// The decimal exponent of the leading digit, in `-99..=99` (0 for zero).
+    /// Returns the power of ten of the first digit, as in scientific notation.
+    ///
+    /// The result lies in `-99..=99`, and is 0 for zero. See [`Real::mantissa`] for an
+    /// example.
     pub fn exponent(self) -> i16 {
         self.exponent
     }
 
-    /// The 10 mantissa digits as text, for example `"6666666667"`. Zero gives ten zeros.
+    /// Returns the 10 digits of the number as text, without sign or exponent.
+    ///
+    /// The text is always 10 characters long: `"2500000000"` for -0.025 and ten zeros for
+    /// zero.
     pub fn digits(self) -> String {
         format!("{:010}", self.mantissa)
     }
 
-    /// The magnitude.
+    /// Returns the absolute value.
     pub fn abs(self) -> Real {
         Real {
             negative: false,
@@ -326,7 +417,21 @@ impl Real {
         }
     }
 
-    /// The integer part, truncating toward zero: `-3.7` gives `-3`, `-0.5` gives `0`.
+    /// Returns the integer part, dropping the digits after the decimal point.
+    ///
+    /// This rounds toward zero, so a negative number moves up. [`Real::fract`] returns
+    /// the part that is dropped here.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::Real;
+    ///
+    /// let x: Real = "-3.7".parse()?;
+    /// assert_eq!(x.trunc(), "-3".parse()?);
+    /// assert_eq!(x.fract(), "-0.7".parse()?);
+    /// # Ok::<(), hp15c_core::ParseRealError>(())
+    /// ```
     pub fn trunc(self) -> Real {
         let e = i32::from(self.exponent);
         if self.is_zero() || e >= 9 {
@@ -339,20 +444,36 @@ impl Real {
         Real::from_scaled(self.negative, q, 0)
     }
 
-    /// The fractional part with the sign of `self`, exactly: `-3.7` gives `-0.7`.
+    /// Returns the fractional part, with the sign of the number.
+    ///
+    /// The result is exact, and adding it to [`Real::trunc`] gives the number back. See
+    /// there for an example.
     pub fn fract(self) -> Real {
         self.minus(self.trunc()).value
     }
 
-    /// `true` if the value has no fractional part (zero counts).
+    /// Returns `true` if the number has no fractional part, as zero and every number from
+    /// `1E9` up.
     pub fn is_integer(self) -> bool {
         self.fract().is_zero()
     }
 
-    /// The magnitude as an integer, if the value is an integer below `10^10`.
+    /// Returns the absolute value as an integer, or `None` if it is not one of up to 10
+    /// digits.
     ///
-    /// Returns `None` for non-integers and for integers of 11 or more digits. The sign
-    /// is ignored; check [`Real::is_negative`] separately.
+    /// The sign is dropped, so check [`Real::is_negative`] if it matters. A number with a
+    /// fractional part gives `None`, and so does every number from `1E10` up, although it
+    /// is an integer.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::Real;
+    ///
+    /// assert_eq!((-Real::from(42_u8)).to_integer(), Some(42));
+    /// assert_eq!(Real::from_scaled(false, 5, -1).to_integer(), None);
+    /// assert_eq!(Real::from_scaled(false, 1, 10).to_integer(), None);
+    /// ```
     pub fn to_integer(self) -> Option<u64> {
         if !self.is_integer() || self.exponent > 9 {
             return None;
@@ -364,14 +485,24 @@ impl Real {
         Some(self.mantissa / 10u64.saturating_pow(shift))
     }
 
-    /// The next larger 10-digit number: the one more unit in the 10th significant digit,
-    /// or `1E-99` for zero and zero for `-1E-99`. `None` for `9.999999999E99`, which has
-    /// no larger number.
+    /// Returns the smallest number greater than this one, or `None` if there is none.
+    ///
+    /// The step is one unit in the 10th significant digit, so it grows with the size of
+    /// the number. The neighbors of zero are `-1E-99` and `1E-99`. Only `9.999999999E99`,
+    /// the largest number, gives `None`.
+    ///
+    /// # Examples
     ///
     /// ```
     /// use hp15c_core::Real;
-    /// let nine = Real::from_scaled(false, 9_999_999_999, -9);
-    /// assert_eq!(nine.next_up().unwrap().to_string(), "1.000000000E1");
+    ///
+    /// let x: Real = "9.999999999".parse()?;
+    /// assert_eq!(x.next_up(), Some("10".parse()?));
+    /// assert_eq!(Real::ZERO.next_up(), Some("1e-99".parse()?));
+    ///
+    /// let largest: Real = "9.999999999e99".parse()?;
+    /// assert_eq!(largest.next_up(), None);
+    /// # Ok::<(), hp15c_core::ParseRealError>(())
     /// ```
     pub fn next_up(self) -> Option<Real> {
         if self.negative {
@@ -381,8 +512,21 @@ impl Real {
         }
     }
 
-    /// The next smaller 10-digit number; see [`Real::next_up`]. `None` for
-    /// `-9.999999999E99`.
+    /// Returns the largest number less than this one, or `None` if there is none.
+    ///
+    /// This is the opposite of [`Real::next_up`], which describes the steps. Only
+    /// `-9.999999999E99` gives `None`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::Real;
+    ///
+    /// // Below a power of ten the step is ten times smaller.
+    /// assert_eq!(Real::ONE.next_up(), Some("1.000000001".parse()?));
+    /// assert_eq!(Real::ONE.next_down(), Some("0.9999999999".parse()?));
+    /// # Ok::<(), hp15c_core::ParseRealError>(())
+    /// ```
     pub fn next_down(self) -> Option<Real> {
         if self.negative {
             self.next_away_from_zero()
@@ -443,7 +587,18 @@ impl Real {
         })
     }
 
-    /// Returns `self + other`.
+    /// Returns `self + other`, rounded to 10 digits.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::Real;
+    ///
+    /// let tiny: Real = "1e-10".parse()?;
+    /// // 1.0000000001 has 11 digits, so adding `tiny` to 1 changes nothing.
+    /// assert_eq!(Real::ONE.plus(tiny).value, Real::ONE);
+    /// # Ok::<(), hp15c_core::ParseRealError>(())
+    /// ```
     pub fn plus(self, other: Real) -> Arith {
         let done = |value| Arith {
             value,
@@ -477,12 +632,37 @@ impl Real {
         }
     }
 
-    /// Returns `self − other`.
+    /// Returns `self − other`, rounded to 10 digits.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::Real;
+    ///
+    /// // Subtracting decimal numbers of similar size is exact, unlike 0.3 - 0.1 in binary.
+    /// let (x, y): (Real, Real) = ("0.3".parse()?, "0.1".parse()?);
+    /// assert_eq!(x.minus(y).value, "0.2".parse()?);
+    /// # Ok::<(), hp15c_core::ParseRealError>(())
+    /// ```
     pub fn minus(self, other: Real) -> Arith {
         self.plus(-other)
     }
 
-    /// Returns `self × other`.
+    /// Returns `self × other`, rounded to 10 digits.
+    ///
+    /// To add two products without rounding each of them, use [`Real::sum_of_products`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::Real;
+    ///
+    /// let x: Real = "1e60".parse()?;
+    /// let square = x.times(x);
+    /// assert!(square.overflow);
+    /// assert_eq!(square.value, "9.999999999e99".parse()?);
+    /// # Ok::<(), hp15c_core::ParseRealError>(())
+    /// ```
     pub fn times(self, other: Real) -> Arith {
         if self.is_zero() || other.is_zero() {
             return Arith {
@@ -495,21 +675,22 @@ impl Real {
         normalize(self.negative != other.negative, mag, exp10)
     }
 
-    /// Returns `a·b + c·d`, formed exactly and rounded once to 10 digits.
+    /// Returns `a·b + c·d`, computed exactly and rounded once to 10 digits.
     ///
-    /// Complex multiplication and the complex functions use this so that a cancellation
-    /// such as `ac − bd` loses no digits before the rounding. A product more than 18
-    /// digits below the other is used only to settle a tie.
+    /// Use this instead of [`Real::times`] and [`Real::plus`] when the two products can
+    /// nearly cancel. Rounding them first would lose the digits that remain.
     ///
     /// # Examples
     ///
     /// ```
     /// use hp15c_core::Real;
     ///
-    /// let r = |n: u8| Real::from(n);
-    /// // (1 + 2i)(3 + 4i) has real part 1·3 − 2·4.
-    /// let re = Real::sum_of_products(r(1), r(3), -r(2), r(4));
-    /// assert_eq!(re.value, -r(5));
+    /// // x² is 1.000000002000000001, so x² − y is 1E-18.
+    /// let (x, y): (Real, Real) = ("1.000000001".parse()?, "1.000000002".parse()?);
+    /// assert_eq!(Real::sum_of_products(x, x, -y, Real::ONE).value, "1e-18".parse()?);
+    /// // Rounding x² to 10 digits first gives y, and the difference is lost.
+    /// assert_eq!(x.times(x).value.minus(y).value, Real::ZERO);
+    /// # Ok::<(), hp15c_core::ParseRealError>(())
     /// ```
     pub fn sum_of_products(a: Real, b: Real, c: Real, d: Real) -> Arith {
         let (negative, magnitude, exp10) = product_sum(a, b, c, d);
@@ -527,11 +708,23 @@ impl Real {
         if negative { -value } else { value }
     }
 
-    /// Returns `self ÷ other`.
+    /// Returns `self ÷ other`, rounded to 10 digits.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::ImproperMath`] (Error 0) if `other` is zero.
+    /// Returns [`Error::ImproperMath`] if `other` is zero, even if `self` is zero too.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Error, Real};
+    ///
+    /// let two = Real::from(2_u8);
+    /// let three = Real::from(3_u8);
+    /// assert_eq!(two.divided_by(three)?.value.to_string(), "6.666666667E-1");
+    /// assert_eq!(two.divided_by(Real::ZERO), Err(Error::ImproperMath));
+    /// # Ok::<(), Error>(())
+    /// ```
     pub fn divided_by(self, other: Real) -> Result<Arith, Error> {
         if other.is_zero() {
             return Err(Error::ImproperMath);
@@ -547,11 +740,22 @@ impl Real {
         Ok(normalize(self.negative != other.negative, mag, exp10))
     }
 
-    /// Returns the square root.
+    /// Returns the square root, rounded to 10 digits.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::ImproperMath`] (Error 0) for a negative value.
+    /// Returns [`Error::ImproperMath`] if the number is negative.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Error, Real};
+    ///
+    /// let two = Real::from(2_u8);
+    /// assert_eq!(two.sqrt()?.to_string(), "1.414213562E0");
+    /// assert_eq!((-two).sqrt(), Err(Error::ImproperMath));
+    /// # Ok::<(), Error>(())
+    /// ```
     pub fn sqrt(self) -> Result<Real, Error> {
         if self.negative {
             return Err(Error::ImproperMath);
@@ -632,8 +836,10 @@ impl From<u16> for Real {
     }
 }
 
-/// Exact: a `u32` has at most 10 digits. There is no conversion from `u64`, which could
-/// need rounding; use [`Real::from_scaled`] for that.
+/// Converts exactly, since a `u32` has at most 10 digits.
+///
+/// A larger integer can need rounding, so it has no `From` conversion. Use
+/// [`Real::from_scaled`] for it.
 impl From<u32> for Real {
     fn from(n: u32) -> Real {
         Real::from_scaled(false, u64::from(n), 0)
@@ -643,7 +849,7 @@ impl From<u32> for Real {
 impl Neg for Real {
     type Output = Real;
 
-    /// The value with its sign flipped. Zero stays zero, positive.
+    /// Returns the number with its sign flipped. Zero stays zero.
     fn neg(self) -> Real {
         if self.is_zero() {
             self
@@ -656,13 +862,13 @@ impl Neg for Real {
     }
 }
 
-/// Why a string is not a [`Real`]; see [`Real::from_str`](FromStr::from_str).
+/// The reason a text could not be parsed as a [`Real`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ThisError)]
 pub enum ParseRealError {
-    /// The text does not follow the grammar of a number.
+    /// The text does not have the form of a number, such as `1 000` or `inf`.
     #[error("not a number")]
     NotANumber,
-    /// The value is above `9.999999999E99` in magnitude.
+    /// The number is above `9.999999999E99` in magnitude after rounding to 10 digits.
     #[error("number too large")]
     TooLarge,
 }
@@ -670,30 +876,33 @@ pub enum ParseRealError {
 impl FromStr for Real {
     type Err = ParseRealError;
 
-    /// Reads a decimal number: an optional `+` or `-`, digits with at most one `.` (at
-    /// least one digit in all), and optionally `e` or `E` with an optional sign and at
-    /// least one digit. Spaces, digit separators, `inf` and `nan` are not accepted.
+    /// Parses a decimal number such as `-1.5e3`, rounding it to 10 significant digits.
     ///
-    /// More than 10 significant digits round half away from zero, exactly. A value
-    /// below `1E-99` in magnitude becomes zero. The text produced by [`Real`]'s
-    /// `Display` reads back as the same value.
+    /// The text is an optional `+` or `-`, then digits with at most one `.` and at least
+    /// one digit in all, then optionally `e` or `E` with an integer exponent, which can
+    /// have a sign. Spaces, digit separators, `inf` and `nan` are not accepted.
+    ///
+    /// Ties round away from zero. A magnitude below `1E-99` after rounding gives zero.
+    /// Text written by the `Display` implementation of [`Real`] reads back as the same
+    /// number.
     ///
     /// # Errors
     ///
-    /// Returns [`ParseRealError::NotANumber`] if the text does not follow the grammar,
-    /// and [`ParseRealError::TooLarge`] if the value is above `9.999999999E99` in
-    /// magnitude (nothing is clamped).
+    /// Returns [`ParseRealError::NotANumber`] if the text does not have this form, and
+    /// [`ParseRealError::TooLarge`] if the number is above `9.999999999E99` in magnitude
+    /// after rounding.
     ///
     /// # Examples
     ///
     /// ```
     /// use hp15c_core::{ParseRealError, Real};
     ///
-    /// assert_eq!("-1.5e3".parse::<Real>().unwrap(), -Real::from(1500_u16));
-    /// assert_eq!("1.2345678905".parse::<Real>().unwrap().to_string(), "1.234567891E0");
-    /// assert_eq!("1e-120".parse::<Real>().unwrap(), Real::ZERO);
+    /// assert_eq!("-1.5e3".parse(), Ok(-Real::from(1500_u16)));
+    /// assert_eq!("1.2345678905".parse::<Real>()?.to_string(), "1.234567891E0");
+    /// assert_eq!("1e-120".parse(), Ok(Real::ZERO));
     /// assert_eq!("1e100".parse::<Real>(), Err(ParseRealError::TooLarge));
     /// assert_eq!("1 000".parse::<Real>(), Err(ParseRealError::NotANumber));
+    /// # Ok::<(), ParseRealError>(())
     /// ```
     fn from_str(s: &str) -> Result<Real, ParseRealError> {
         let all_digits = |t: &str| t.bytes().all(|b| b.is_ascii_digit());
@@ -784,8 +993,10 @@ impl PartialOrd for Real {
 }
 
 impl fmt::Display for Real {
-    /// Formats as `-1.234567890E5`: all 10 digits, with no grouping or rounding.
-    /// Zero formats as `0`.
+    /// Writes all 10 digits and the exponent, such as `-1.234567890E5`, or `0` for zero.
+    ///
+    /// To write a number as the calculator displays it, use
+    /// [`Calculator::format`](crate::Calculator::format).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.is_zero() {
             return write!(f, "0");

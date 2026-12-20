@@ -1,61 +1,99 @@
-//! Core library of an HP-15C calculator emulator.
+//! An emulator of the HP-15C scientific calculator, as a library without a user
+//! interface.
 //!
-//! The emulator reimplements the calculator's behavior directly (no ROM or CPU
-//! emulation), following the *HP-15C Owner's Handbook*. Input flows through three stages:
+//! [`Calculator`] takes key presses and gives back the display and the rest of the
+//! calculator's state. It reimplements the behavior described in the *HP-15C Owner's
+//! Handbook* and contains no HP code (ROM).
 //!
-//! 1. A physical [`Key`] is pressed.
-//! 2. An internal parser tracks the `f`/`g` prefixes and pending arguments and emits a
-//!    complete [`Op`].
-//! 3. [`Calculator`] executes the `Op` on its stack, registers and flags, or in program
-//!    (P/R) mode records it as a program line.
+//! ```
+//! use hp15c_core::Calculator;
 //!
-//! What it covers:
+//! let mut calc = Calculator::new();
+//! // (9 − 4) × 6. Each word is one key.
+//! calc.press_keys("9 ENTER 4 - 6 *")?;
+//! assert_eq!(calc.display().text, "30.0000");
+//! # Ok::<(), hp15c_core::ParseKeyError>(())
+//! ```
 //!
-//! - **Numbers and functions:** number entry, the stack and LASTx, the arithmetic, the
-//!   scientific, conversion, probability and statistics functions ([`math`], which does
-//!   not depend on [`Calculator`]), FIX/SCI/ENG display and DEG/RAD/GRAD.
+//! # Overview
+//!
+//! - [`Calculator`] is the whole machine. Besides the display, it gives access to what
+//!   the real calculator hides, such as the whole stack, the registers and the program.
+//! - [`Key`] is a key of the keyboard, with the labels and the position needed to draw
+//!   it.
+//! - [`Display`] is what the display shows: the digits and the annunciators.
+//! - [`Driver`] does the timing for a front end: it runs programs a frame at a time and
+//!   notices when a key is held.
+//! - [`Op`] is one complete instruction, such as `STO 3`, which can take several keys. A
+//!   program is a list of them.
+//! - [`Value`] is what a register holds: a [`Real`], the calculator's 10-digit decimal
+//!   number, or a descriptor, which names a [`Matrix`].
+//! - [`math`] holds the calculator's functions on their own, for code that wants the
+//!   calculator's arithmetic without a calculator.
+//!
+//! A mistake in a calculation, such as a division by zero, is not a Rust error. The
+//! display shows ` Error  0`, as on the real calculator, and the next key clears it.
+//! [`Error`] lists these conditions.
+//!
+//! # Running programs
+//!
+//! A program runs only while the caller calls [`Calculator::step`], so an endless loop in
+//! it cannot hang the caller. [`Driver`] calls it once per frame and also times the `PSE`
+//! pause.
+//!
+//! ```
+//! use hp15c_core::{Calculator, RunState};
+//!
+//! let mut calc = Calculator::new();
+//! // Key in LBL A, x², RTN in program mode.
+//! calc.press_keys("g R/S f SST sqrt g sqrt g GSB g R/S")?;
+//! // 7 f A starts the program with 7 in X.
+//! calc.press_keys("7 f sqrt")?;
+//! while calc.step(1000) != RunState::Stopped {}
+//! assert_eq!(calc.display().text, "49.0000");
+//! # Ok::<(), hp15c_core::ParseKeyError>(())
+//! ```
+//!
+//! # What is emulated
+//!
+//! - **Numbers and functions:** number entry, the stack and LASTx, arithmetic, the
+//!   scientific, conversion, probability and statistics functions, FIX, SCI and ENG
+//!   display, and DEG, RAD and GRAD.
 //! - **Registers and flags:** R0 to R65 with `DIM (i)`, the index register I and `(i)`,
 //!   flags 0 to 9, ISG and DSE.
-//! - **Programs:** P/R mode, line editing and MEM; running programs through
-//!   [`Calculator::step`] (labels, GTO, GSB and RTN with 7 return levels, R/S, PSE, the
-//!   conditional tests, SST in Run mode and USER mode). SOLVE (`f ÷` and a label, see
-//!   [`Op::Solve`]) finds a root of the function a subroutine computes: it runs the
-//!   subroutine through the same executor (the stack filled with x, a pending return
-//!   for each run, 5 pool registers while it works, Error 7 if nested). ∫ (`f ×` and a
-//!   label, see [`Op::Integrate`]) integrates a subroutine the same way (23 pool
-//!   registers, Error 7 if nested in itself; a SOLVE can run inside it and it inside a
-//!   SOLVE), with a Romberg method
-//!   whose uncertainty comes from the display format. A program can also be saved as text
-//!   and loaded back with [`Calculator::save_program`] and [`Calculator::load_program`],
-//!   which the real calculator cannot do (see "Program text" below).
-//! - **Complex numbers:** complex mode (flag 8) adds the imaginary stack, `I`, `Re⇄Im` and
-//!   `(i)`, and makes the arithmetic, the powers, the logarithms, the trigonometric and
-//!   hyperbolic functions and →P and →R work on complex numbers ([`math::complex`]).
-//! - **Matrices:** a stack or storage register can hold a matrix
-//!   descriptor, and matrices A to E share the register pool with data registers,
-//!   program memory and the complex stack. DIM, RCL DIM, RCL MATRIX, STO MATRIX, RESULT
-//!   and MATRIX 0 and 1 work, and so does access to single elements: STO and RCL of A to
-//!   E or `(i)` through R0 and R1 (with USER-mode auto-increment and the `u` program
-//!   lines), the g forms through Y and X, STO and RCL arithmetic, `x⇄`, ISG and DSE. A
-//!   descriptor in I makes `(i)` an element of that matrix, GTO I and GSB I use its
-//!   letter, and DIM I and RCL DIM I use its matrix (Error 11 for a number in I).
-//!   The matrix operations work too: `+ − × ÷`, CHS and 1/x with descriptors, and MATRIX
-//!   4 to 9 (transpose, `YᵀX`, the residual, the row and Frobenius norms and the
-//!   determinant with LU decomposition), computed with the firmware's 13-digit
-//!   arithmetic and stored to 10 digits ([`math::linalg`]). The complex-matrix
-//!   transforms work as well: Py,x and Cy,x with a descriptor in X (ZC to ZP and back)
-//!   and MATRIX 2 and 3 (ZP to Z̃ and back). Any other
-//!   operation that meets a descriptor gives Error 1.
+//! - **Programs:** line editing, labels, GTO, GSB and RTN with 7 return levels, the
+//!   conditional tests, R/S, PSE, SST, BST and USER mode. SOLVE ([`Op::Solve`]) and ∫
+//!   ([`Op::Integrate`]) work on a function written as a program, and each can run inside
+//!   the other.
+//! - **Complex numbers:** complex mode (flag 8) adds the imaginary stack. Arithmetic,
+//!   powers, logarithms, trigonometric and hyperbolic functions, →P and →R then work on
+//!   complex numbers, as [`math::complex`] describes.
+//! - **Matrices:** matrices A to E, up to 64 elements in all, with arithmetic, the
+//!   inverse, the functions MATRIX 0 to 9 ([`MatrixFn`]), and Py,x and Cy,x to convert
+//!   complex matrices. Single elements work as registers ([`RegArg::Matrix`]). With a
+//!   descriptor in I, `(i)` is an element of that matrix, and GTO I and GSB I go to the
+//!   label with its letter. Operations that need a number give Error 1 when they meet a
+//!   descriptor.
 //!
-//! # Public API
+//! Data registers, program lines, matrix elements and the imaginary stack share one pool
+//! of registers, as on the real calculator. [`Calculator::memory_status`] tells how much
+//! of it is free.
 //!
-//! The types and functions re-exported at the crate root are the public API: the
-//! [`Calculator`], the types its methods take and return, and [`Driver`] (with [`Wake`]),
-//! the timing helper for front ends. The functions and types in
-//! [`math`] are public as well, for code that wants the calculator's arithmetic without a
-//! calculator. Every other module is private.
+//! # Differences from the real calculator
+//!
+//! - Switching the calculator off is not modeled. ON clears an error or the overflow
+//!   blinking. Holding ON and `.` to swap the digit separators is a method instead,
+//!   [`Calculator::swap_digit_separators`].
+//! - The last digits of a few results differ, for example the sine of an angle of 10⁸
+//!   radians or more.
+//! - Some methods do what the real calculator cannot: [`Calculator::save_program`] and
+//!   [`Calculator::load_program`] exchange programs as text, and [`Calculator::pending`]
+//!   tells which instruction waits for its argument.
 //!
 //! # Program text
+//!
+//! [`Calculator::save_program`] writes a program as text and [`Calculator::load_program`]
+//! reads it. Neither reads or writes files; that is left to the caller.
 //!
 //! The text has one program line per text line, written the way the Owner's Handbook
 //! lists programs, followed by a comment with a readable name of the instruction:
@@ -68,16 +106,12 @@
 //! ```
 //!
 //! A line that holds the "User" form of STO or RCL of a matrix element (keyed in while
-//! USER mode was on, see [`Op::StoUser`]) has `u` in place of the dash, as the
-//! calculator displays it:
+//! USER mode was on, see [`Op::StoUser`]) has `u` in place of the dash, as the calculator
+//! displays it:
 //!
 //! ```text
 //! 004u   44 11  # USER STO A
 //! ```
-//!
-//! [`Calculator::save_program`] writes this and
-//! [`Calculator::load_program`] reads it. The core does
-//! no file I/O; front ends read and write the files.
 //!
 //! ## Reading
 //!
@@ -94,12 +128,24 @@
 //! - Keycodes are separated by commas or whitespace. Each is one or two digits, or `.n`
 //!   for the `.` key followed by the digit `n`.
 //!
-//! The keycodes are turned into keys and fed to the same parser that reads the keyboard
-//! (with USER mode on for a `u` line), so an abbreviated sequence such as `44 25`
-//! (`STO f TAN`, which is `STO I`) reads as it does when typed.
-//! The line must produce exactly one programmable instruction, and that instruction's own
-//! listing must equal the keycodes, which rejects a line such as `42 11` that would
-//! otherwise read as a different instruction. The parser is the only decoder.
+//! The keycodes mean what the same keys mean when pressed, so an abbreviated sequence
+//! such as `44 25` (`STO f TAN`, which is `STO I`) is accepted. They must form exactly
+//! one programmable instruction, and be the keycodes that the calculator lists for it.
+//! That rejects a line such as `42 11`, which would otherwise read as a different
+//! instruction.
+//!
+//! # Crate features
+//!
+//! - `serde`: implements `Serialize` and `Deserialize` for [`Calculator`], so that a
+//!   front end can keep its state, and for the values and instructions it holds. Another
+//!   version of this crate may not be able to read the saved state. Off by default.
+
+// How a key press flows: `parser` tracks the `f` and `g` prefixes and pending arguments
+// and turns `Key`s into a complete `Op`. `Calculator` runs the `Op`, or records it as a
+// program line in program mode. `program_text` feeds keycodes to the same parser, which is
+// therefore the only decoder.
+//
+// The public API is what is re-exported below, and `math`. Every other module is private.
 
 mod digit;
 mod display;
@@ -161,12 +207,19 @@ use parser::{Parser, Prefix};
 use program::Program;
 use stack::Stack;
 
-/// An HP-15C calculator.
+/// An HP-15C calculator, with its keyboard, display, memory and settings.
 ///
 /// Press keys with [`Calculator::press`] or [`Calculator::press_keys`] and read the
-/// result from [`Calculator::display`].
+/// result from [`Calculator::display`]. The other methods read the state behind the
+/// display, such as [`Calculator::stack`] and [`Calculator::register`].
+///
+/// A key that starts a program returns at once. The program runs while
+/// [`Calculator::step`] is called.
 ///
 /// With the `serde` feature, `Calculator` implements `Serialize` and `Deserialize`.
+/// Deserializing fails if the saved parts contradict each other, for example if the
+/// program does not fit in memory next to the registers. A held key and the count of
+/// [`Calculator::internal_errors`] are not saved.
 ///
 /// # Examples
 ///
@@ -174,20 +227,26 @@ use stack::Stack;
 /// use hp15c_core::Calculator;
 ///
 /// let mut calc = Calculator::new();
-/// // (9 - 4) × 6
-/// calc.press_keys("9 ENTER 4 - 6 *").unwrap();
+/// // (9 − 4) × 6
+/// calc.press_keys("9 ENTER 4 - 6 *")?;
 /// assert_eq!(calc.display().text, "30.0000");
 ///
 /// // FIX 2, then 1 ÷ 3.
-/// calc.press_keys("f 7 2 1 ENTER 3 /").unwrap();
+/// calc.press_keys("f 7 2 1 ENTER 3 /")?;
 /// assert_eq!(calc.display().text, "0.33");
+/// # Ok::<(), hp15c_core::ParseKeyError>(())
+/// ```
 ///
-/// // Division by zero shows Error 0 as ` Error  0`: a blank first digit cell and the
-/// // number right-aligned in two cells, as the firmware does. The next key only clears it.
-/// calc.press_keys("0 /").unwrap();
+/// A calculator error shows on the display, and the next key only clears it:
+///
+/// ```
+/// # use hp15c_core::Calculator;
+/// # let mut calc = Calculator::new();
+/// calc.press_keys("5 ENTER 0 /")?;
 /// assert_eq!(calc.display().text, " Error  0");
-/// calc.press_keys("ENTER").unwrap();
-/// assert_eq!(calc.display().text, "0.00");
+/// calc.press_keys("ENTER")?;
+/// assert_eq!(calc.display().text, "0.0000");
+/// # Ok::<(), hp15c_core::ParseKeyError>(())
 /// ```
 #[derive(Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -480,29 +539,31 @@ fn check_iteration(
 }
 
 impl Calculator {
-    /// A calculator in its initial state: stack and registers zero, `FIX 4`, `DEG`, Run
-    /// mode and empty program memory.
+    /// Creates a calculator in its initial state.
+    ///
+    /// The stack, registers and flags are clear, program memory is empty, and the
+    /// calculator is in Run mode with `FIX 4` and `DEG`. This is also the [`Default`]
+    /// value.
     pub fn new() -> Self {
         Calculator::default()
     }
 
-    /// How many times the emulator broke one of its own invariants and continued with a
-    /// fallback value, since this calculator was created, loaded or last reset with
-    /// [`Calculator::clear_internal_errors`].
+    /// Returns how many times a bug in the emulator was caught and worked around.
     ///
-    /// A non-zero count means a bug in the emulator, not a mistake by the user, and a
-    /// displayed or stored number may be wrong. A front end can show a warning or offer
-    /// to report it. The count is always 0 in debug builds, which panic at the first
-    /// broken invariant. The HP-15C has no such indicator, so the display does not show it.
-    /// The count covers fallbacks taken inside `Calculator` methods. Methods called
-    /// directly on a [`Real`] or from `hp15c_core::math` are not counted for any
-    /// calculator. The count is not part of the saved state: a loaded calculator starts
-    /// at 0.
+    /// A count above 0 means that a displayed or stored number may be wrong. It never
+    /// comes from a mistake by the user, which shows as an [`Error`] on the display. A
+    /// front end can use it to show a warning or to offer to report the bug.
+    ///
+    /// The count starts at 0 when the calculator is created or deserialized, and
+    /// [`Calculator::clear_internal_errors`] resets it. It covers what happens inside the
+    /// methods of `Calculator`, but not functions of [`math`] or methods of [`Real`] that
+    /// are called directly. In debug builds the emulator panics at such a bug instead of
+    /// counting it.
     pub fn internal_errors(&self) -> u32 {
         self.internal_errors.get()
     }
 
-    /// Sets [`Calculator::internal_errors`] back to 0.
+    /// Resets the count of [`Calculator::internal_errors`] to 0.
     pub fn clear_internal_errors(&mut self) {
         self.internal_errors.clear();
     }
@@ -533,66 +594,42 @@ impl Calculator {
             .add(invariant::fallback_count().wrapping_sub(before));
     }
 
-    /// Presses a key.
+    /// Presses a key and releases it at once.
     ///
-    /// The overflow flag (flag 9) stays set, and the display keeps blinking, until `←`
-    /// or ON is pressed. `←` then does nothing else (X and stack lift are unchanged),
-    /// unless a prefix or argument is pending. Other keys execute normally.
+    /// A prefix such as `f`, or an instruction that needs an argument such as `STO`,
+    /// waits for the keys that complete it. The instruction then runs, and
+    /// [`Calculator::display`] shows the result. For a key that goes down and comes up at
+    /// different times, use [`Calculator::hold`] and [`Calculator::release`]. A key that
+    /// is already held down is released first.
     ///
-    /// In program mode ([`Calculator::is_program_mode`]) programmable instructions are
-    /// recorded as program lines instead of executed, and `←` deletes the current line
-    /// instead of clearing the overflow flag. MEM shows the memory status until the next
-    /// key, which then runs normally. In complex mode `f (i)` does the same with imaginary
-    /// X; outside complex mode it is Error 3, and in program mode it does nothing. In Run
-    /// mode `f CLEAR PREFIX` does the same with the 10 digits of the mantissa of X
-    /// ([`Calculator::mantissa_digits`]).
+    /// # Errors on the display
     ///
-    /// While a program is running or paused ([`Calculator::run_state`]), any key halts it
-    /// and does nothing else.
+    /// An instruction that fails shows `Error` and a number, and leaves the stack and
+    /// registers unchanged. The next key only clears the error.
     ///
-    /// While an error is displayed, the next key only clears the error and is not
-    /// executed. Errors in the executed operation show as `Error N` and leave the stack
-    /// and registers unchanged.
+    /// A SOLVE that finds no root is different: it shows Error 8 and leaves its last
+    /// estimates on the stack (see [`Op::Solve`]).
     ///
-    /// A key that is held down ([`Calculator::hold`]) comes up first, as by
-    /// [`Calculator::release`]. Use `press` for a whole keystroke, such as a typed
-    /// character, and [`Calculator::hold`] with [`Calculator::release`] for a key that
-    /// goes down and up at different times.
-    pub fn press(&mut self, key: Key) {
-        self.counting_mut(|c| {
-            c.release_impl();
-            c.key_down(key, false);
-        })
-    }
-
-    /// Puts a key down and leaves it there until [`Calculator::release`].
+    /// An overflow is not an error. It sets flag 9 and makes the display blink until `←`
+    /// or ON is pressed. `←` then does nothing else, unless a prefix or an argument is
+    /// pending. Other keys work normally.
     ///
-    /// Like an HP-15C key, it acts at once, exactly as [`Calculator::press`] does, except
-    /// in three cases in Run mode with no program running. There it only changes what
-    /// [`Calculator::display`] shows, and the action happens at the release:
+    /// # Modes
     ///
-    /// - `SST` shows the program line it will run, such as `001-42,21,11`, and runs it at
-    ///   the release (Owner's Handbook p. 83).
-    /// - The matrix letter A to E that completes a `STO` or `RCL` of an element (with or
-    ///   without `+ − × ÷`, and in USER mode) shows the matrix name and the element's row
-    ///   and column, such as `A  1,1`. The store or recall, and the USER mode advance of
-    ///   R0 and R1, happen at the release. If the element does not exist, or R0 or R1
-    ///   holds a descriptor, the key acts at once and the error shows.
-    /// - A matrix operation that stores into the result matrix (`+ − × ÷` and `1/x` with
-    ///   a descriptor, MATRIX 5, 6 and 9) shows the descriptor of the result matrix and
-    ///   happens at the release.
+    /// - In program mode ([`Calculator::is_program_mode`]), a programmable instruction is
+    ///   recorded as a program line instead of run, and `←` deletes the current line.
+    /// - While a program is running or paused ([`Calculator::run_state`]), any key stops
+    ///   it and does nothing else.
     ///
-    /// The displays of MEM, `f (i)` and `f CLEAR PREFIX` last only while the key is held.
-    /// So does the program line that `BST` shows in Run mode: it moves back one line at
-    /// once and shows that line until the release, which shows X again (check 87 in
-    /// `docs/checks-round4.md`). A pressed `BST` shows X.
+    /// # Temporary displays
     ///
-    /// A key held while another is held releases the other first. In program mode the
-    /// key acts as [`Calculator::press`] does, and a key that halts a running program
-    /// does nothing more.
+    /// These show something until the next key, which then works normally:
     ///
-    /// The calculator has no clock. A front end that sees a key held for about 3 seconds
-    /// calls [`Calculator::hold_timeout`]; [`Driver`] does this.
+    /// - MEM shows the memory status.
+    /// - `f (i)` shows the imaginary part of X. It is Error 3 outside complex mode, and
+    ///   does nothing in program mode.
+    /// - `f CLEAR PREFIX` shows the 10 digits of X ([`Calculator::mantissa_digits`]) in
+    ///   Run mode.
     ///
     /// # Examples
     ///
@@ -600,49 +637,118 @@ impl Calculator {
     /// use hp15c_core::{Calculator, Key};
     ///
     /// let mut calc = Calculator::new();
-    /// // 5 ENTER 4, then hold +: the sum shows before the key comes up.
-    /// calc.press_keys("5 ENTER 4").unwrap();
+    /// calc.press(Key::D9);
+    /// calc.press(Key::Sqrt);
+    /// assert_eq!(calc.display().text, "3.0000");
+    ///
+    /// // 3 ÷ 0 is an error, and the 5 only clears it.
+    /// calc.press(Key::D0);
+    /// calc.press(Key::Divide);
+    /// assert_eq!(calc.display().text, " Error  0");
+    /// calc.press(Key::D5);
+    /// assert_eq!(calc.display().text, "0.0000");
+    /// ```
+    pub fn press(&mut self, key: Key) {
+        self.counting_mut(|c| {
+            c.release_impl();
+            c.key_down(key, false);
+        })
+    }
+
+    /// Puts a key down and leaves it down until [`Calculator::release`].
+    ///
+    /// Most keys act at once, exactly as with [`Calculator::press`]. In Run mode with no
+    /// program running, three kinds only change the display, and act at the release:
+    ///
+    /// - `SST` shows the program line it will run, such as `001-42,21,11` (Owner's
+    ///   Handbook p. 83).
+    /// - The matrix letter A to E that completes a `STO` or `RCL` of an element (with or
+    ///   without `+ − × ÷`, and in USER mode) shows the matrix name and the element's row
+    ///   and column, such as `A  1,1`. The advance of R0 and R1 in USER mode also waits
+    ///   for the release. If the element does not exist, or R0 or R1 holds a descriptor,
+    ///   the key acts at once and the error shows.
+    /// - A matrix operation that stores into the result matrix (`+ − × ÷` and `1/x` with
+    ///   a descriptor, MATRIX 5, 6 and 9) shows the descriptor of the result matrix.
+    ///
+    /// The displays of MEM, `f (i)` and `f CLEAR PREFIX` end at the release. `BST` in Run
+    /// mode moves back one line at once and shows that line until the release; with
+    /// [`Calculator::press`] it shows X.
+    ///
+    /// Another key that is still held is released first. In program mode, and when the
+    /// key stops a running program, this does the same as [`Calculator::press`].
+    ///
+    /// The calculator has no clock. A front end that sees a key held for about 3 seconds
+    /// calls [`Calculator::hold_timeout`], or leaves that to [`Driver`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Calculator, Key};
+    ///
+    /// let mut calc = Calculator::new();
+    /// // Most keys act before they come up.
+    /// calc.press_keys("5 ENTER 4")?;
     /// calc.hold(Key::Add);
     /// assert_eq!(calc.display().text, "9.0000");
     /// calc.release();
     ///
-    /// // Holding f CLEAR PREFIX shows the 10 digits of X; the release restores the display.
-    /// calc.press_keys("f").unwrap();
+    /// // f CLEAR PREFIX shows the 10 digits of X while it is held.
+    /// calc.press_keys("f")?;
     /// calc.hold(Key::Backspace);
     /// assert_eq!(calc.display().text, "9000000000");
     /// calc.release();
     /// assert_eq!(calc.display().text, "9.0000");
+    /// # Ok::<(), hp15c_core::ParseKeyError>(())
     /// ```
     pub fn hold(&mut self, key: Key) {
+        // A held `BST` was measured: check 87 in `docs/checks-round4.md`.
         self.counting_mut(|c| {
             c.release_impl();
             c.key_down(key, true);
         })
     }
 
-    /// Lets go of the key put down by [`Calculator::hold`].
+    /// Releases the key put down by [`Calculator::hold`].
     ///
-    /// Performs the action that was waiting for the release, unless
-    /// [`Calculator::hold_timeout`] cancelled it, and ends the displays that last only
-    /// while a key is held (MEM, `f (i)` and the mantissa). Does nothing when no key is
-    /// held.
+    /// An instruction that was waiting for the release runs now, unless
+    /// [`Calculator::hold_timeout`] cancelled it. A display that lasts only while the key
+    /// is held ends. Does nothing if no key is held.
     pub fn release(&mut self) {
         self.counting_mut(|c| c.release_impl())
     }
 
-    /// Tells the calculator that the held key has been held for about 3 seconds.
+    /// Tells the calculator that the held key has been down for about 3 seconds.
     ///
-    /// If the key is waiting to act on release and is a matrix element STO or RCL or a
-    /// matrix operation (see [`Calculator::hold`]), the display shows `null` with no
-    /// annunciator lit and the release does nothing. An HP-15C does this for the element
-    /// of a USER-mode STO (check 86 in `docs/checks-round4.md`); the other cases are
-    /// inferred.
-    /// Nothing else changes: a held `SST` still runs on release, and MEM keeps showing
-    /// the memory status. Does nothing when no key is held.
+    /// This cancels a matrix element STO or RCL, or a matrix operation, that waits for
+    /// the release (see [`Calculator::hold`]). The display shows `null` without
+    /// annunciators until the release, which then does nothing. Any other held key is
+    /// unaffected: `SST` still runs its line at the release. Does nothing if no key is
+    /// held.
     ///
-    /// The calculator has no clock, so the front end measures the time; [`Driver`] does
-    /// this for a front end, calling `hold_timeout` once after 3 seconds.
+    /// The calculator has no clock, so the caller measures the time. [`Driver`] does it
+    /// for a front end.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Calculator, Key, MatrixName, Real};
+    ///
+    /// let mut calc = Calculator::new();
+    /// // Make A a 1 × 1 matrix and set R0 and R1 to 1, then start 5 STO A.
+    /// calc.press_keys("1 ENTER f SIN sqrt f CHS 1 5 STO")?;
+    /// calc.hold(Key::Sqrt);
+    /// assert_eq!(calc.display().text, "A  1,1");
+    ///
+    /// calc.hold_timeout();
+    /// assert_eq!(calc.display().text, "null");
+    /// calc.release();
+    /// // Nothing was stored.
+    /// assert_eq!(calc.matrix(MatrixName::A).get(1, 1), Some(Real::ZERO));
+    /// # Ok::<(), hp15c_core::ParseKeyError>(())
+    /// ```
     pub fn hold_timeout(&mut self) {
+        // Measured for the element of a USER-mode STO (check 86 in
+        // `docs/checks-round4.md`); the other cases are inferred.
         if let Some(Held {
             deferred: Some(d), ..
         }) = &mut self.held
@@ -652,7 +758,7 @@ impl Calculator {
         }
     }
 
-    /// Whether a key is held down by [`Calculator::hold`] and not yet released.
+    /// Returns `true` if a key put down by [`Calculator::hold`] is not released yet.
     pub fn is_held(&self) -> bool {
         self.held.is_some()
     }
@@ -670,8 +776,8 @@ impl Calculator {
         }
     }
 
-    /// The key goes down. `hold` says whether it stays down, which defers an operation
-    /// that acts on release.
+    /// Handles a key going down. `hold` says whether it stays down, which defers an
+    /// operation that acts on release.
     fn key_down(&mut self, key: Key, hold: bool) {
         if self.run != Run::Stopped {
             // A key halts a running or paused program and is otherwise ignored.
@@ -721,9 +827,10 @@ impl Calculator {
         }
     }
 
-    /// What a held key shows and does on release, if `op` from the keyboard acts on
-    /// release: `SST`, the element of a matrix STO or RCL, a matrix operation that
-    /// stores into the result matrix. `None` when it acts at once.
+    /// Returns what a held key shows and does on release, or `None` if `op` acts at once.
+    ///
+    /// The operations that act on release are `SST`, the element of a matrix STO or RCL,
+    /// and a matrix operation that stores into the result matrix.
     fn defer(&self, op: Op) -> Option<Deferred> {
         if self.program_mode {
             return None;
@@ -756,9 +863,11 @@ impl Calculator {
         })
     }
 
-    /// The display text of the element `reg` names at R0 and R1: the matrix name, the
-    /// row right-aligned in 3 cells, a comma and the column, such as `A  1,1`. `None`
-    /// if the element cannot be resolved.
+    /// Returns the display text of the element `reg` names at R0 and R1, such as
+    /// `A  1,1`.
+    ///
+    /// It is the matrix name, the row right-aligned in 3 cells, a comma and the column.
+    /// `None` if the element cannot be resolved.
     fn element_text(&self, reg: RegArg) -> Option<String> {
         let Ok(Place::Element {
             matrix,
@@ -772,7 +881,7 @@ impl Calculator {
         Some(self.radix_mark.apply(text))
     }
 
-    /// Whether `op`, with the stack as it is, stores into the result matrix.
+    /// Returns `true` if `op`, with the stack as it is, stores into the result matrix.
     fn writes_result_matrix(&self, op: Op) -> bool {
         let (x, y) = (self.stack.x_value(), self.stack.y_value());
         let (x_matrix, y_matrix) = (x.as_matrix().is_some(), y.as_matrix().is_some());
@@ -784,13 +893,33 @@ impl Calculator {
         }
     }
 
-    /// Presses a whitespace-separated sequence of keys given by mnemonic, for example
-    /// `"f 7 2"` (FIX 2) or `"STO + 3"`. See [`Key::mnemonic`] for the names.
+    /// Presses a sequence of keys, given by name and separated by whitespace.
+    ///
+    /// A name is the [`Key::mnemonic`] of a key, which is close to its main label:
+    /// `ENTER`, `STO`, `sqrt` for `√x`. Names are case-sensitive. Each digit is a key of
+    /// its own, so 10 is `1 0`.
     ///
     /// # Errors
     ///
-    /// Returns [`ParseKeyError`] if a word is not a key mnemonic. No key is pressed in
-    /// that case.
+    /// Returns [`ParseKeyError`] with the first word that is not the name of a key. No
+    /// key is pressed in that case. Errors of the calculator are not returned; they show
+    /// on the display.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Calculator, ParseKeyError};
+    ///
+    /// let mut calc = Calculator::new();
+    /// // FIX 2 is the gold function of the 7 key, followed by a digit.
+    /// calc.press_keys("f 7 2 1 0 ENTER 4 /")?;
+    /// assert_eq!(calc.display().text, "2.50");
+    ///
+    /// // `10` is not a key, so the 5 is not pressed either.
+    /// assert_eq!(calc.press_keys("5 10"), Err(ParseKeyError("10".to_owned())));
+    /// assert_eq!(calc.display().text, "2.50");
+    /// # Ok::<(), ParseKeyError>(())
+    /// ```
     pub fn press_keys(&mut self, keys: &str) -> Result<(), ParseKeyError> {
         let sequence = keys::parse_sequence(keys)?;
         for key in sequence {
@@ -799,37 +928,56 @@ impl Calculator {
         Ok(())
     }
 
-    /// The current display.
-    pub fn display(&self) -> Display {
-        self.counting(|c| c.display_impl())
-    }
-
-    /// Formats `value` as the display would show it in X, with the current display format
-    /// (FIX, SCI or ENG and its digits) and radix mark.
+    /// Returns what the display shows now.
     ///
-    /// This is for front ends that show more than the real calculator: Y, Z, T, LASTx, a
-    /// storage register or a matrix element. A number gets the display's rounding, its
-    /// switch from FIX to scientific form, the overflow value `9.999999 99` and the digit
-    /// separators; a descriptor gets the matrix name, its dimensions and the LU dashes
-    /// (`A     2  3`, `C--   8  8`). An imaginary part is a plain [`Real`], so it is
-    /// formatted the same way. The text of a number being keyed in is not a [`Value`]:
-    /// [`Calculator::display`] shows it in X.
+    /// This is X or the number being keyed in, or in program mode the current line. It
+    /// can also be an error, a temporary display such as that of MEM, or `running` while
+    /// a program runs.
     ///
     /// # Examples
     ///
     /// ```
-    /// use hp15c_core::{Calculator, MatrixName, Real, StackRegister, Value};
+    /// use hp15c_core::{Calculator, Key};
+    ///
+    /// let mut calc = Calculator::new();
+    /// calc.press(Key::F);
+    /// let display = calc.display();
+    /// assert_eq!(display.text, "0.0000");
+    /// assert!(display.annunciators.f);
+    /// ```
+    pub fn display(&self) -> Display {
+        self.counting(|c| c.display_impl())
+    }
+
+    /// Formats a value as the display would show it in X.
+    ///
+    /// It uses the current display format (FIX, SCI or ENG and its digits) and radix
+    /// mark. This is for front ends that show more than the real calculator: Y, Z, T,
+    /// LASTx, a storage register or a matrix element.
+    ///
+    /// A number gets the display's rounding, the switch from FIX to scientific form when
+    /// it does not fit, and the digit separators. A descriptor gets the matrix name, its
+    /// dimensions and two dashes for an LU form (`A     2  3`, `C--   8  8`). The number
+    /// being keyed in can look different; [`Calculator::display`] shows it as typed.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Calculator, MatrixName, StackRegister, Value};
     ///
     /// let mut calc = Calculator::new();
     /// // 1234.5678 ENTER 2 leaves 1234.5678 in Y.
-    /// calc.press_keys("1 2 3 4 . 5 6 7 8 ENTER 2").unwrap();
-    /// assert_eq!(calc.format(calc.stack(StackRegister::Y)), "1,234.5678");
-    /// // In SCI 2 (f 8 2) the same value shows in scientific form.
-    /// calc.press_keys("f 8 2").unwrap();
-    /// assert_eq!(calc.format(calc.stack(StackRegister::Y)), "1.23     03");
-    /// // Any number, such as an element of a matrix, and a descriptor.
-    /// assert_eq!(calc.format(Value::Number(Real::from_scaled(false, 25, -2))), "2.50    -01");
+    /// calc.press_keys("1 2 3 4 . 5 6 7 8 ENTER 2")?;
+    /// let y = calc.stack(StackRegister::Y);
+    /// assert_eq!(calc.format(y), "1,234.5678");
+    ///
+    /// // SCI 2 changes how the same value is shown.
+    /// calc.press_keys("f 8 2")?;
+    /// assert_eq!(calc.format(y), "1.23     03");
+    ///
+    /// // The descriptor of matrix B, which is 0 × 0.
     /// assert_eq!(calc.format(Value::Matrix(MatrixName::B)), "b     0  0");
+    /// # Ok::<(), hp15c_core::ParseKeyError>(())
     /// ```
     pub fn format(&self, value: Value) -> String {
         self.counting(|c| c.format_impl(value))
@@ -909,12 +1057,11 @@ impl Calculator {
         }
     }
 
-    /// The instruction waiting for its argument and the argument keys typed so far, or
-    /// `None` when no instruction waits.
+    /// Returns the instruction that waits for its argument, or `None` if none does.
     ///
-    /// This is an extra for front ends: the real calculator shows it nowhere, and
-    /// [`Calculator::display`] does not change. An `f` or `g` prefix alone is not an
-    /// instruction, so it gives `None`; see [`Pending`] for what else is left out.
+    /// It includes the argument keys typed so far. The real calculator does not show
+    /// this, so it is an extra for front ends. An `f` or `g` prefix alone is not an
+    /// instruction and gives `None`; see [`Pending`] for what else is left out.
     ///
     /// # Examples
     ///
@@ -922,21 +1069,36 @@ impl Calculator {
     /// use hp15c_core::{ArithOp, Calculator, Pending};
     ///
     /// let mut calc = Calculator::new();
-    /// calc.press_keys("STO + .").unwrap();
+    /// calc.press_keys("STO + .")?;
     /// assert_eq!(
     ///     calc.pending(),
     ///     Some(Pending::Store { arith: Some(ArithOp::Add), dot: true })
     /// );
     /// // A register digit completes the instruction.
-    /// calc.press_keys("3").unwrap();
+    /// calc.press_keys("3")?;
     /// assert_eq!(calc.pending(), None);
+    /// # Ok::<(), hp15c_core::ParseKeyError>(())
     /// ```
     pub fn pending(&self) -> Option<Pending> {
         self.parser.pending()
     }
 
-    /// All 10 digits of X, for example `6666666667`. Holding f CLEAR PREFIX shows this
-    /// on the real calculator. If X holds a matrix descriptor this is `"0000000000"`.
+    /// Returns all 10 digits of X, without sign, decimal point or exponent.
+    ///
+    /// The real calculator shows them while `f CLEAR PREFIX` is held. If X holds a matrix
+    /// descriptor, the result is ten zeros.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::Calculator;
+    ///
+    /// let mut calc = Calculator::new();
+    /// calc.press_keys("2 ENTER 3 /")?;
+    /// assert_eq!(calc.display().text, "0.6667");
+    /// assert_eq!(calc.mantissa_digits(), "6666666667");
+    /// # Ok::<(), hp15c_core::ParseKeyError>(())
+    /// ```
     pub fn mantissa_digits(&self) -> String {
         self.counting(|c| c.mantissa_digits_impl())
     }
@@ -945,7 +1107,10 @@ impl Calculator {
         self.stack.x().digits()
     }
 
-    /// A stack register, a number or a matrix descriptor.
+    /// Returns the contents of a stack register, a number or a matrix descriptor.
+    ///
+    /// In complex mode this is the real part. [`Calculator::imaginary_stack`] has the
+    /// imaginary parts.
     ///
     /// # Examples
     ///
@@ -953,65 +1118,78 @@ impl Calculator {
     /// use hp15c_core::{Calculator, MatrixName, StackRegister, Value};
     ///
     /// let mut calc = Calculator::new();
-    /// // 2 ENTER 3 f DIM A makes A a 2 × 3 matrix; RCL MATRIX A puts its descriptor in X.
-    /// calc.press_keys("2 ENTER 3 f SIN sqrt RCL CHS sqrt").unwrap();
-    /// let x = calc.stack(StackRegister::X);
-    /// assert_eq!(x, Value::Matrix(MatrixName::A));
-    /// assert_eq!(x.as_number(), None);
-    /// assert_eq!(calc.stack(StackRegister::Y).as_number().unwrap().to_f64(), 3.0);
-    /// assert_eq!(calc.display().text, "A     2  3");
+    /// // 2 ENTER 3 f DIM A makes A a 2 × 3 matrix, and RCL MATRIX A puts its descriptor in X.
+    /// calc.press_keys("2 ENTER 3 f SIN sqrt RCL CHS sqrt")?;
+    /// assert_eq!(calc.stack(StackRegister::X), Value::Matrix(MatrixName::A));
+    /// assert_eq!(calc.stack(StackRegister::Y), Value::Number(3_u8.into()));
+    /// # Ok::<(), hp15c_core::ParseKeyError>(())
     /// ```
     pub fn stack(&self, register: StackRegister) -> Value {
         self.stack.value(register)
     }
 
-    /// The matrix `name`: its dimensions, elements and LU flag.
+    /// Returns the matrix with the given name, which is 0 × 0 until it is dimensioned.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Calculator, MatrixName, Real};
+    ///
+    /// let mut calc = Calculator::new();
+    /// // 2 ENTER 3 f DIM A, then 7 STO MATRIX A stores 7 in every element.
+    /// calc.press_keys("2 ENTER 3 f SIN sqrt 7 STO CHS sqrt")?;
+    /// let a = calc.matrix(MatrixName::A);
+    /// assert_eq!((a.rows(), a.cols()), (2, 3));
+    /// assert_eq!(a.get(2, 3), Some(Real::from(7_u8)));
+    /// # Ok::<(), hp15c_core::ParseKeyError>(())
+    /// ```
     pub fn matrix(&self, name: MatrixName) -> &Matrix {
         self.matrices.get(name)
     }
 
-    /// The designated result matrix, which is A until RESULT or STO RESULT designates
-    /// another.
+    /// Returns the name of the result matrix, where matrix operations store their result.
+    ///
+    /// It is A until RESULT or STO RESULT designates another.
     pub fn result_matrix(&self) -> MatrixName {
         self.matrices.result()
     }
 
-    /// Whether complex mode is on, which is the same as flag 8 being set.
+    /// Returns `true` if complex mode is on, which is the same as flag 8 being set.
     ///
-    /// `SF 8`, `f I` and `Re⇄Im` turn it on and `CF 8` turns it off. Turning it on takes 5
-    /// registers from the pool shared with data registers and program memory, and fails
-    /// with Error 10 if they are not free.
+    /// `SF 8`, `f I` and `Re⇄Im` turn it on and `CF 8` turns it off. Turning it on takes
+    /// 5 registers from the pool shared with data registers, matrices and program memory,
+    /// and is Error 10 if they are not free.
     pub fn is_complex_mode(&self) -> bool {
         self.flags.complex()
     }
 
-    /// Whether flag `n` is set.
+    /// Returns `true` if flag `n` is set.
     ///
     /// Flags 0 to 7 are free for programs, which set them with `SF`, clear them with `CF`
-    /// and test them with `F?`. Flag 8 is complex mode ([`Calculator::is_complex_mode`]),
-    /// and flag 9 is set by an overflow and makes the display blink
-    /// ([`Display::blinking`]).
+    /// and test them with `F?`. Flag 8 is complex mode ([`Calculator::is_complex_mode`]).
+    /// Flag 9 is set by an overflow and makes the display blink ([`Display::blinking`]).
+    ///
+    /// # Examples
     ///
     /// ```
     /// use hp15c_core::{Calculator, Digit};
     ///
     /// let mut calc = Calculator::new();
     /// assert!(!calc.flag(Digit::D3));
-    /// calc.press_keys("g 4 3").unwrap(); // SF 3
+    /// calc.press_keys("g 4 3")?; // SF 3
     /// assert!(calc.flag(Digit::D3));
+    /// # Ok::<(), hp15c_core::ParseKeyError>(())
     /// ```
     pub fn flag(&self, n: Digit) -> bool {
         self.counting(|c| c.flags.get(n.get()).or_invariant(false))
     }
 
-    /// The imaginary parts of X, Y, Z, T and LASTx, or `None` outside complex mode.
+    /// Returns the imaginary parts of the stack and LASTx, or `None` outside complex
+    /// mode.
     ///
-    /// Turning complex mode off discards the values.
+    /// Turning complex mode off discards them.
     ///
     /// # Examples
-    ///
-    /// Enter 2 + 3i and 4 + 5i (Owner's Handbook p. 122), show imaginary X with `(i)`, and
-    /// leave complex mode with CF 8.
     ///
     /// ```
     /// use hp15c_core::{Calculator, StackRegister, Value};
@@ -1019,40 +1197,34 @@ impl Calculator {
     /// let mut calc = Calculator::new();
     /// assert!(calc.imaginary_stack().is_none());
     ///
-    /// // f I turns complex mode on and builds 2 + 3i from Y = 2 and X = 3.
-    /// calc.press_keys("2 ENTER 3 f TAN").unwrap();
-    /// assert!(calc.is_complex_mode());
-    /// assert!(calc.display().annunciators.complex);
-    /// assert_eq!(calc.stack(StackRegister::X), Value::Number(2u8.into()));
-    /// assert_eq!(calc.imaginary_stack().unwrap().x().to_f64(), 3.0);
+    /// // f I turns complex mode on and makes 2 + 3i from Y = 2 and X = 3.
+    /// calc.press_keys("2 ENTER 3 f TAN")?;
+    /// assert_eq!(calc.stack(StackRegister::X), Value::Number(2_u8.into()));
+    /// assert_eq!(calc.imaginary_stack().map(|i| i.x()), Some(3_u8.into()));
     ///
-    /// // 4 + 5i goes on top of it; the first number moves up in both stacks.
-    /// calc.press_keys("4 ENTER 5 f TAN").unwrap();
-    /// assert_eq!(calc.stack(StackRegister::X), Value::Number(4u8.into()));
-    /// assert_eq!(calc.imaginary_stack().unwrap().x().to_f64(), 5.0);
-    /// assert_eq!(calc.stack(StackRegister::Y), Value::Number(2u8.into()));
-    /// assert_eq!(calc.imaginary_stack().unwrap().y().to_f64(), 3.0);
+    /// // 4 + 5i goes on top, and the first number moves up in both stacks.
+    /// calc.press_keys("4 ENTER 5 f TAN")?;
+    /// assert_eq!(calc.stack(StackRegister::Y), Value::Number(2_u8.into()));
+    /// assert_eq!(calc.imaginary_stack().map(|i| i.y()), Some(3_u8.into()));
     ///
-    /// // f (i) shows imaginary X until the next key.
-    /// calc.press_keys("f COS").unwrap();
-    /// assert_eq!(calc.display().text, "5.0000");
-    ///
-    /// // CF 8 leaves complex mode and discards the imaginary stack.
-    /// calc.press_keys("g 5 8").unwrap();
+    /// // CF 8 leaves complex mode.
+    /// calc.press_keys("g 5 8")?;
     /// assert!(calc.imaginary_stack().is_none());
+    /// # Ok::<(), hp15c_core::ParseKeyError>(())
     /// ```
     pub fn imaginary_stack(&self) -> Option<&ImaginaryStack> {
         self.stack.imaginary()
     }
 
-    /// The contents of a storage register, a number or a matrix descriptor.
+    /// Returns the contents of a storage register, a number or a matrix descriptor.
     ///
-    /// I, R0 and R1 always exist, so reading them never fails.
+    /// A [`Reg`] names R0 to R9, R.0 to R.9 and I. For R20 to R65 use
+    /// [`Calculator::register_by_number`].
     ///
     /// # Errors
     ///
-    /// Returns [`Error::ImproperRegister`] if the register is above the highest
-    /// allocated one ([`Calculator::highest_register`]).
+    /// Returns [`Error::ImproperRegister`] if the register is above the highest allocated
+    /// one ([`Calculator::highest_register`]). I, R0 and R1 always exist.
     ///
     /// # Examples
     ///
@@ -1060,78 +1232,100 @@ impl Calculator {
     /// use hp15c_core::{Calculator, Reg, Value};
     ///
     /// let mut calc = Calculator::new();
-    /// calc.press_keys("7 STO TAN").unwrap(); // STO I
-    /// assert_eq!(calc.register(Reg::I), Ok(Value::Number(7u8.into())));
+    /// calc.press_keys("7 STO TAN")?; // STO I
+    /// assert_eq!(calc.register(Reg::I), Ok(Value::Number(7_u8.into())));
+    /// # Ok::<(), hp15c_core::ParseKeyError>(())
     /// ```
     pub fn register(&self, reg: Reg) -> Result<Value, Error> {
         self.memory.get_value(reg)
     }
 
-    /// The contents of data register `n` in indirect numbering, a number or a matrix
-    /// descriptor: 0 to 9 are R0 to R9, 10 to 19 are R.0 to R.9, and 20 to 65 are R20 to
-    /// R65. [`Reg::indirect_name`] gives the register's name for `n`.
+    /// Returns the contents of a data register, given the number that `(i)` uses for it.
+    ///
+    /// Numbers 0 to 9 are R0 to R9, 10 to 19 are R.0 to R.9, and 20 to 65 are R20 to R65.
+    /// [`Reg::indirect_name`] gives the name for a number.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::ImproperRegister`] if `n` is above 65 or above the highest
-    /// allocated register.
+    /// Returns [`Error::ImproperRegister`] if `n` is above the highest allocated register
+    /// ([`Calculator::highest_register`]), which is at most 65.
     ///
     /// # Examples
     ///
     /// ```
-    /// use hp15c_core::{Calculator, Error};
+    /// use hp15c_core::{Calculator, Error, Value};
     ///
     /// let mut calc = Calculator::new();
-    /// // 20 STO I, then 7 STO (i): R20 is not allocated yet.
-    /// calc.press_keys("2 0 STO TAN 7 STO COS").unwrap();
-    /// assert_eq!(calc.display().text, " Error  3");
     /// assert_eq!(calc.register_by_number(20), Err(Error::ImproperRegister));
     ///
-    /// // 30 DIM (i) allocates R0 to R30, so the same STO (i) now works.
-    /// calc.press_keys("ENTER 3 0 f SIN COS 7 STO COS").unwrap();
+    /// // 30 DIM (i) allocates R0 to R30. Then 20 STO I, 7 STO (i) stores 7 in R20.
+    /// calc.press_keys("3 0 f SIN COS 2 0 STO TAN 7 STO COS")?;
     /// assert_eq!(calc.highest_register(), 30);
-    /// let r20 = calc.register_by_number(20).unwrap();
-    /// assert_eq!(r20.as_number().unwrap().to_f64(), 7.0);
+    /// assert_eq!(calc.register_by_number(20), Ok(Value::Number(7_u8.into())));
+    /// # Ok::<(), hp15c_core::ParseKeyError>(())
     /// ```
     pub fn register_by_number(&self, n: u8) -> Result<Value, Error> {
         self.memory.read(Slot::Number(n))
     }
 
-    /// The highest allocated data register, `dd` (1 to 65). It starts at 19 (R.9) and
-    /// is changed by `DIM (i)`.
+    /// Returns the number of the highest allocated data register, from 1 to 65.
+    ///
+    /// It starts at 19, which is R.9, and `DIM (i)` changes it. The numbers are those of
+    /// [`Calculator::register_by_number`].
     pub fn highest_register(&self) -> u8 {
         self.memory.highest()
     }
 
-    /// Whether the calculator is in program (P/R) mode, where keys record program lines.
+    /// Returns `true` if the calculator is in program (P/R) mode, where keys record
+    /// program lines.
     pub fn is_program_mode(&self) -> bool {
         self.program_mode
     }
 
-    /// The current program line, from 0 (line 000, the top of memory) to the number of
-    /// lines. In Run mode this is the line that runs next (line 000 runs line 001).
+    /// Returns the number of the current program line, where 0 is the top of program
+    /// memory.
+    ///
+    /// In Run mode this is the line that runs next, and line 000 runs line 001. In
+    /// program mode it is the line shown, and the next instruction is recorded after it.
     pub fn current_line(&self) -> usize {
         self.program.current()
     }
 
-    /// The program lines in order, starting with line 001. Line 000 holds no
-    /// instruction and is not included.
+    /// Returns the program, starting with line 001.
+    ///
+    /// Line 000 holds no instruction and is not included, so line `n` is at index
+    /// `n - 1`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Calculator, Digit, Op};
+    ///
+    /// let mut calc = Calculator::new();
+    /// // Record 2 and ENTER in program mode.
+    /// calc.press_keys("g R/S 2 ENTER")?;
+    /// assert_eq!(calc.program_lines(), [Op::Digit(Digit::D2), Op::Enter]);
+    /// assert_eq!(calc.current_line(), 2);
+    /// # Ok::<(), hp15c_core::ParseKeyError>(())
+    /// ```
     pub fn program_lines(&self) -> &[Op] {
         self.program.lines()
     }
 
-    /// Writes the whole program memory as text, one line per program line, in the format
-    /// described in the [program text format](crate#program-text). An empty program gives
-    /// only the header comment.
+    /// Returns the whole program as text, in the [program text
+    /// format](crate#program-text).
+    ///
+    /// An empty program gives only the header comment. [`Calculator::load_program`] reads
+    /// the text back.
     ///
     /// # Examples
     ///
     /// ```
     /// use hp15c_core::{Calculator, RunState};
     ///
-    /// // Key in LBL A, x², RTN in P/R mode.
+    /// // Key in LBL A, x², RTN in program mode.
     /// let mut calc = Calculator::new();
-    /// calc.press_keys("g R/S f SST sqrt g sqrt g GSB g R/S").unwrap();
+    /// calc.press_keys("g R/S f SST sqrt g sqrt g GSB g R/S")?;
     /// let text = calc.save_program();
     /// assert_eq!(
     ///     text,
@@ -1141,12 +1335,13 @@ impl Calculator {
     ///      003-   43 32  # RTN\n"
     /// );
     ///
-    /// // Load it into a fresh calculator and run it: 5 f A squares 5.
+    /// // Load it into another calculator and run it: 5 f A squares 5.
     /// let mut other = Calculator::new();
-    /// other.load_program(&text).unwrap();
-    /// other.press_keys("5 f sqrt").unwrap();
+    /// other.load_program(&text)?;
+    /// other.press_keys("5 f sqrt")?;
     /// while other.step(1000) != RunState::Stopped {}
     /// assert_eq!(other.display().text, "25.0000");
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn save_program(&self) -> String {
         self.counting(|c| c.save_program_impl())
@@ -1156,20 +1351,35 @@ impl Calculator {
         program_text::save(self.program.lines())
     }
 
-    /// Replaces program memory with the program in `text`, which is in the format
-    /// described in the [program text format](crate#program-text).
+    /// Replaces the program with the one in `text`, in the [program text
+    /// format](crate#program-text).
     ///
-    /// Afterwards the current line is 000, the return stack is empty, a SOLVE or ∫ in
-    /// progress is dropped and a running or paused program is stopped. P/R mode, USER mode, the
-    /// registers, the stack and the flags are unchanged. See [`Calculator::save_program`]
-    /// for an example.
+    /// The current line becomes 000. A running or paused program stops, pending
+    /// subroutine returns are cleared, and a SOLVE or ∫ in progress is dropped. The
+    /// stack, registers, flags, program mode and USER mode do not change.
     ///
     /// # Errors
     ///
-    /// Returns a [`ProgramTextError`] naming the first bad line of `text`, if a line
-    /// cannot be read or the program does not fit in the register pool next to the
-    /// current data registers, the matrix elements and, in complex mode, the complex
-    /// stack. Nothing changes in that case.
+    /// Returns a [`ProgramTextError`] for the first line of `text` that cannot be read,
+    /// or where the program no longer fits in memory next to the data registers, the
+    /// matrices and the imaginary stack. Nothing changes in that case.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::Calculator;
+    ///
+    /// let mut calc = Calculator::new();
+    /// // Line numbers and comments are optional.
+    /// calc.load_program("43 11  # x²\n43 32")?;
+    /// assert_eq!(calc.program_lines().len(), 2);
+    ///
+    /// let error = calc.load_program("43 11\n99").unwrap_err();
+    /// assert_eq!(error.to_string(), "line 2: unknown keycode 99");
+    /// // The first program is still there.
+    /// assert_eq!(calc.program_lines().len(), 2);
+    /// # Ok::<(), hp15c_core::ProgramTextError>(())
+    /// ```
     pub fn load_program(&mut self, text: &str) -> Result<(), ProgramTextError> {
         self.counting_mut(|c| c.load_program_impl(text))
     }
@@ -1192,27 +1402,26 @@ impl Calculator {
         Ok(())
     }
 
-    /// The memory allocation that MEM (`g RCL`) shows: the data registers, the free
-    /// registers of the shared pool, and the registers and bytes program memory uses.
-    /// Complex mode takes 5 registers out of the free ones, every matrix element takes
-    /// one, a SOLVE in progress takes 5, and a ∫ in progress takes 23 (also with a SOLVE).
+    /// Returns how memory is divided between data registers, the program and free
+    /// registers.
+    ///
+    /// This is what MEM (`g RCL`) shows. Data registers above R1, program lines and the
+    /// following take registers from one shared pool: complex mode 5, each matrix element
+    /// 1, a SOLVE in progress 5, and a ∫ in progress 23 (with or without a SOLVE).
     ///
     /// # Examples
     ///
     /// ```
-    /// use hp15c_core::{Calculator, Digit, Op};
+    /// use hp15c_core::Calculator;
     ///
     /// let mut calc = Calculator::new();
-    /// // Record 2 ENTER 3 + as lines 001 to 004, then read the program back.
-    /// calc.press_keys("g R/S 2 ENTER 3 +").unwrap();
-    /// assert!(calc.is_program_mode());
-    /// assert_eq!(calc.current_line(), 4);
-    /// assert_eq!(calc.program_lines().len(), 4);
-    /// assert_eq!(calc.program_lines()[0], Op::Digit(Digit::D2));
-    /// assert_eq!(calc.display().text, "004-    40");
+    /// // The highest data register is 19 (R.9), and 46 registers are free.
+    /// assert_eq!(calc.memory_status().to_string(), "19 46  0-0");
     ///
-    /// // Four bytes take one of the 46 free registers, leaving 3 bytes in it.
+    /// // A program of 4 bytes takes one register of 7 bytes, so 3 bytes of it are left.
+    /// calc.press_keys("g R/S 2 ENTER 3 +")?;
     /// assert_eq!(calc.memory_status().to_string(), "19 45  1-3");
+    /// # Ok::<(), hp15c_core::ParseKeyError>(())
     /// ```
     pub fn memory_status(&self) -> MemoryStatus {
         self.counting(|c| c.memory_status_impl())
@@ -1230,34 +1439,33 @@ impl Calculator {
         }
     }
 
-    /// The current angle mode.
+    /// Returns the angle mode: degrees, radians or grads.
     pub fn angle_mode(&self) -> AngleMode {
         self.angle
     }
 
-    /// The current number format.
+    /// Returns the display format, which is FIX, SCI or ENG with its number of digits.
     pub fn notation(&self) -> Notation {
         self.notation
     }
 
-    /// The current digit-separator convention.
+    /// Returns the character used as radix mark, a point or a comma.
+    ///
+    /// [`Calculator::swap_digit_separators`] changes it.
     pub fn radix_mark(&self) -> RadixMark {
         self.radix_mark
     }
 
-    /// Reverses the digit separators of the display, as turning the calculator on with
-    /// ON held together with `.` does (Owner's Handbook p. 61). Calling it again restores
-    /// the previous convention.
+    /// Swaps the radix mark and the digit separator, from `1,234.5` to `1.234,5` or back.
     ///
-    /// The emulator does not model switching the calculator off, so the ON and `.` chord
-    /// cannot arrive through [`Calculator::press`]; call this method instead. A number
-    /// being keyed in ends, as it does when the calculator is switched off and on. Nothing
-    /// else changes: the stack, registers, flags and program stay as they are.
+    /// On the real calculator, switching it on while `.` is held does this (Owner's
+    /// Handbook p. 61). Switching off is not modeled, so no sequence of keys has this
+    /// effect here.
     ///
-    /// The setting is part of the saved state. It changes every displayed number (FIX,
-    /// SCI, ENG, digit entry, imaginary X) and the keycodes of a program line in P/R mode
-    /// (`001-42.21.11` for `LBL A`). The MEM display, matrix descriptors, error messages
-    /// and the [program text](crate#program-text) are the same in both conventions.
+    /// It ends the number being keyed in and changes nothing else in the calculator. The
+    /// new marks appear in every displayed number and in the keycodes of a displayed
+    /// program line (`001-42.21.11` for `LBL A`). The display of MEM, matrix descriptors,
+    /// errors and the [program text](crate#program-text) stay the same.
     ///
     /// # Examples
     ///
@@ -1265,13 +1473,13 @@ impl Calculator {
     /// use hp15c_core::{Calculator, RadixMark};
     ///
     /// let mut calc = Calculator::new();
-    /// calc.press_keys("1 2 3 4 5 . 6 7").unwrap();
+    /// calc.press_keys("1 2 3 4 5 . 6 7")?;
     /// assert_eq!(calc.display().text, "12,345.67");
     /// calc.swap_digit_separators();
     /// assert_eq!(calc.radix_mark(), RadixMark::Comma);
+    /// // The number is no longer being keyed in, so it shows in FIX 4.
     /// assert_eq!(calc.display().text, "12.345,6700");
-    /// calc.swap_digit_separators();
-    /// assert_eq!(calc.display().text, "12,345.6700");
+    /// # Ok::<(), hp15c_core::ParseKeyError>(())
     /// ```
     pub fn swap_digit_separators(&mut self) {
         self.counting_mut(|c| c.swap_digit_separators_impl())
@@ -1342,7 +1550,7 @@ impl Calculator {
         Ok(())
     }
 
-    /// What draws on the register pool now.
+    /// Returns what draws on the register pool now.
     fn pool(&self) -> PoolUsage {
         PoolUsage {
             highest_data_register: self.memory.highest(),
@@ -1771,11 +1979,7 @@ impl Calculator {
         Ok(())
     }
 
-    /// The integer part of |I|, saturating at `u64::MAX` for values of 11 or more digits.
-    ///
-    /// # Errors
-    ///
-    /// Fails with [`Error::ImproperMatrixOperation`] if I holds a matrix descriptor.
+    /// Returns the integer part of |I|, or `u64::MAX` for values of 11 or more digits.
     fn index_magnitude(&self) -> Result<u64, Error> {
         Ok(self
             .memory
@@ -1787,11 +1991,7 @@ impl Calculator {
             .unwrap_or(u64::MAX))
     }
 
-    /// The matrix whose descriptor I holds.
-    ///
-    /// # Errors
-    ///
-    /// Fails with [`Error::ImproperMatrixArgument`] (Error 11) if I holds a number.
+    /// Returns the matrix whose descriptor I holds.
     fn index_matrix(&self) -> Result<MatrixName, Error> {
         self.memory
             .index_value()
@@ -1834,11 +2034,7 @@ impl Calculator {
             .map_or(0, |n| usize::try_from(n).unwrap_or(0)))
     }
 
-    /// The element of `matrix` at `row` and `column`, counted from 1.
-    ///
-    /// # Errors
-    ///
-    /// Fails with [`Error::ImproperRegister`] (Error 3) if the matrix has no such element.
+    /// Returns the element of `matrix` at `row` and `column`, counted from 1.
     fn element(&self, matrix: MatrixName, row: usize, column: usize) -> Result<Place, Error> {
         match self.matrices.get(matrix).get(row, column) {
             Some(_) => Ok(Place::Element {
