@@ -3,33 +3,45 @@
 use crate::op::{ArithOp, FormatKind};
 
 /// An instruction whose keys have been pressed but which still waits for its argument,
-/// together with the argument keys typed so far.
+/// with the argument keys typed so far.
 ///
-/// Read it with [`Calculator::pending`](crate::Calculator::pending). The real HP-15C
-/// shows none of this: no annunciator lights for HYP, STO, GTO and the rest, and
+/// [`Calculator::pending`](crate::Calculator::pending) returns it. The real HP-15C shows
+/// none of this: no annunciator lights for HYP, STO, GTO and the rest, and
 /// [`Display`](crate::Display) and [`Annunciators`](crate::Annunciators) are unaffected.
 /// A front end may use it as an optional extra, for example to highlight the key it
 /// expects next.
 ///
-/// An `f` or `g` prefix on its own is not reported (the annunciator shows it, and
-/// [`Calculator::pending`](crate::Calculator::pending) is `None`). The `f` typed after an
-/// instruction (`STO f TAN`) is left out too, because it lights the `f` annunciator.
+/// An `f` or `g` prefix on its own is not reported: the annunciator shows it, and
+/// [`Calculator::pending`](crate::Calculator::pending) is `None`. Where an `f` may come
+/// before the argument (`STO f TAN`), the instruction is still reported and the `f`
+/// annunciator lights. Elsewhere, as after `HYP` or after a `.`, `f` cancels the
+/// instruction and starts a new prefix.
 ///
-/// The `dot` fields tell whether `.` was typed, so the next digit is a register or
+/// The `dot` fields tell whether `.` was typed, so that the next digit is a register or
 /// label `.0` to `.9`.
 ///
-/// Its `Display` writes it as the calculator's symbols, such as `STO + .` or `HYP⁻¹`.
+/// The `Display` text of a value is the calculator's symbols, such as `STO + .` or
+/// `HYP⁻¹`.
 ///
 /// The enum may grow, so match it with a wildcard arm.
 ///
 /// # Examples
 ///
 /// ```
-/// use hp15c_core::{Calculator, Pending};
+/// use hp15c_core::{ArithOp, Calculator, Pending};
 ///
 /// let mut calc = Calculator::new();
-/// calc.press_keys("f GTO").unwrap();
+/// calc.press_keys("f GTO")?;
 /// assert_eq!(calc.pending(), Some(Pending::Hyp));
+/// calc.press_keys("SIN")?;
+/// assert_eq!(calc.pending(), None);
+///
+/// // The value keeps what was typed so far.
+/// calc.press_keys("STO + .")?;
+/// let pending = calc.pending();
+/// assert_eq!(pending, Some(Pending::Store { arith: Some(ArithOp::Add), dot: true }));
+/// assert_eq!(pending.map(|p| p.to_string()), Some("STO + .".to_string()));
+/// # Ok::<(), hp15c_core::ParseKeyError>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]

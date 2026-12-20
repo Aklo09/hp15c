@@ -20,9 +20,19 @@ use std::fmt;
 #[cfg(feature = "serde")]
 pub const MAX_ELEMENTS: usize = POOL_REGISTERS;
 
-/// One of the five matrices, A to E.
+/// One of the five matrices of the calculator, A to E.
 ///
-/// The name is also what a matrix descriptor holds.
+/// The name is also what a matrix descriptor holds: see [`Value::Matrix`].
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::MatrixName;
+///
+/// assert_eq!(MatrixName::C.letter(), 'C');
+/// assert_eq!(MatrixName::C.index(), 2);
+/// assert_eq!(MatrixName::from_index(2), Some(MatrixName::C));
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum MatrixName {
@@ -39,7 +49,7 @@ pub enum MatrixName {
 }
 
 impl MatrixName {
-    /// The five names in order.
+    /// The five names, A to E in order.
     pub const ALL: [MatrixName; 5] = [
         MatrixName::A,
         MatrixName::B,
@@ -52,7 +62,7 @@ impl MatrixName {
     /// `√x`, `eˣ`, `10ˣ`, `yˣ` and `1/x`.
     const KEYS: [Key; 5] = [Key::Sqrt, Key::Ex, Key::TenX, Key::Yx, Key::Reciprocal];
 
-    /// The matrix named by one of the keys A to E, or `None` for any other key.
+    /// Returns the matrix named by one of the keys A to E, or `None` for any other key.
     pub(crate) fn from_key(key: Key) -> Option<MatrixName> {
         MatrixName::KEYS
             .iter()
@@ -60,7 +70,7 @@ impl MatrixName {
             .find_map(|(&k, name)| (k == key).then_some(name))
     }
 
-    /// The key that names the matrix as an argument.
+    /// Returns the key that names the matrix as an argument.
     pub(crate) fn key(self) -> Key {
         MatrixName::KEYS
             .get(self.index())
@@ -68,7 +78,16 @@ impl MatrixName {
             .or_invariant(Key::Sqrt)
     }
 
-    /// The position of the matrix: 0 for A to 4 for E.
+    /// Returns the position of the matrix: 0 for A to 4 for E.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::MatrixName;
+    ///
+    /// assert_eq!(MatrixName::A.index(), 0);
+    /// assert_eq!(MatrixName::E.index(), 4);
+    /// ```
     pub fn index(self) -> usize {
         match self {
             MatrixName::A => 0,
@@ -79,12 +98,31 @@ impl MatrixName {
         }
     }
 
-    /// The name at position `n` (0 for A to 4 for E), or `None` above 4.
+    /// Returns the name at position `n`, which is 0 for A to 4 for E, or `None` above 4.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::MatrixName;
+    ///
+    /// assert_eq!(MatrixName::from_index(1), Some(MatrixName::B));
+    /// assert_eq!(MatrixName::from_index(5), None);
+    /// ```
     pub fn from_index(n: usize) -> Option<MatrixName> {
         MatrixName::ALL.get(n).copied()
     }
 
-    /// The capital letter, `A` to `E`.
+    /// Returns the capital letter, `A` to `E`.
+    ///
+    /// [`MatrixName::display_letter`] gives the letter as the display draws it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::MatrixName;
+    ///
+    /// assert_eq!(MatrixName::B.letter(), 'B');
+    /// ```
     pub fn letter(self) -> char {
         match self {
             MatrixName::A => 'A',
@@ -95,11 +133,22 @@ impl MatrixName {
         }
     }
 
-    /// The letter as the seven-segment display draws it: `A`, `b`, `C`, `d` and `E`.
+    /// Returns the letter as the seven-segment display draws it: `A`, `b`, `C`, `d` and
+    /// `E`.
     ///
-    /// The Handbook shows B as `b` (pp. 140, 142 and 149). `d` for D is the same
-    /// seven-segment shape and is not shown in the Handbook.
+    /// The Handbook shows B as `b` (pp. 140, 142 and 149).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::MatrixName;
+    ///
+    /// assert_eq!(MatrixName::B.display_letter(), 'b');
+    /// assert_eq!(MatrixName::C.display_letter(), 'C');
+    /// ```
     pub fn display_letter(self) -> char {
+        // `d` for D is the same seven-segment shape as `b` and is not shown in the
+        // Handbook.
         match self {
             MatrixName::B => 'b',
             MatrixName::D => 'd',
@@ -118,12 +167,27 @@ impl fmt::Display for MatrixName {
 /// What a stack or storage register holds: a number or a matrix descriptor.
 ///
 /// A descriptor names one of the matrices A to E. It moves through ENTER, `x⇄y`, `R↓`,
-/// STO, RCL and the other stack operations like a number, but any operation that needs
-/// a number fails with Error 1 when it meets one (Owner's Handbook pp. 148, 175 and
-/// 206).
+/// STO, RCL and the other stack operations like a number, but any operation that needs a
+/// number fails with Error 1 ([`Error::ImproperMatrixOperation`]) when it meets one
+/// (Owner's Handbook pp. 148, 175 and 206). [`Value::number`] makes that check.
 ///
 /// With the `serde` feature a number is written as the number and a descriptor as the
 /// letter of the matrix, so that the saved form of a number does not change.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{Calculator, MatrixName, Real, StackRegister, Value};
+///
+/// let mut calc = Calculator::new();
+/// calc.press_keys("5")?;
+/// assert_eq!(calc.stack(StackRegister::X), Value::Number(Real::from(5_u8)));
+///
+/// // RCL MATRIX A puts the descriptor of matrix A in X.
+/// calc.press_keys("RCL CHS sqrt")?;
+/// assert_eq!(calc.stack(StackRegister::X), Value::Matrix(MatrixName::A));
+/// # Ok::<(), hp15c_core::ParseKeyError>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(untagged))]
@@ -135,7 +199,17 @@ pub enum Value {
 }
 
 impl Value {
-    /// The number, or `None` for a descriptor.
+    /// Returns the number, or `None` for a descriptor.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{MatrixName, Real, Value};
+    ///
+    /// let five = Real::from(5_u8);
+    /// assert_eq!(Value::Number(five).as_number(), Some(five));
+    /// assert_eq!(Value::Matrix(MatrixName::A).as_number(), None);
+    /// ```
     pub fn as_number(self) -> Option<Real> {
         match self {
             Value::Number(x) => Some(x),
@@ -143,7 +217,16 @@ impl Value {
         }
     }
 
-    /// The matrix the descriptor names, or `None` for a number.
+    /// Returns the matrix the descriptor names, or `None` for a number.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{MatrixName, Real, Value};
+    ///
+    /// assert_eq!(Value::Matrix(MatrixName::B).as_matrix(), Some(MatrixName::B));
+    /// assert_eq!(Value::Number(Real::ZERO).as_matrix(), None);
+    /// ```
     pub fn as_matrix(self) -> Option<MatrixName> {
         match self {
             Value::Number(_) => None,
@@ -151,16 +234,29 @@ impl Value {
         }
     }
 
-    /// The number, or zero for a descriptor.
+    /// Returns the number, or zero for a descriptor.
     pub(crate) fn number_or_zero(self) -> Real {
         self.as_number().unwrap_or(Real::ZERO)
     }
 
-    /// The number a function can work on.
+    /// Returns the number a function can work on.
     ///
     /// # Errors
     ///
     /// Returns [`Error::ImproperMatrixOperation`] (Error 1) for a descriptor.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Error, MatrixName, Real, Value};
+    ///
+    /// let five = Real::from(5_u8);
+    /// assert_eq!(Value::Number(five).number(), Ok(five));
+    /// assert_eq!(
+    ///     Value::Matrix(MatrixName::A).number(),
+    ///     Err(Error::ImproperMatrixOperation)
+    /// );
+    /// ```
     pub fn number(self) -> Result<Real, Error> {
         self.as_number().ok_or(Error::ImproperMatrixOperation)
     }
@@ -178,38 +274,79 @@ impl From<MatrixName> for Value {
     }
 }
 
-/// One matrix: its rows, columns, elements and whether it holds an LU decomposition.
+// A 1 × 1 result is never an LU form (check 96 in `docs/checks-round4.md`).
+//
+// The real calculator hides pivot entry `j` in the sign nibble of diagonal element
+// (`j` + 1, `j` + 1); here it is a separate list, empty while the flag is clear, set and
+// cleared together with the flag and copied with the matrix.
+//
+// The rule for writes follows the original HP-15C firmware, run in a microcode simulator
+// (2026-12-13), which reproduces the readings of the real calculator in checks 91 and 93
+// to 98 of `docs/checks-round4.md`. Checks 76, 90 and 92 measured on the real calculator
+// which writes keep the flag, and check 60 in `docs/checks-round3.md` wrote to (2, 2).
+/// One matrix of the calculator: its dimensions, its elements and whether it is in LU
+/// form.
 ///
-/// Elements are stored row by row. A matrix is either 0 × 0 (the initial size) or has at
-/// least one row and one column, and never more than 64 elements. The LU
-/// flag is shown as two dashes after the name in the display of its descriptor. MATRIX 9
-/// (determinant), ÷ with a matrix in X and the matrix operations that store their result
-/// in an LU form set it (Owner's Handbook p. 148); DIM and storing a number in every
-/// element clear it. Storing a single element clears it only for element (2, 2); see the
-/// pivot record below. Only a square matrix of at least 2 × 2 can have it: a 1 × 1 result is
-/// an ordinary matrix (check 96 in `docs/checks-round4.md`).
-///
-/// A matrix in LU form also carries the pivot record of its decomposition. Entries are
-/// counted from 0, rows and columns of elements from 1: entry `j` is the row (from 0)
-/// chosen as pivot in column `j` (`j` itself if none), so that rows `j` and entry `j`
-/// were exchanged. The real calculator hides entry `j` in the sign nibble of diagonal
-/// element (`j` + 1, `j` + 1); here it is a separate list, empty while the flag is
-/// clear. It is set and cleared together with the flag and copied with the matrix.
-///
-/// Writing any number to diagonal element (`j` + 1, `j` + 1) sets entry `j` to 0,
-/// whatever the value; writes to other elements change only the value. The matrix is an
-/// LU form while entry 1 is at least 1, so a write to element (2, 2) clears the flag and
-/// the record. This follows the original HP-15C firmware, run in a microcode simulator
-/// (2026-12-13), which reproduces the readings of the real calculator in checks 91 and
-/// 93 to 98 of `docs/checks-round4.md`. Checks 76, 90 and 92 measured on the real
-/// calculator which writes keep the flag, and check 60 in `docs/checks-round3.md` wrote
-/// to (2, 2).
+/// [`Calculator::matrix`](crate::Calculator::matrix) returns one. Elements are stored row
+/// by row, and rows and columns of elements are counted from 1. A matrix is either 0 × 0,
+/// which is the initial size, or has at least one row and one column, and never more than
+/// 64 elements. Every element takes one register of the pool that data registers, program
+/// memory and the complex stack share (Owner's Handbook pp. 140 and 218).
 ///
 /// With the `serde` feature, deserializing fails if the number of elements is not rows
-/// times columns, if only one of rows and columns is 0, if there are more than
-/// 64 elements, or if a pivot record (which makes the matrix an LU form) is on a matrix
-/// that is not square or is 1 × 1, or is not a valid record: one entry per row, entries
-/// from 0 to the last row, entry 1 at least 1.
+/// times columns, if only one of rows and columns is 0, if there are more than 64
+/// elements, or if a pivot record (which makes the matrix an LU form) is on a matrix that
+/// is not square or is 1 × 1, or is not a valid record: one entry per row, entries from 0
+/// to the last row, entry 1 at least 1.
+///
+/// # LU form
+///
+/// A matrix can hold an LU decomposition, shown as two dashes after the name in the
+/// display of its descriptor (Owner's Handbook p. 148). MATRIX 9 (determinant) stores it
+/// in the result matrix, not in the matrix in X. Dividing a matrix by a matrix leaves the
+/// divisor, in X, in LU form; a number divided by a matrix does not. STO MATRIX copies
+/// the form with the matrix. Storing to a single element other than (2, 2) keeps it. Any
+/// other operation that changes the matrix clears it, including DIM, CHS, MATRIX 2 and 4,
+/// and storing a number in every element. Only a square matrix of at least 2 × 2 can be
+/// in LU form: a 1 × 1 result is an ordinary matrix.
+///
+/// A matrix in LU form also has a pivot record, [`Matrix::pivots`], which is empty
+/// otherwise. Entries are counted from 0. Entry `j` is the row, counted from 0, that was
+/// chosen as pivot in column `j` and exchanged with row `j`, or `j` itself if no exchange
+/// was needed.
+///
+/// Any write to a single element, such as by STO, `x⇄` or ISG, changes the LU form like
+/// this:
+///
+/// - A write to diagonal element (`j` + 1, `j` + 1) sets entry `j` to 0, whatever the
+///   value. A write to any other element changes only the value.
+/// - A matrix is an LU form only while entry 1 is at least 1, so a write to element (2,
+///   2) ends the LU form and empties the record.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{Calculator, MatrixName, Real};
+///
+/// let mut calc = Calculator::new();
+/// // DIM A to 2 × 2, then in USER mode store 1 2 3 4 in A, row by row.
+/// calc.press_keys("2 ENTER 2 f SIN sqrt f CHS 1 f RCL")?;
+/// calc.press_keys("1 STO sqrt 2 STO sqrt 3 STO sqrt 4 STO sqrt f RCL")?;
+/// let a = calc.matrix(MatrixName::A);
+/// assert_eq!((a.rows(), a.cols()), (2, 2));
+/// assert_eq!(a.get(2, 1), Some(Real::from(3_u8)));
+/// assert!(!a.is_lu());
+///
+/// // RCL MATRIX A, MATRIX 9 computes the determinant and stores the LU form in the
+/// // result matrix, which is A until another is chosen.
+/// calc.press_keys("RCL CHS sqrt f CHS 9")?;
+/// assert_eq!(calc.display().text, "-2.0000");
+/// let a = calc.matrix(MatrixName::A);
+/// assert!(a.is_lu());
+/// // Rows 0 and 1 were exchanged for column 0, and column 1 needed no exchange.
+/// assert_eq!(a.pivots(), &[1, 1]);
+/// # Ok::<(), hp15c_core::ParseKeyError>(())
+/// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "MatrixRepr"))]
@@ -280,45 +417,77 @@ impl TryFrom<MatrixRepr> for Matrix {
 }
 
 impl Matrix {
-    /// The number of rows.
+    /// Returns the number of rows.
     pub fn rows(&self) -> usize {
         self.rows
     }
 
-    /// The number of columns.
+    /// Returns the number of columns.
     pub fn cols(&self) -> usize {
         self.cols
     }
 
-    /// The number of elements, which is rows times columns.
+    /// Returns the number of elements, which is rows times columns.
     pub fn len(&self) -> usize {
         self.elements.len()
     }
 
-    /// Whether the matrix is 0 × 0.
+    /// Returns `true` if the matrix is 0 × 0.
     pub fn is_empty(&self) -> bool {
         self.elements.is_empty()
     }
 
-    /// Whether the matrix holds an LU decomposition.
+    /// Returns `true` if the matrix holds an LU decomposition.
     pub fn is_lu(&self) -> bool {
         self.lu.is_some()
     }
 
-    /// The elements row by row.
+    /// Returns the elements row by row.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Calculator, MatrixName, Real};
+    ///
+    /// let mut calc = Calculator::new();
+    /// // DIM A to 1 × 2, then store 7 in every element.
+    /// calc.press_keys("1 ENTER 2 f SIN sqrt 7 STO CHS sqrt")?;
+    /// let seven = Real::from(7_u8);
+    /// assert_eq!(calc.matrix(MatrixName::A).elements(), &[seven, seven]);
+    /// # Ok::<(), hp15c_core::ParseKeyError>(())
+    /// ```
     pub fn elements(&self) -> &[Real] {
         &self.elements
     }
 
-    /// The pivot record of the LU decomposition: entry `j` is the row chosen as pivot in
-    /// column `j` and exchanged with row `j`, counted from 0; a write to diagonal element
-    /// (`j` + 1, `j` + 1) sets it to 0. Empty unless [`Matrix::is_lu`].
+    /// Returns the pivot record of the LU decomposition, which is empty unless
+    /// [`Matrix::is_lu`].
+    ///
+    /// Entry `j` is the row, counted from 0, that was chosen as pivot in column `j` and
+    /// exchanged with row `j`. A write to diagonal element (`j` + 1, `j` + 1) sets it to
+    /// 0. See [LU form](Matrix#lu-form).
     pub fn pivots(&self) -> &[usize] {
         self.lu.as_deref().unwrap_or_default()
     }
 
-    /// The element in `row` and `column`, both counted from 1, or `None` outside the
-    /// matrix.
+    /// Returns the element in `row` and `column`, both counted from 1, or `None` outside
+    /// the matrix.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Calculator, MatrixName, Real};
+    ///
+    /// let mut calc = Calculator::new();
+    /// // DIM A to 2 × 3, then store 7 in every element.
+    /// calc.press_keys("2 ENTER 3 f SIN sqrt 7 STO CHS sqrt")?;
+    /// let a = calc.matrix(MatrixName::A);
+    /// assert_eq!(a.get(2, 3), Some(Real::from(7_u8)));
+    /// // Counting starts at 1, and the matrix has 2 rows.
+    /// assert_eq!(a.get(0, 1), None);
+    /// assert_eq!(a.get(3, 1), None);
+    /// # Ok::<(), hp15c_core::ParseKeyError>(())
+    /// ```
     pub fn get(&self, row: usize, column: usize) -> Option<Real> {
         if row == 0 || column == 0 || row > self.rows || column > self.cols {
             return None;
@@ -432,23 +601,23 @@ impl Default for Matrices {
 }
 
 impl Matrices {
-    /// The matrix called `name`.
+    /// Returns the matrix called `name`.
     pub fn get(&self, name: MatrixName) -> &Matrix {
         &self.matrices[name.index()]
     }
 
-    /// The designated result matrix.
+    /// Returns the designated result matrix.
     pub fn result(&self) -> MatrixName {
         self.result
     }
 
-    /// The elements of all five matrices together, which is the number of pool
+    /// Returns the elements of all five matrices together, which is the number of pool
     /// registers they take.
     pub fn count(&self) -> usize {
         self.matrices.iter().map(Matrix::len).sum()
     }
 
-    /// The elements of all five matrices together if `name` had `len` elements.
+    /// Returns the elements of all five matrices together if `name` had `len` elements.
     pub fn count_with(&self, name: MatrixName, len: usize) -> usize {
         (self.count() - self.get(name).len()).saturating_add(len)
     }

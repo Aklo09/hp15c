@@ -11,21 +11,37 @@ const PAUSE_SECS: f64 = 1.0;
 /// HP-15C shows `null` for a held matrix element STO or RCL after about this long.
 const HOLD_SECS: f64 = 3.0;
 
-/// When a front end should call [`Driver::tick`] again.
+/// When a front end should call [`Driver::tick`] again, as [`Driver::tick`] returns it.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{Calculator, Driver, Wake};
+///
+/// let mut calc = Calculator::new();
+/// let mut driver = Driver::default();
+/// // Nothing runs and no key is held, so the front end can wait for input.
+/// assert_eq!(driver.tick(&mut calc, 0.0), Wake::Idle);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Wake {
-    /// Nothing is running and no key is waiting for its timeout: wait for input.
+    /// Nothing is running and no key is waiting for its timeout, so the front end can
+    /// wait for input.
     Idle,
     /// A program is running: call again on the next frame.
     NextFrame,
-    /// Call again at this time, on the clock given to [`Driver::tick`]: a paused program
-    /// resumes then, or a held key times out then, whichever comes first.
+    /// Call again at this time, on the clock given to [`Driver::tick`].
+    ///
+    /// A paused program resumes then, or a held key times out then, whichever comes
+    /// first.
     At(f64),
 }
 
-/// Presses keys on a [`Calculator`] and does the timing that the calculator leaves to
-/// its front end: running a program a frame at a time, the one-second pause of `PSE`, and
-/// telling the calculator when a key has been held for 3 seconds.
+/// Presses keys on a [`Calculator`] and does the timing that the calculator leaves to its
+/// front end.
+///
+/// The driver runs a program a frame at a time, ends the one-second pause of `PSE`, and
+/// tells the calculator when a key has been held for 3 seconds.
 ///
 /// The driver has no clock and does not own the calculator. Every method that needs the
 /// time takes it as `now`, in seconds from any clock that does not go backwards, and
@@ -45,7 +61,7 @@ pub enum Wake {
 /// let mut calc = Calculator::new();
 /// let mut driver = Driver::default();
 /// // LBL A, 1, PSE, 2, RTN.
-/// calc.press_keys("g R/S f SST sqrt 1 f R/S 2 g GSB g R/S").unwrap();
+/// calc.press_keys("g R/S f SST sqrt 1 f R/S 2 g GSB g R/S")?;
 ///
 /// // f A starts the program. Each frame calls `tick` with the time in seconds.
 /// driver.press(&mut calc, Key::F);
@@ -59,6 +75,7 @@ pub enum Wake {
 /// assert_eq!(driver.tick(&mut calc, 11.0), Wake::Idle);
 /// assert_eq!(calc.run_state(), RunState::Stopped);
 /// assert_eq!(calc.display().text, "2.0000");
+/// # Ok::<(), hp15c_core::ParseKeyError>(())
 /// ```
 #[derive(Clone, Debug, Default)]
 pub struct Driver {
@@ -69,33 +86,96 @@ pub struct Driver {
 }
 
 impl Driver {
-    /// Presses `key` as a whole keystroke, such as a typed character. It ends any key
-    /// that is held, and stops a running or paused program.
+    /// Presses `key` as a whole keystroke, such as a typed character.
+    ///
+    /// It ends any key that is held, and stops a running or paused program. See
+    /// [`Calculator::press`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Calculator, Driver, Key};
+    ///
+    /// let mut calc = Calculator::new();
+    /// let mut driver = Driver::default();
+    /// driver.press(&mut calc, Key::D7);
+    /// assert_eq!(calc.display().text, "7");
+    /// ```
     pub fn press(&mut self, calc: &mut Calculator, key: Key) {
         calc.press(key);
         self.resume_at = None;
         self.held_since = None;
     }
 
-    /// Puts `key` down at time `now` and keeps it there until [`Driver::release`]. See
-    /// [`Calculator::hold`]. It ends any key that was held, and stops a running or
-    /// paused program.
+    /// Puts `key` down at time `now` and keeps it there until [`Driver::release`].
+    ///
+    /// It ends any key that was held, and stops a running or paused program. The driver
+    /// tells the calculator when the key has been down for 3 seconds, as [`Driver::tick`]
+    /// describes. See [`Calculator::hold`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Calculator, Driver, Key, Wake};
+    ///
+    /// let mut calc = Calculator::new();
+    /// let mut driver = Driver::default();
+    /// // Make A a 1 × 1 matrix and set R0 and R1 to 1, then start 5 STO A.
+    /// calc.press_keys("1 ENTER f SIN sqrt f CHS 1 5 STO")?;
+    /// driver.hold(&mut calc, Key::Sqrt, 0.0);
+    /// assert_eq!(calc.display().text, "A  1,1");
+    ///
+    /// // After 3 seconds the STO is cancelled.
+    /// assert_eq!(driver.tick(&mut calc, 1.0), Wake::At(3.0));
+    /// assert_eq!(driver.tick(&mut calc, 3.0), Wake::Idle);
+    /// assert_eq!(calc.display().text, "null");
+    /// driver.release(&mut calc);
+    /// # Ok::<(), hp15c_core::ParseKeyError>(())
+    /// ```
     pub fn hold(&mut self, calc: &mut Calculator, key: Key, now: f64) {
         calc.hold(key);
         self.resume_at = None;
         self.held_since = Some(now);
     }
 
-    /// Lets go of the held key. Does nothing when no key is held.
+    /// Lets go of the held key. It does nothing when no key is held.
     ///
-    /// A program that the key started goes on, and a pause keeps its original end.
+    /// A program that the key started goes on, and a pause keeps its original end. See
+    /// [`Calculator::release`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Calculator, Driver, Key, Wake};
+    ///
+    /// let mut calc = Calculator::new();
+    /// let mut driver = Driver::default();
+    /// driver.hold(&mut calc, Key::D7, 0.0);
+    /// assert_eq!(driver.tick(&mut calc, 1.0), Wake::At(3.0));
+    /// // Once the key is up there is no timeout to wait for.
+    /// driver.release(&mut calc);
+    /// assert_eq!(driver.tick(&mut calc, 1.0), Wake::Idle);
+    /// ```
     pub fn release(&mut self, calc: &mut Calculator) {
         calc.release();
         self.held_since = None;
     }
 
-    /// Forgets the pause and the hold, without touching the calculator. Call it after
-    /// replacing the calculator or loading a program.
+    /// Forgets the pause and the hold, without touching the calculator.
+    ///
+    /// Call it after replacing the calculator or loading a program.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Calculator, Driver, Key, Wake};
+    ///
+    /// let mut calc = Calculator::new();
+    /// let mut driver = Driver::default();
+    /// driver.hold(&mut calc, Key::D7, 0.0);
+    /// driver.reset();
+    /// assert_eq!(driver.tick(&mut calc, 1.0), Wake::Idle);
+    /// ```
     pub fn reset(&mut self) {
         self.resume_at = None;
         self.held_since = None;
@@ -103,15 +183,32 @@ impl Driver {
 
     /// Advances the calculator to time `now`; call it once per frame.
     ///
-    /// First, if the held key has been down for 3 seconds, calls
-    /// [`Calculator::hold_timeout`] (once for that hold). Then, while a program runs, it
+    /// First, if the held key has been down for 3 seconds, it calls
+    /// [`Calculator::hold_timeout`] once for that hold. Then, while a program runs, it
     /// executes up to 500 instructions. On a `PSE` it leaves the program alone until one
-    /// second after the pause began, then continues it. Does nothing to a calculator
+    /// second after the pause began, then continues it. It does nothing to a calculator
     /// that is idle.
     ///
     /// Returns when to call again: [`Wake::NextFrame`] while a program runs, otherwise
     /// the earlier of the pause end and the hold's 3-second deadline as [`Wake::At`],
     /// otherwise [`Wake::Idle`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Calculator, Driver, Key, RunState, Wake};
+    ///
+    /// let mut calc = Calculator::new();
+    /// let mut driver = Driver::default();
+    /// // LBL A, GTO A: loops for ever.
+    /// calc.press_keys("g R/S f SST sqrt GTO sqrt g R/S")?;
+    /// driver.press(&mut calc, Key::F);
+    /// driver.press(&mut calc, Key::Sqrt);
+    /// // A program that runs gets another frame at once.
+    /// assert_eq!(driver.tick(&mut calc, 0.0), Wake::NextFrame);
+    /// assert_eq!(calc.run_state(), RunState::Running);
+    /// # Ok::<(), hp15c_core::ParseKeyError>(())
+    /// ```
     pub fn tick(&mut self, calc: &mut Calculator, now: f64) -> Wake {
         if self
             .held_since

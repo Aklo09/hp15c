@@ -69,8 +69,10 @@
 use super::wide::{Rounding, Wide, add13};
 use crate::number::Real;
 
-/// The most iterations: 2¹⁶ − 1 = 65 535 samples. Beyond it the integration ends with
-/// whatever it has. *Unverified*: the calculator's limit is above 16 and was not found.
+/// The most iterations: 2¹⁶ − 1 = 65 535 samples.
+///
+/// Beyond it the integration ends with whatever it has. *Unverified*: the calculator's
+/// limit is above 16 and was not found.
 pub const MAX_ITERATIONS: u8 = 16;
 
 /// The smallest digit count that is told apart: `FIX I` and the like with a more negative
@@ -80,8 +82,9 @@ pub const MIN_DIGITS: i8 = -6;
 /// The largest digit count, from `FIX 9`, `SCI 9` and `ENG 9`.
 pub const MAX_DIGITS: i8 = 9;
 
-/// The first iteration that can end the integration. The calculator never stops after
-/// fewer than 7 samples (measured).
+/// The first iteration that can end the integration.
+///
+/// The calculator never stops after fewer than 7 samples (measured).
 const FIRST_TESTED: u8 = 3;
 
 /// The last Romberg column that is used.
@@ -104,14 +107,15 @@ pub enum Digits {
 }
 
 impl Digits {
-    /// The digit count, from [`MIN_DIGITS`] to [`MAX_DIGITS`].
+    /// Returns the digit count, from [`MIN_DIGITS`] to [`MAX_DIGITS`].
     pub fn count(self) -> i8 {
         match self {
             Digits::Fixed(n) | Digits::Scientific(n) => n,
         }
     }
 
-    /// The same format with the count limited to [`MIN_DIGITS`] to [`MAX_DIGITS`].
+    /// Returns the same format with the count limited to [`MIN_DIGITS`] to
+    /// [`MAX_DIGITS`].
     fn clamped(self) -> Digits {
         let n = self.count().clamp(MIN_DIGITS, MAX_DIGITS);
         match self {
@@ -120,8 +124,8 @@ impl Digits {
         }
     }
 
-    /// The uncertainty δ of a sample with the value `f`: half a unit in the last digit
-    /// the display shows of it.
+    /// Returns the uncertainty δ of a sample with the value `f`: half a unit in the last
+    /// digit the display shows of it.
     fn uncertainty_of(self, f: Real) -> Wide {
         let n = i32::from(self.count());
         let m = i32::from(f.exponent());
@@ -148,7 +152,7 @@ pub struct Integral {
     /// of the function values alone, plus half a unit in the 10th digit of the value.
     /// Never negative.
     pub uncertainty: Real,
-    /// Whether the value or the uncertainty was too large and was clamped to
+    /// `true` if the value or the uncertainty was too large and was clamped to
     /// ±9.999999999E99.
     pub overflow: bool,
 }
@@ -300,23 +304,23 @@ impl TryFrom<IntegratorRepr> for Integrator {
     }
 }
 
-/// The new nodes of iteration `k`: 2^(k−1).
+/// Returns the number of new nodes of iteration `k`: 2^(k−1).
 fn nodes_in(k: u8) -> u32 {
     1u32 << (k - 1)
 }
 
-/// The nodes of iterations 1 to `k`: 2ᵏ − 1.
+/// Returns the number of nodes of iterations 1 to `k`: 2ᵏ − 1.
 #[cfg(feature = "serde")]
 fn nodes_through(k: u8) -> u32 {
     (1u32 << k) - 1
 }
 
-/// 4ᵏ.
+/// Returns 4ᵏ.
 fn four_to(k: u32) -> u128 {
     4u128.saturating_pow(k)
 }
 
-/// The Wide 3, the factor of the convergence test.
+/// Returns the Wide 3, the factor of the convergence test.
 fn tolerance() -> Wide {
     Wide::from_int(TOLERANCE)
 }
@@ -363,7 +367,8 @@ impl Integrator {
         }
     }
 
-    /// What to do now: the x to evaluate next, or the result if the integration is over.
+    /// Returns what to do now: the x to evaluate next, or the result if the integration
+    /// is over.
     pub fn status(&self) -> Step {
         match self.finished {
             Some(integral) => Step::Done(integral),
@@ -371,19 +376,19 @@ impl Integrator {
         }
     }
 
-    /// The limits a and b the integration was started with.
+    /// Returns the limits a and b the integration was started with.
     pub fn limits(&self) -> (Real, Real) {
         (self.a, self.b)
     }
 
-    /// How many function values the integrator has taken.
+    /// Returns how many function values the integrator has taken.
     #[cfg(test)]
     pub fn samples(&self) -> u32 {
         self.samples
     }
 
-    /// The latest completed approximation, or 0 before the first iteration is done; the
-    /// final value once the integration is over.
+    /// Returns the latest completed approximation, or 0 before the first iteration is
+    /// done; the final value once the integration is over.
     pub fn approximation(&self) -> Real {
         match self.finished {
             Some(integral) => integral.value,
@@ -392,8 +397,9 @@ impl Integrator {
     }
 
     /// Takes f at the x that [`Integrator::status`] named and returns the next x or the
-    /// result. After [`Step::Done`], further calls return the same result and take
-    /// nothing.
+    /// result.
+    ///
+    /// After [`Step::Done`], further calls return the same result and take nothing.
     pub fn feed(&mut self, f: Real) -> Step {
         if self.finished.is_some() {
             return self.status();
@@ -435,8 +441,8 @@ impl Integrator {
         self.sum_uncertainty = self.sum_uncertainty.plus_exact(spread).round();
     }
 
-    /// The unrounded low node L and the weight of pair `i` of the current iteration
-    /// (k ≥ 2).
+    /// Returns the unrounded low node L and the weight of pair `i` of the current
+    /// iteration (k ≥ 2).
     fn pair(&self, i: u32) -> (Wide, Wide) {
         let m = u32::from(self.iteration) - 1;
         let two_m = 1u128 << m;
@@ -458,7 +464,7 @@ impl Integrator {
         (low, weight)
     }
 
-    /// The x of the next node, as a 10-digit number.
+    /// Returns the x of the next node, as a 10-digit number.
     fn node_x(&self) -> Real {
         let (a, b) = (Wide::from(self.a), Wide::from(self.b));
         if self.iteration == 1 {
@@ -576,8 +582,8 @@ impl Integrator {
         self.node = 0;
     }
 
-    /// X and Y (7) from the average `t10` with the offset `d` and the uncertainty
-    /// `uncertainty` of the average.
+    /// Computes X and Y (7) from the average `t10` with the offset `d` and the
+    /// uncertainty `uncertainty` of the average.
     fn answer(&self, t10: Wide, d: Wide, uncertainty: Wide) -> Answer {
         let (a, b) = (Wide::from(self.a), Wide::from(self.b));
         let width = add13(b, a.negated());

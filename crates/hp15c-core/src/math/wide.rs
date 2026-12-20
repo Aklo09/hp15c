@@ -38,12 +38,12 @@ const STORED_DIGITS: u32 = 14;
 /// calculator's ±99.
 const STORED_EXPONENT: i32 = 1000;
 
-/// 10ⁿ, or the largest `u128` when it does not fit.
+/// Returns 10ⁿ, or the largest `u128` when it does not fit.
 pub(super) fn pow10(n: u32) -> u128 {
     10u128.saturating_pow(n)
 }
 
-/// `value` with no overflow.
+/// Wraps `value` as a result with no overflow.
 pub(super) fn exact(value: Real) -> Arith {
     Arith {
         value,
@@ -51,7 +51,7 @@ pub(super) fn exact(value: Real) -> Arith {
     }
 }
 
-/// Integer square root (floor) of `n < 2^124`.
+/// Returns the integer square root (floor) of `n < 2^124`.
 pub(super) fn isqrt(n: u128) -> u128 {
     let (mut lo, mut hi) = (0u128, 1u128 << 62);
     while lo < hi {
@@ -74,12 +74,13 @@ pub(super) enum Rounding {
     HalfUp,
 }
 
-/// The number of decimal digits of `m` (1 for 0).
+/// Returns the number of decimal digits of `m` (1 for 0).
 fn digits_of(m: u128) -> u32 {
     m.checked_ilog10().map_or(1, |l| l + 1)
 }
 
-/// The magnitude `m` cut to `p` digits: the new magnitude and the number of digits dropped.
+/// Cuts the magnitude `m` to `p` digits and returns the new magnitude and the number of
+/// digits dropped.
 fn cut(m: u128, p: u32, mode: Rounding) -> (u128, u32) {
     let d = digits_of(m);
     if d <= p {
@@ -122,12 +123,12 @@ impl Wide {
         exp10: 0,
     };
 
-    /// The number `mantissa × 10^exp10`, for constants.
+    /// Creates the number `mantissa × 10^exp10`, for constants.
     pub const fn literal(mantissa: i128, exp10: i32) -> Wide {
         Wide { mantissa, exp10 }
     }
 
-    /// The value `±magnitude × 10^exp10`.
+    /// Creates the value `±magnitude × 10^exp10`.
     pub fn from_parts(negative: bool, magnitude: u128, exp10: i32) -> Wide {
         let m = i128::try_from(magnitude).unwrap_or(i128::MAX);
         Wide {
@@ -136,7 +137,7 @@ impl Wide {
         }
     }
 
-    /// The number `n`.
+    /// Creates the number `n`.
     pub fn from_int(n: u128) -> Wide {
         Wide::from_parts(false, n, 0)
     }
@@ -156,7 +157,7 @@ impl Wide {
         }
     }
 
-    /// The value without its sign.
+    /// Returns the value without its sign.
     pub fn abs(self) -> Wide {
         Wide {
             mantissa: self.mantissa.abs(),
@@ -164,17 +165,18 @@ impl Wide {
         }
     }
 
-    /// The number of decimal digits of the mantissa (1 for zero).
+    /// Returns the number of decimal digits of the mantissa (1 for zero).
     fn digits(self) -> u32 {
         digits_of(self.mantissa.unsigned_abs())
     }
 
-    /// The decimal exponent of the leading digit.
+    /// Returns the decimal exponent of the leading digit.
     pub fn leading_exp(self) -> i32 {
         self.exp10 + i32::try_from(self.digits()).or_invariant(1) - 1
     }
 
-    /// The same value without trailing zeros in the mantissa; zero has exponent 0.
+    /// Returns the same value without trailing zeros in the mantissa; zero has exponent
+    /// 0.
     fn normalized(self) -> Wide {
         let (mut m, mut e) = (self.mantissa, self.exp10);
         if m == 0 {
@@ -190,7 +192,7 @@ impl Wide {
         }
     }
 
-    /// The value cut to `p` digits in the given way.
+    /// Returns the value cut to `p` digits in the given way.
     fn cut_to(self, p: u32, mode: Rounding) -> Wide {
         let (magnitude, dropped) = cut(self.mantissa.unsigned_abs(), p, mode);
         Wide::from_parts(
@@ -202,23 +204,25 @@ impl Wide {
         .normalized()
     }
 
-    /// The value cut toward zero to `p` digits (the firmware keeps 13, [`Wide::truncated`]).
+    /// Returns the value cut toward zero to `p` digits (the firmware keeps 13,
+    /// [`Wide::truncated`]).
     pub fn truncate(self, p: u32) -> Wide {
         self.cut_to(p, Rounding::Down)
     }
 
-    /// The value cut toward zero to 13 digits.
+    /// Returns the value cut toward zero to 13 digits.
     pub fn truncated(self) -> Wide {
         self.truncate(13)
     }
 
-    /// The value rounded half away from zero to 10 digits, as a result stored in a 10-digit
-    /// register.
+    /// Returns the value rounded half away from zero to 10 digits, as a result stored in
+    /// a 10-digit register.
     pub fn round(self) -> Wide {
         self.cut_to(10, Rounding::HalfUp)
     }
 
-    /// The same value with a 13-digit mantissa, for a nonzero number of at most 13 digits.
+    /// Returns the same value with a 13-digit mantissa, for a nonzero number of at most
+    /// 13 digits.
     fn widened(self) -> Wide {
         let pad = 13u32.saturating_sub(self.digits());
         Wide {
@@ -227,7 +231,7 @@ impl Wide {
         }
     }
 
-    /// One unit in the 10th significant digit, or 0 for 0.
+    /// Returns one unit in the 10th significant digit, or 0 for 0.
     pub fn unit_in_last_place(self) -> Wide {
         if self.is_zero() {
             return Wide::ZERO;
@@ -235,7 +239,8 @@ impl Wide {
         Wide::from_parts(false, 1, self.leading_exp() - 9)
     }
 
-    /// The mantissa at the exponent `exp10`, with the digits below it cut toward zero.
+    /// Returns the mantissa at the exponent `exp10`, with the digits below it cut toward
+    /// zero.
     fn aligned(self, exp10: i32) -> i128 {
         if self.exp10 >= exp10 {
             let shift = u32::try_from(self.exp10 - exp10).unwrap_or(u32::MAX);
@@ -247,8 +252,8 @@ impl Wide {
         }
     }
 
-    /// The sum, exactly, unless it needs more than 37 digits: the digits of the smaller
-    /// term below that are cut toward zero.
+    /// Returns the sum, exactly, unless it needs more than 37 digits: the digits of the
+    /// smaller term below that are cut toward zero.
     pub fn plus_exact(self, other: Wide) -> Wide {
         if self.is_zero() {
             return other;
@@ -265,13 +270,13 @@ impl Wide {
         }
     }
 
-    /// The difference, exactly (see [`Wide::plus_exact`]).
+    /// Returns the difference, exactly (see [`Wide::plus_exact`]).
     pub fn minus_exact(self, other: Wide) -> Wide {
         self.plus_exact(other.negated())
     }
 
-    /// The product, exactly unless it needs more than 37 digits: the last digits of the
-    /// longer factor are cut toward zero first.
+    /// Returns the product, exactly unless it needs more than 37 digits: the last digits
+    /// of the longer factor are cut toward zero first.
     pub fn times_exact(self, other: Wide) -> Wide {
         if self.is_zero() || other.is_zero() {
             return Wide::ZERO;
@@ -301,9 +306,11 @@ impl Wide {
         .normalized()
     }
 
-    /// `self × n / d` cut to `p` digits from the exact quotient, with `mode` `Down` or
-    /// `HalfUp`. The divisor `d` must not be zero (a zero gives 0) and `self × n` must
-    /// stay far below 10³⁸ (a stored value times a power of 4 does).
+    /// Returns `self × n / d` cut to `p` digits from the exact quotient, with `mode`
+    /// `Down` or `HalfUp`.
+    ///
+    /// The divisor `d` must not be zero (a zero gives 0) and `self × n` must stay far
+    /// below 10³⁸ (a stored value times a power of 4 does).
     pub fn scaled(self, n: u128, d: u128, p: u32, mode: Rounding) -> Wide {
         if self.is_zero() || n == 0 || d == 0 {
             return Wide::ZERO;
@@ -321,17 +328,18 @@ impl Wide {
         )
     }
 
-    /// `self` is at most `other`.
+    /// Returns `true` if `self` is at most `other`.
     pub fn at_most(self, other: Wide) -> bool {
         self.minus_exact(other).mantissa <= 0
     }
 
-    /// The nearest stored number, half away from zero (see [`round10`]).
+    /// Returns the nearest stored number, half away from zero (see [`round10`]).
     pub fn to_real(self) -> Arith {
         round10(self)
     }
 
-    /// Whether the value could be a stored one: at most 14 digits and a moderate exponent.
+    /// Returns `true` if the value could be a stored one: at most 14 digits and a
+    /// moderate exponent.
     #[cfg(feature = "serde")]
     pub fn is_storable(self) -> bool {
         let n = self.normalized();
@@ -403,7 +411,7 @@ impl<'de> serde::Deserialize<'de> for Wide {
     }
 }
 
-/// The exact product of two numbers, truncated toward zero to 13 digits.
+/// Returns the exact product of two numbers, truncated toward zero to 13 digits.
 pub(super) fn mul13(a: Wide, b: Wide) -> Wide {
     Wide {
         mantissa: a.mantissa * b.mantissa,
@@ -412,9 +420,11 @@ pub(super) fn mul13(a: Wide, b: Wide) -> Wide {
     .truncated()
 }
 
-/// The sum of two 13-digit numbers: if the smaller one's leading digit is 14 or more places
-/// below the larger one's, the larger one alone; otherwise the exact sum truncated toward
-/// zero to 13 digits. The smaller operand is not cut or rounded first.
+/// Returns the sum of two 13-digit numbers: if the smaller one's leading digit is 14 or
+/// more places below the larger one's, the larger one alone; otherwise the exact sum
+/// truncated toward zero to 13 digits.
+///
+/// The smaller operand is not cut or rounded first.
 pub(super) fn add13(x: Wide, y: Wide) -> Wide {
     if x.is_zero() {
         return y.truncated();
@@ -433,8 +443,10 @@ pub(super) fn add13(x: Wide, y: Wide) -> Wide {
     big.plus_exact(small).truncated()
 }
 
-/// The exact quotient of two numbers, truncated toward zero to 13 digits, or `None` if `d`
-/// is zero. The operands are cut to 17 digits first, which changes nothing for the 13-digit
+/// Returns the exact quotient of two numbers, truncated toward zero to 13 digits, or
+/// `None` if `d` is zero.
+///
+/// The operands are cut to 17 digits first, which changes nothing for the 13-digit
 /// results of [`mul13`] and [`add13`] or a stored [`Real`].
 pub(super) fn div13(n: Wide, d: Wide) -> Option<Wide> {
     if d.is_zero() {
@@ -460,8 +472,9 @@ pub(super) fn div13(n: Wide, d: Wide) -> Option<Wide> {
     )
 }
 
-/// The stored number nearest `w`, half away from zero. An overflow clamps and is reported;
-/// a value below `1E-99` is 0.
+/// Returns the stored number nearest `w`, half away from zero.
+///
+/// An overflow clamps and is reported; a value below `1E-99` is 0.
 pub(super) fn round10(w: Wide) -> Arith {
     if w.is_zero() {
         return exact(Real::ZERO);
@@ -469,7 +482,7 @@ pub(super) fn round10(w: Wide) -> Arith {
     Real::from_wide(w.mantissa < 0, w.mantissa.unsigned_abs(), w.exp10)
 }
 
-/// `n / d` rounded to 10 digits from the exact quotient.
+/// Returns `n / d` rounded to 10 digits from the exact quotient.
 ///
 /// # Errors
 ///
@@ -492,8 +505,10 @@ pub(super) fn divide10(n: Wide, d: Real) -> Result<Arith, Error> {
     ))
 }
 
-/// The square root of a non-negative number, rounded to 10 digits from the exact root. A
-/// negative number gives 0.
+/// Returns the square root of a non-negative number, rounded to 10 digits from the exact
+/// root.
+///
+/// A negative number gives 0.
 pub(super) fn sqrt10(w: Wide) -> Arith {
     if w.mantissa <= 0 {
         return exact(Real::ZERO);

@@ -1,9 +1,35 @@
 //! The calculator's mathematical functions, independent of any calculator state.
 //!
-//! Each function takes plain [`Real`] arguments (and an [`AngleMode`] or [`Notation`]
-//! where the result depends on one) and returns the result with an overflow flag, so
-//! other code can reuse them without a [`Calculator`](crate::Calculator). The complex
-//! versions are in [`complex`], and the matrix arithmetic in [`linalg`].
+//! Use them to compute with the HP-15C's 10-digit arithmetic without a
+//! [`Calculator`](crate::Calculator). Each function takes plain [`Real`] arguments (and
+//! an [`AngleMode`] or [`Notation`] where the result depends on one) and returns the
+//! result with an overflow flag, so other code can reuse them freely.
+//!
+//! The functions are grouped by topic:
+//!
+//! - [`sci`]: powers, logarithms, trigonometric and hyperbolic functions, and
+//!   percentages.
+//! - [`complex`]: the same functions and the four operations for complex numbers.
+//! - [`conv`]: rectangular and polar coordinates, hours and `H.MMSSss`, degrees and
+//!   radians.
+//! - [`prob`]: factorial, permutations and combinations.
+//! - [`linalg`]: matrix arithmetic that matches the calculator digit for digit.
+//!
+//! To pick a function by an operation code at run time, use [`monadic`] for one-number
+//! functions and [`dyadic`] for two-number functions. Otherwise call the function in its
+//! module directly.
+//!
+//! # Examples
+//!
+//! ```
+//! use hp15c_core::math::monadic;
+//! use hp15c_core::{AngleMode, MonadicFn, Notation, Real};
+//!
+//! // The sine of 30 degrees is exactly one half.
+//! let sin = monadic(MonadicFn::Sin, Real::from(30_u8), AngleMode::Deg, Notation::default())?;
+//! assert_eq!(sin.value, "0.5".parse()?);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 
 pub mod complex;
 pub mod conv;
@@ -20,15 +46,36 @@ use crate::error::Error;
 use crate::number::{Arith, Real};
 use crate::op::{AngleMode, DyadicFn, MonadicFn};
 
-/// Applies a one-number function to `x`.
+/// Returns the result of the one-number function `f` on `x`.
 ///
 /// `angle` is used by the trigonometric functions and their inverses, and `notation` by
-/// RND.
+/// [`MonadicFn::Round`], which rounds `x` to what `notation` shows. FIX `n` rounds to the
+/// decimals it shows, at most `n`, and a number that FIX shows in scientific form is
+/// rounded like SCI `n`. SCI `n` and ENG `n` round to `n + 1` significant digits, even
+/// where the display has room for only 7. The other functions ignore both.
 ///
 /// # Errors
 ///
-/// Returns the error of the function, usually [`Error::ImproperMath`]; see the
-/// functions in [`sci`], [`conv`] and [`prob`].
+/// Returns [`Error::ImproperMath`] when `x` is outside the domain of `f`: a negative `x`
+/// for `Sqrt`, zero for `Reciprocal`, zero or a negative `x` for `Ln` and `Log10`,
+/// `|x| > 1` for `Asin` and `Acos`, `x < 1` for `Acosh`, `|x| ≥ 1` for `Atanh`, and a
+/// negative integer for `Factorial`. The other functions never fail. See the functions of
+/// [`sci`], [`conv`] and [`prob`].
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::monadic;
+/// use hp15c_core::{AngleMode, Digit, Error, MonadicFn, Notation, Real};
+///
+/// let (deg, fix2) = (AngleMode::Deg, Notation::fix(Digit::D2));
+/// // RND rounds to what FIX 2 displays.
+/// let x: Real = "12345.6789".parse()?;
+/// assert_eq!(monadic(MonadicFn::Round, x, deg, fix2)?.value, "12345.68".parse()?);
+/// // The error is the one of the function.
+/// assert_eq!(monadic(MonadicFn::Sqrt, -x, deg, fix2), Err(Error::ImproperMath));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn monadic(
     f: MonadicFn,
     x: Real,
@@ -71,12 +118,24 @@ pub fn monadic(
     }
 }
 
-/// Applies a two-number function to `y` and `x`.
+/// Returns the result of the two-number function `f` on `y` and `x`.
 ///
 /// # Errors
 ///
-/// Returns [`Error::ImproperMath`] when the arguments are outside the function's
-/// domain; see [`sci::power`], [`prob::permutations`] and [`prob::combinations`].
+/// Returns [`Error::ImproperMath`] when the arguments are outside the function's domain;
+/// see [`sci::power`], [`prob::permutations`] and [`prob::combinations`].
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::dyadic;
+/// use hp15c_core::{DyadicFn, Real};
+///
+/// // 52 cards taken 5 at a time, without regard to order.
+/// let hands = dyadic(DyadicFn::Combinations, Real::from(52_u8), Real::from(5_u8))?;
+/// assert_eq!(hands.value, Real::from(2_598_960_u32));
+/// # Ok::<(), hp15c_core::Error>(())
+/// ```
 pub fn dyadic(f: DyadicFn, y: Real, x: Real) -> Result<Arith, Error> {
     match f {
         DyadicFn::Power => sci::power(y, x),

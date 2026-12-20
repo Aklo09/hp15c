@@ -2,34 +2,65 @@
 //! decomposition, determinant, solving, inverse and the rearrangements of complex
 //! matrices.
 //!
-//! Nothing here knows about the calculator. A matrix is a slice of `rows * cols` numbers,
-//! row by row; a slice that is too short reads as zeros past its end, so no function
-//! panics on inconsistent sizes (the caller checks them).
+//! Use these functions to get the matrix results of the HP-15C, digit for digit, without
+//! a [`Calculator`](crate::Calculator). Start with [`multiply`], or with [`lu_decompose`]
+//! followed by [`determinant`], [`solve`] or [`scaled_inverse`].
 //!
-//! The HP-15C does its matrix arithmetic with 13 digits internally and stores 10. This
-//! module follows the firmware digit for digit, as found by running the HP-15C ROM in a
-//! simulator (2026-12-14):
+//! # Matrices
 //!
-//! - A product of two stored numbers is truncated toward zero to 13 digits (`mul13`).
-//! - Two 13-digit numbers are added exactly and the sum is truncated to 13 digits, except
-//!   that the smaller one is dropped when its leading digit is 14 or more places below the
-//!   leading digit of the larger (`add13`). The smaller operand is not cut first.
+//! A matrix is a slice of `rows * cols` numbers, row by row. A slice that is too short
+//! reads as zeros past its end, so a matrix of inconsistent size does not make a function
+//! panic. The caller checks the sizes. A `pivots` slice needs an entry per column, see
+//! [`scaled_inverse`].
+//!
+//! # Arithmetic
+//!
+//! The HP-15C does its matrix arithmetic with 13 digits internally and stores 10. These
+//! functions follow it:
+//!
+//! - A product of two stored numbers is truncated toward zero to 13 digits.
+//! - Two 13-digit numbers are added exactly and the sum is truncated toward zero to 13
+//!   digits, except that the smaller one is dropped when its leading digit is 14 or more
+//!   places below the leading digit of the larger. The smaller operand is not cut first.
 //! - A sum of products is accumulated term by term in that arithmetic, in a fixed order
 //!   that depends on the operation, and only the final value is rounded half away from
-//!   zero to 10 digits (`round10`). That is what is stored; later steps use the stored
-//!   values. A quotient or a square root is exact and rounded the same way.
-//! - Scalar × matrix and matrix + matrix are single exact operations, not sums, and
-//!   are done by the caller with [`Real`] arithmetic.
+//!   zero to 10 digits. That is what is stored, and later steps use the stored values. A
+//!   quotient or a square root is exact and rounded the same way.
+//! - Scalar × matrix and matrix + matrix are single exact operations, not sums. The
+//!   caller does them with [`Real`] arithmetic.
 //!
-//! The order of terms and the intermediate rounding per operation are described on the
-//! functions: [`multiply`], [`residual`], [`row_norm`], [`frobenius_norm`],
+//! The order of the terms and the intermediate rounding of each operation are described
+//! on its function: [`multiply`], [`residual`], [`row_norm`], [`frobenius_norm`],
 //! [`lu_decompose`], [`determinant`], [`solve`] and [`scaled_inverse`]. The Owner's
 //! Handbook p. 159 explains the residual by this: the unrounded products are why it can
 //! correct an inverse. [`Accumulator`] is an exact sum that no matrix operation uses.
 //!
+//! # Range
+//!
 //! An overflow of a final element clamps it to `±9.999999999E99` and is reported in
 //! [`Arith::overflow`], like any other function. A result below `1E-99` becomes 0. The
 //! 13-digit intermediate values are not range-checked.
+//!
+//! # Examples
+//!
+//! ```
+//! use hp15c_core::math::linalg::multiply;
+//! use hp15c_core::Real;
+//!
+//! // The row (10¹⁰, 1, −10¹⁰) times a column of ones. The partial sums keep 13 digits,
+//! // so the 1 survives the cancellation of the two large terms.
+//! let row: [Real; 3] = ["1e10".parse()?, Real::ONE, "-1e10".parse()?];
+//! let ones = [Real::ONE; 3];
+//! let product = multiply(&row, 1, 3, &ones, 1);
+//! assert_eq!(product.value, [Real::ONE]);
+//! # Ok::<(), hp15c_core::ParseRealError>(())
+//! ```
+
+// The arithmetic is the firmware's, found by running the HP-15C ROM in a simulator
+// (2026-12-14). Its steps are in `wide.rs`: `mul13` (a product truncated to 13 digits),
+// `add13` (the 13-digit sum with the drop rule) and `round10` (the final rounding to 10
+// digits, with the overflow clamp and the underflow to 0). The functions below name
+// those steps in their bodies.
 
 use crate::error::Error;
 use crate::invariant::Invariant;
@@ -42,15 +73,18 @@ const BASE: u64 = 1_000_000_000_000_000_000;
 const BASE_DIGITS: usize = 18;
 /// Limbs held: 540 digits, a little more than the span of a product of two `Real`s.
 const LIMBS: usize = 30;
-/// Exponent of the last digit of limb 0. A product of two `Real`s has its last digit at
-/// `10^-216` at the lowest.
+/// The exponent of the last digit of limb 0.
+///
+/// A product of two `Real`s has its last digit at `10^-216` at the lowest.
 const LOW_EXP: i32 = -216;
 /// Digits kept of the sum when it is rounded, divided or square-rooted.
 const KEPT_DIGITS: usize = 27;
 
 type Limbs = [u64; LIMBS];
 
-/// Adds `v` to the limbs starting at limb `at`. Anything past the last limb is dropped.
+/// Adds `v` to the limbs starting at limb `at`.
+///
+/// Anything past the last limb is dropped.
 fn add_at(limbs: &mut Limbs, at: usize, v: u128) {
     let base = u128::from(BASE);
     let mut carry = v;
@@ -69,7 +103,7 @@ fn compare(a: &Limbs, b: &Limbs) -> std::cmp::Ordering {
     a.iter().rev().cmp(b.iter().rev())
 }
 
-/// `a − b` for `a ≥ b`.
+/// Returns `a − b` for `a ≥ b`.
 fn subtract(a: &Limbs, b: &Limbs) -> Limbs {
     let mut out = [0; LIMBS];
     let mut borrow = 0;
@@ -84,12 +118,13 @@ fn subtract(a: &Limbs, b: &Limbs) -> Limbs {
     out
 }
 
-/// A sum of products of `Real`s, kept exactly.
+/// An exact sum of products of [`Real`]s.
 ///
 /// Terms are added as exact integers on a fixed decimal grid, so there is no rounding and
-/// no loss to cancellation until the sum is turned into a `Real` (or divided, or
-/// square-rooted) by one of the finishing methods. The grid covers every product of two
-/// `Real`s, about `1E-198` to `1E199`, and many of them.
+/// no loss to cancellation until the sum is turned into a [`Real`] by
+/// [`round`](Accumulator::round), or divided or square-rooted by
+/// [`divided_by`](Accumulator::divided_by) and [`sqrt`](Accumulator::sqrt). The grid
+/// covers every product of two `Real`s, about `1E-198` to `1E199`, and many of them.
 ///
 /// # Examples
 ///
@@ -118,7 +153,16 @@ impl Default for Accumulator {
 }
 
 impl Accumulator {
-    /// A sum of zero.
+    /// Creates a sum of zero.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::math::linalg::Accumulator;
+    /// use hp15c_core::Real;
+    ///
+    /// assert_eq!(Accumulator::new().round().value, Real::ZERO);
+    /// ```
     pub fn new() -> Accumulator {
         Accumulator {
             positive: [0; LIMBS],
@@ -144,7 +188,22 @@ impl Accumulator {
         add_at(limbs, offset / BASE_DIGITS, shifted);
     }
 
-    /// Adds `x`.
+    /// Adds `x` to the sum.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::math::linalg::Accumulator;
+    /// use hp15c_core::Real;
+    ///
+    /// // The sum 1E20 + 1 needs 21 digits, and none of them is lost.
+    /// let mut sum = Accumulator::new();
+    /// sum.add_real("1e20".parse()?);
+    /// sum.add_real(Real::ONE);
+    /// sum.sub_real("1e20".parse()?);
+    /// assert_eq!(sum.round().value, Real::ONE);
+    /// # Ok::<(), hp15c_core::ParseRealError>(())
+    /// ```
     pub fn add_real(&mut self, x: Real) {
         self.add_term(
             x.is_negative(),
@@ -153,12 +212,12 @@ impl Accumulator {
         );
     }
 
-    /// Subtracts `x`.
+    /// Subtracts `x` from the sum.
     pub fn sub_real(&mut self, x: Real) {
         self.add_real(-x);
     }
 
-    /// Adds the exact product `a·b`.
+    /// Adds the exact product `a·b` to the sum.
     pub fn add_product(&mut self, a: Real, b: Real) {
         if a.is_zero() || b.is_zero() {
             return;
@@ -170,14 +229,16 @@ impl Accumulator {
         );
     }
 
-    /// Subtracts the exact product `a·b`.
+    /// Subtracts the exact product `a·b` from the sum.
     pub fn sub_product(&mut self, a: Real, b: Real) {
         self.add_product(-a, b);
     }
 
-    /// The sum as sign, a 27-digit integer in `10^26..10^27` and the exponent of its last
-    /// digit, or `None` for zero. Digits beyond the 27th are cut off, which cannot change
-    /// the rounding to 10 digits because that looks only at the 11th.
+    /// Returns the sum as sign, a 27-digit integer in `10^26..10^27` and the exponent of
+    /// its last digit, or `None` for zero.
+    ///
+    /// Digits beyond the 27th are cut off, which cannot change the rounding to 10 digits
+    /// because that looks only at the 11th.
     fn leading(&self) -> Option<(bool, u128, i32)> {
         let (negative, magnitude) = match compare(&self.positive, &self.negative) {
             std::cmp::Ordering::Equal => return None,
@@ -201,8 +262,27 @@ impl Accumulator {
         Some((negative, n, exp10))
     }
 
-    /// The sum rounded once to 10 digits, half away from zero. An overflow clamps and is
-    /// reported; a sum below `1E-99` is 0.
+    /// Returns the sum rounded once to 10 digits, half away from zero.
+    ///
+    /// A sum above `9.999999999E99` in magnitude clamps and sets `overflow`. A sum below
+    /// `1E-99` is 0.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::math::linalg::Accumulator;
+    /// use hp15c_core::Real;
+    ///
+    /// // 1E60·1E60 + 1E60·1E60 is above the range.
+    /// let big: Real = "1e60".parse()?;
+    /// let mut sum = Accumulator::new();
+    /// sum.add_product(big, big);
+    /// sum.add_product(big, big);
+    /// let rounded = sum.round();
+    /// assert!(rounded.overflow);
+    /// assert_eq!(rounded.value, "9.999999999e99".parse()?);
+    /// # Ok::<(), hp15c_core::ParseRealError>(())
+    /// ```
     pub fn round(&self) -> Arith {
         match self.leading() {
             Some((negative, n, exp10)) => Real::from_wide(negative, n, exp10),
@@ -210,11 +290,28 @@ impl Accumulator {
         }
     }
 
-    /// The sum divided by `divisor`, rounded once to 10 digits.
+    /// Returns the sum divided by `divisor`, rounded once to 10 digits.
     ///
     /// # Errors
     ///
     /// Returns [`Error::ImproperMath`] (Error 0) if `divisor` is zero.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::math::linalg::Accumulator;
+    /// use hp15c_core::{Error, Real};
+    ///
+    /// // (1E20 + 1 − 1E20) / 3
+    /// let mut sum = Accumulator::new();
+    /// sum.add_real("1e20".parse()?);
+    /// sum.add_real(Real::ONE);
+    /// sum.sub_real("1e20".parse()?);
+    /// let third = sum.divided_by(Real::from(3_u8))?;
+    /// assert_eq!(third.value.to_string(), "3.333333333E-1");
+    /// assert_eq!(sum.divided_by(Real::ZERO), Err(Error::ImproperMath));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn divided_by(&self, divisor: Real) -> Result<Arith, Error> {
         if divisor.is_zero() {
             return Err(Error::ImproperMath);
@@ -232,8 +329,26 @@ impl Accumulator {
         ))
     }
 
-    /// The square root of the sum, rounded once to 10 digits. A negative sum gives 0
-    /// (the callers add squares only).
+    /// Returns the square root of the sum, rounded once to 10 digits.
+    ///
+    /// A negative sum gives 0.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::math::linalg::Accumulator;
+    /// use hp15c_core::Real;
+    ///
+    /// // The length of (1E60, 1E60) needs squares that are out of the range of a `Real`.
+    /// let big: Real = "1e60".parse()?;
+    /// let mut sum = Accumulator::new();
+    /// sum.add_product(big, big);
+    /// sum.add_product(big, big);
+    /// let length = sum.sqrt();
+    /// assert!(!length.overflow);
+    /// assert_eq!(length.value.to_string(), "1.414213562E60");
+    /// # Ok::<(), hp15c_core::ParseRealError>(())
+    /// ```
     pub fn sqrt(&self) -> Arith {
         let Some((false, mut n, mut exp10)) = self.leading() else {
             return exact(Real::ZERO);
@@ -249,20 +364,20 @@ impl Accumulator {
     }
 }
 
-/// The running 13-digit sum of the products of `pairs`, added in order from zero.
+/// Returns the running 13-digit sum of the products of `pairs`, added in order from zero.
 fn dot13(pairs: impl IntoIterator<Item = (Real, Real)>) -> Wide {
     pairs.into_iter().fold(Wide::ZERO, |sum, (a, b)| {
         add13(sum, mul13(Wide::from(a), Wide::from(b)))
     })
 }
 
-/// `start` minus the sum of the products of `pairs`: the products are summed first
-/// (`dot13`), then the sum is subtracted from `start`.
+/// Returns `start` minus the sum of the products of `pairs`: the products are summed
+/// first (`dot13`), then the sum is subtracted from `start`.
 fn subtract_dot(start: Real, pairs: impl IntoIterator<Item = (Real, Real)>) -> Wide {
     add13(Wide::from(start), dot13(pairs).negated())
 }
 
-/// Values and the overflow flag of the elements computed together.
+/// Collects the values and the overflow flag of the elements computed together.
 fn collect(values: Vec<Arith>) -> Arith<Vec<Real>> {
     Arith {
         overflow: values.iter().any(|v| v.overflow),
@@ -286,10 +401,23 @@ impl Grid<'_> {
     }
 }
 
-/// The product `a·b` of the `rows × inner` matrix `a` and the `inner × cols` matrix `b`.
+/// Returns the product `a·b` of the `rows × inner` matrix `a` and the `inner × cols`
+/// matrix `b`.
 ///
-/// Each element is the 13-digit sum of its products (`mul13`, then `add13`) in order of
-/// increasing inner index, rounded once to 10 digits.
+/// The result has `rows × cols` elements, row by row. Each element is the 13-digit sum of
+/// its products in order of increasing inner index, rounded once to 10 digits.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::linalg::multiply;
+/// use hp15c_core::Real;
+///
+/// let a = [1_u8, 2, 3, 4].map(Real::from);
+/// let b = [5_u8, 6, 7, 8].map(Real::from);
+/// let product = multiply(&a, 2, 2, &b, 2);
+/// assert_eq!(product.value, [19_u8, 22, 43, 50].map(Real::from));
+/// ```
 pub fn multiply(
     a: &[Real],
     rows: usize,
@@ -315,9 +443,24 @@ pub fn multiply(
     collect(out)
 }
 
-/// The product `aᵀ·b` of the transpose of the `inner × rows` matrix `a` and the
-/// `inner × cols` matrix `b`, which is `rows × cols` (MATRIX 5). The sums are those of
+/// Returns the product `aᵀ·b` of the transpose of the `inner × rows` matrix `a` and the
+/// `inner × cols` matrix `b`.
+///
+/// The result is `rows × cols`. It is the calculator's MATRIX 5. The sums are those of
 /// [`multiply`].
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::linalg::transpose_multiply;
+/// use hp15c_core::Real;
+///
+/// let a = [1_u8, 2, 3, 4].map(Real::from);
+/// let b = [5_u8, 6, 7, 8].map(Real::from);
+/// // aᵀ is [[1, 3], [2, 4]].
+/// let product = transpose_multiply(&a, 2, 2, &b, 2);
+/// assert_eq!(product.value, [26_u8, 30, 38, 44].map(Real::from));
+/// ```
 pub fn transpose_multiply(
     a: &[Real],
     inner: usize,
@@ -343,12 +486,26 @@ pub fn transpose_multiply(
     collect(out)
 }
 
-/// The residual `r − a·b` (MATRIX 6): `r` is `rows × cols`, `a` is `rows × inner` and `b`
-/// is `inner × cols`.
+/// Returns the residual `r − a·b`, which is the calculator's MATRIX 6.
 ///
-/// Each element is the 13-digit sum of the products as in [`multiply`], subtracted from
-/// the element of `r` in 13 digits and rounded once. The sum is not rounded before the
-/// subtraction, which is what makes the residual of an inverse useful.
+/// `r` is `rows × cols`, `a` is `rows × inner` and `b` is `inner × cols`. Each element is
+/// the 13-digit sum of the products as in [`multiply`], subtracted from the element of
+/// `r` in 13 digits and rounded once. The sum is not rounded before the subtraction,
+/// which is what makes the residual of an inverse useful.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::linalg::residual;
+/// use hp15c_core::Real;
+///
+/// // 0.3333333333 is the best 10-digit approximation of the inverse of 3.
+/// // The residual shows how far 3 × 0.3333333333 is from 1.
+/// let inverse: Real = "0.3333333333".parse()?;
+/// let r = residual(&[Real::ONE], &[Real::from(3_u8)], 1, 1, &[inverse], 1);
+/// assert_eq!(r.value, ["1e-10".parse()?]);
+/// # Ok::<(), hp15c_core::ParseRealError>(())
+/// ```
 pub fn residual(
     r: &[Real],
     a: &[Real],
@@ -377,7 +534,18 @@ pub fn residual(
     collect(out)
 }
 
-/// The transpose of the `rows × cols` matrix `a`, which is `cols × rows`.
+/// Returns the transpose of the `rows × cols` matrix `a`, which is `cols × rows`.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::linalg::transpose;
+/// use hp15c_core::Real;
+///
+/// let a = [1_u8, 2, 3, 4, 5, 6].map(Real::from);
+/// // [[1, 2, 3], [4, 5, 6]] becomes [[1, 4], [2, 5], [3, 6]].
+/// assert_eq!(transpose(&a, 2, 3), [1_u8, 4, 2, 5, 3, 6].map(Real::from));
+/// ```
 pub fn transpose(a: &[Real], rows: usize, cols: usize) -> Vec<Real> {
     let g = Grid { data: a, cols };
     (0..cols)
@@ -386,10 +554,25 @@ pub fn transpose(a: &[Real], rows: usize, cols: usize) -> Vec<Real> {
         .collect()
 }
 
-/// The ZP form of the ZC matrix `a`, which is `rows × cols` with `cols` even: the
-/// real parts of every row go to the top `rows` rows and the imaginary parts to the
-/// `rows` rows below, so the result is `2·rows × cols/2` (Py,x with a descriptor,
-/// Owner's Handbook p. 163). An odd `cols` ignores its last column.
+/// Returns the ZP form of the ZC matrix `a`, which is `rows × cols` with `cols` even.
+///
+/// A ZC matrix is a complex matrix with the real and imaginary part of each element side
+/// by side, in two columns. In the ZP form the real parts of every row go to the top
+/// `rows` rows and the imaginary parts to the `rows` rows below, so the result is
+/// `2·rows × cols/2` (Py,x with a descriptor, Owner's Handbook p. 163). An odd `cols`
+/// ignores its last column.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::linalg::zc_to_zp;
+/// use hp15c_core::Real;
+///
+/// // One row with the elements 1 + 2i and 3 + 4i.
+/// let zc = [1_u8, 2, 3, 4].map(Real::from);
+/// // The real parts (1, 3) on top, the imaginary parts (2, 4) below.
+/// assert_eq!(zc_to_zp(&zc, 1, 4), [1_u8, 3, 2, 4].map(Real::from));
+/// ```
 pub fn zc_to_zp(a: &[Real], rows: usize, cols: usize) -> Vec<Real> {
     let g = Grid { data: a, cols };
     let n = cols / 2;
@@ -398,9 +581,20 @@ pub fn zc_to_zp(a: &[Real], rows: usize, cols: usize) -> Vec<Real> {
     part(0).chain(part(1)).collect()
 }
 
-/// The ZC form of the ZP matrix `a`, which is `rows × cols` with `rows` even: the
-/// inverse of [`zc_to_zp`], giving `rows/2 × 2·cols` (Cy,x with a descriptor, p. 163).
-/// An odd `rows` ignores its last row.
+/// Returns the ZC form of the ZP matrix `a`, which is `rows × cols` with `rows` even.
+///
+/// This is the inverse of [`zc_to_zp`], and gives `rows/2 × 2·cols` (Cy,x with a
+/// descriptor, p. 163). An odd `rows` ignores its last row.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::linalg::zp_to_zc;
+/// use hp15c_core::Real;
+///
+/// let zp = [1_u8, 3, 2, 4].map(Real::from);
+/// assert_eq!(zp_to_zc(&zp, 2, 2), [1_u8, 2, 3, 4].map(Real::from));
+/// ```
 pub fn zp_to_zc(a: &[Real], rows: usize, cols: usize) -> Vec<Real> {
     let g = Grid { data: a, cols };
     let m = rows / 2;
@@ -409,9 +603,26 @@ pub fn zp_to_zc(a: &[Real], rows: usize, cols: usize) -> Vec<Real> {
         .collect()
 }
 
-/// The Z̃ form `[[X, −Y], [Y, X]]` of the ZP matrix `a`, which is `rows × cols` with
-/// `rows` even, giving `rows × 2·cols` (MATRIX 2, p. 164). An odd `rows` ignores its
-/// last row.
+/// Returns the Z̃ form `[[X, −Y], [Y, X]]` of the ZP matrix `a`, which is `rows × cols`
+/// with `rows` even.
+///
+/// `X` is the top half of `a` and `Y` the bottom half. The result is `rows × 2·cols`
+/// (MATRIX 2, p. 164). An odd `rows` ignores its last row.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::linalg::zp_to_tilde;
+/// use hp15c_core::Real;
+///
+/// // X = [[1, 3]] and Y = [[2, 4]].
+/// let zp = [1_u8, 3, 2, 4].map(Real::from);
+/// let tilde = zp_to_tilde(&zp, 2, 2);
+/// // [[1, 3, −2, −4], [2, 4, 1, 3]]
+/// let n = |v: u8| Real::from(v);
+/// let expected = [n(1), n(3), -n(2), -n(4), n(2), n(4), n(1), n(3)];
+/// assert_eq!(tilde, expected);
+/// ```
 pub fn zp_to_tilde(a: &[Real], rows: usize, cols: usize) -> Vec<Real> {
     let g = Grid { data: a, cols };
     let m = rows / 2;
@@ -432,8 +643,22 @@ pub fn zp_to_tilde(a: &[Real], rows: usize, cols: usize) -> Vec<Real> {
     (0..m).flat_map(row).chain((0..m).flat_map(below)).collect()
 }
 
-/// The ZP form of the Z̃ matrix `a`, which is `rows × cols` with `cols` even: its left
-/// `cols/2` columns (MATRIX 3, p. 164). An odd `cols` rounds the half down.
+/// Returns the ZP form of the Z̃ matrix `a`, which is `rows × cols` with `cols` even: its
+/// left `cols/2` columns.
+///
+/// This is the inverse of [`zp_to_tilde`] (MATRIX 3, p. 164). An odd `cols` rounds the
+/// half down.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::linalg::{tilde_to_zp, zp_to_tilde};
+/// use hp15c_core::Real;
+///
+/// let zp = [1_u8, 3, 2, 4].map(Real::from);
+/// let tilde = zp_to_tilde(&zp, 2, 2);
+/// assert_eq!(tilde_to_zp(&tilde, 2, 4), zp);
+/// ```
 pub fn tilde_to_zp(a: &[Real], rows: usize, cols: usize) -> Vec<Real> {
     let g = Grid { data: a, cols };
     (0..rows)
@@ -441,9 +666,23 @@ pub fn tilde_to_zp(a: &[Real], rows: usize, cols: usize) -> Vec<Real> {
         .collect()
 }
 
-/// The row norm of the `rows × cols` matrix `a`: the largest sum of the absolute values
-/// of one row (MATRIX 7). Each row is summed in 13 digits from the first column on and
-/// rounded once.
+/// Returns the row norm of the `rows × cols` matrix `a`: the largest sum of the absolute
+/// values of one row.
+///
+/// This is the calculator's MATRIX 7. Each row is summed in 13 digits from the first
+/// column on and rounded once.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::linalg::row_norm;
+/// use hp15c_core::Real;
+///
+/// // The rows are (1, −2) and (3, 4).
+/// let a = [1_u8, 2, 3, 4].map(Real::from);
+/// let a = [a[0], -a[1], a[2], a[3]];
+/// assert_eq!(row_norm(&a, 2, 2).value, Real::from(7_u8));
+/// ```
 pub fn row_norm(a: &[Real], rows: usize, cols: usize) -> Arith {
     let g = Grid { data: a, cols };
     let mut norm = exact(Real::ZERO);
@@ -457,10 +696,26 @@ pub fn row_norm(a: &[Real], rows: usize, cols: usize) -> Arith {
     norm
 }
 
-/// The Frobenius norm of `a`: the square root of the sum of the squares of its elements
-/// (MATRIX 8). Each square is truncated to 13 digits and they are added in row-major
-/// order in 13 digits; the root of that sum is exact and rounded once. An element whose
-/// square is outside the range of a `Real` still counts.
+/// Returns the Frobenius norm of `a`: the square root of the sum of the squares of its
+/// elements.
+///
+/// This is the calculator's MATRIX 8. Each square is truncated to 13 digits and they are
+/// added in row-major order in 13 digits. The root of that sum is exact and rounded once.
+/// An element whose square is outside the range of a `Real` still counts.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::linalg::frobenius_norm;
+/// use hp15c_core::Real;
+///
+/// // The squares are 10¹²⁰, far above the range, but the norm is not.
+/// let big: Real = "1e60".parse()?;
+/// let norm = frobenius_norm(&[big, big]);
+/// assert!(!norm.overflow);
+/// assert_eq!(norm.value.to_string(), "1.414213562E60");
+/// # Ok::<(), hp15c_core::ParseRealError>(())
+/// ```
 pub fn frobenius_norm(a: &[Real]) -> Arith {
     let sum = a.iter().fold(Wide::ZERO, |s, &x| {
         add13(s, mul13(Wide::from(x), Wide::from(x)))
@@ -468,19 +723,33 @@ pub fn frobenius_norm(a: &[Real]) -> Arith {
     sqrt10(sum)
 }
 
-/// What replaces a zero pivot in an LU decomposition.
+/// Returns what replaces a zero pivot in an LU decomposition.
 ///
-/// `column_max` is the element of largest absolute value in that column of the matrix as it
-/// was before the decomposition started. The replacement is `10^-10` times the power of
-/// ten of that element, so `10^(e - 10)` for an element with decimal exponent `e`, or `1E-99`
-/// if the element is 0 or the result is below `1E-99`. A pivot is therefore never zero, and
-/// a singular matrix still decomposes (Advanced Functions Handbook pp. 99 and 100: the
-/// determinant is 0 only by underflow). Measured on an original HP-15C (2026-12-09): the
-/// 2 × 2 matrix of 2s has the determinant 2E-10 (a pivot of 1E-10) and the matrix of 50s
-/// has 5E-8 (a pivot of 1E-9). All the elements were equal there, so that the element
-/// that sets the power of ten is the one of largest magnitude in the column is
-/// *unverified*.
+/// `column_max` is the element of largest absolute value in that column of the matrix as
+/// it was before the decomposition started. The replacement is `10^-10` times the power
+/// of ten of that element, so `10^(e − 10)` for an element with decimal exponent `e`, or
+/// `1E-99` if the element is 0 or the result is below `1E-99`. A pivot is therefore never
+/// zero, and a singular matrix still decomposes (Advanced Functions Handbook pp. 99 and
+/// 100: the determinant is 0 only by underflow).
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::linalg::zero_pivot_replacement;
+/// use hp15c_core::Real;
+///
+/// assert_eq!(zero_pivot_replacement(Real::from(2_u8)), "1e-10".parse()?);
+/// // Only the power of ten counts: 50 and 99 both give 10⁻⁹.
+/// assert_eq!(zero_pivot_replacement(Real::from(50_u8)), "1e-9".parse()?);
+/// assert_eq!(zero_pivot_replacement(Real::from(99_u8)), "1e-9".parse()?);
+/// assert_eq!(zero_pivot_replacement(Real::ZERO), "1e-99".parse()?);
+/// # Ok::<(), hp15c_core::ParseRealError>(())
+/// ```
 pub fn zero_pivot_replacement(column_max: Real) -> Real {
+    // Measured on an original HP-15C (2026-12-09): the 2 × 2 matrix of 2s has the
+    // determinant 2E-10 (a pivot of 1E-10) and the matrix of 50s has 5E-8 (a pivot of
+    // 1E-9). All the elements were equal there, so that the element that sets the power
+    // of ten is the one of largest magnitude in the column is *unverified*.
     let exponent = i32::from(column_max.abs().exponent()) - 10;
     if column_max.is_zero() || exponent < -99 {
         Real::from_scaled(false, 1, -99)
@@ -491,15 +760,19 @@ pub fn zero_pivot_replacement(column_max: Real) -> Real {
 
 /// An LU decomposition: the elements in the stored form and the pivot record.
 ///
-/// `elements` holds U on and above the diagonal and the multipliers of L below it, in
-/// the order of the rows after the interchanges (Advanced Functions Handbook p. 83).
-/// `pivots[j]` is the row chosen as pivot, and exchanged with row `j`, when column `j` was
-/// reduced.
+/// Make one with [`lu_decompose`]. [`determinant`], [`solve`] and [`scaled_inverse`] take
+/// its two fields.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lu {
     /// The `n × n` elements, row by row.
+    ///
+    /// U is on and above the diagonal and the multipliers of L are below it, in the order
+    /// of the rows after the interchanges (Advanced Functions Handbook p. 83).
     pub elements: Vec<Real>,
-    /// One entry per row: entry `j` is from `j` to `n - 1`.
+    /// The pivot record, one entry per column.
+    ///
+    /// Entry `j` is the row, from `j` to `n − 1`, that was chosen as pivot and exchanged
+    /// with row `j` when column `j` was reduced.
     pub pivots: Vec<usize>,
 }
 
@@ -509,10 +782,29 @@ pub struct Lu {
 /// Column by column, each element (above and below the diagonal alike) is `a` minus the
 /// 13-digit sum of the products of the stored elements to its left and above it (as in
 /// [`residual`], with the inner index increasing), rounded to 10 digits. The pivot is the
-/// rounded candidate of largest magnitude from the diagonal down, the lowest row on a tie;
-/// the rows are exchanged. Each multiplier of L is the stored 10-digit candidate divided
-/// by the pivot, rounded once. A zero pivot is replaced by [`zero_pivot_replacement`],
-/// and the multipliers are divided by the replacement.
+/// rounded candidate of largest magnitude from the diagonal down, the topmost row (the
+/// smallest index) on a tie, and the rows are exchanged. Each multiplier of L is the
+/// stored 10-digit candidate divided by the pivot, rounded once. A zero pivot is replaced
+/// by [`zero_pivot_replacement`], and the multipliers are divided by the replacement.
+///
+/// This does not fail: a singular matrix decomposes with a tiny pivot.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::linalg::{determinant, lu_decompose};
+/// use hp15c_core::Real;
+///
+/// // The matrix [[4, 3], [6, 3]] has the determinant −6.
+/// let a = [4_u8, 3, 6, 3].map(Real::from);
+/// let lu = lu_decompose(&a, 2).value;
+/// // The larger candidate pivot, 6, comes from row 1.
+/// assert_eq!(lu.pivots, [1, 1]);
+/// assert_eq!(lu.elements[0], Real::from(6_u8));
+/// // The multiplier 4/6 is stored with 10 digits, so the determinant is off in the last one.
+/// let det = determinant(&lu.elements, &lu.pivots, 2);
+/// assert_eq!(det.value.to_string(), "-5.999999999E0");
+/// ```
 pub fn lu_decompose(a: &[Real], n: usize) -> Arith<Lu> {
     let source = Grid { data: a, cols: n };
     let column_max: Vec<Real> = (0..n)
@@ -580,13 +872,28 @@ pub fn lu_decompose(a: &[Real], n: usize) -> Arith<Lu> {
     }
 }
 
-/// The determinant of the matrix whose LU decomposition is `lu` with the pivot record
-/// `pivots`: the product of the diagonal, negated for each column `j` (the last included)
-/// whose entry `pivots[j]` is not `j`.
+/// Returns the determinant of the matrix whose LU decomposition is `lu` with the pivot
+/// record `pivots`.
 ///
-/// The product starts from 1 and is multiplied by the diagonal elements in order, each
-/// partial product truncated to 13 digits (`mul13`). It is rounded once, so factors outside
-/// the range of a `Real` do not overflow or underflow while the final value is in range.
+/// The determinant is the product of the diagonal, negated for each column `j` (the last
+/// included) whose entry `pivots[j]` is not `j`. The product starts from 1 and is
+/// multiplied by the diagonal elements in order, each partial product truncated to 13
+/// digits. It is rounded once, so partial products outside the range of a `Real` do not
+/// overflow or underflow while the final value is in range.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::linalg::{determinant, lu_decompose};
+/// use hp15c_core::Real;
+///
+/// // A singular matrix: the zero pivot is replaced, so the determinant is 2×10⁻¹⁰ and not 0.
+/// let singular = [2_u8, 2, 2, 2].map(Real::from);
+/// let lu = lu_decompose(&singular, 2).value;
+/// let det = determinant(&lu.elements, &lu.pivots, 2);
+/// assert_eq!(det.value, "2e-10".parse()?);
+/// # Ok::<(), hp15c_core::ParseRealError>(())
+/// ```
 pub fn determinant(lu: &[Real], pivots: &[usize], n: usize) -> Arith {
     let g = Grid { data: lu, cols: n };
     let negative = pivots.iter().enumerate().filter(|&(j, &p)| p != j).count() % 2 == 1;
@@ -594,25 +901,41 @@ pub fn determinant(lu: &[Real], pivots: &[usize], n: usize) -> Arith {
     round10(if negative { product.negated() } else { product })
 }
 
-/// Solves `A·X = B` for the `n × cols` matrix `X`, where `A` is given by its LU
-/// decomposition `lu` and pivot record `pivots` and `b` is `n × cols`.
+/// Returns the solution `X` of `A·X = B` for the `n × cols` matrix `X`.
 ///
-/// `b` is permuted by the row exchanges of every column but the last (rows `j` and
-/// `pivots[j]` for `j` from 0 to `n - 2`, in order; the last entry is ignored, as in the
-/// original HP-15C firmware, run in a microcode simulator, 2026-12-13). Then, for each
-/// column:
+/// `A` is given by its LU decomposition `lu` and pivot record `pivots`, and `b` is
+/// `n × cols`.
+///
+/// `b` is permuted by the row exchanges of every column but the last: rows `j` and
+/// `pivots[j]` for `j` from 0 to `n − 2`, in order. The last entry of `pivots` is
+/// ignored. Then, for each column:
 ///
 /// 1. Forward substitution (L has a unit diagonal): `y_i` is `b_i` minus the 13-digit sum
 ///    of `l_ik·y_k` for `k < i`, rounded to 10 digits.
 /// 2. Back substitution: `x_i` is `y_i` minus the 13-digit sum of `u_ik·x_k` for `k > i`
-///    in increasing order, divided by `u_ii` and rounded once; the numerator is not
+///    in increasing order, divided by `u_ii` and rounded once. The numerator is not
 ///    rounded first.
 ///
 /// # Errors
 ///
 /// Returns [`Error::ImproperMath`] (Error 0) if a diagonal element of U is zero. A
-/// decomposition made by [`lu_decompose`] has none; a 0 written to a diagonal element of a
-/// matrix in LU form can.
+/// decomposition made by [`lu_decompose`] has none, but a 0 written to a diagonal element
+/// of a matrix in LU form can.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::linalg::{lu_decompose, solve};
+/// use hp15c_core::Real;
+///
+/// // 2x + y = 3 and x + 3y = 5.
+/// let a = [2_u8, 1, 1, 3].map(Real::from);
+/// let lu = lu_decompose(&a, 2).value;
+/// let b = [3_u8, 5].map(Real::from);
+/// let x = solve(&lu.elements, &lu.pivots, 2, &b, 1)?;
+/// assert_eq!(x.value, ["0.8".parse()?, "1.4".parse()?]);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn solve(
     lu: &[Real],
     pivots: &[usize],
@@ -620,6 +943,8 @@ pub fn solve(
     b: &[Real],
     cols: usize,
 ) -> Result<Arith<Vec<Real>>, Error> {
+    // That the last entry of `pivots` is ignored is the behavior of the original HP-15C
+    // firmware, run in a microcode simulator (2026-12-13).
     let l = Grid { data: lu, cols: n };
     let source = Grid { data: b, cols };
     let mut x: Vec<Real> = (0..n)
@@ -659,15 +984,15 @@ pub fn solve(
     Ok(Arith { value: x, overflow })
 }
 
-/// `scale · A⁻¹` for the matrix `A` given by its LU decomposition and pivot record. The
-/// inverse is `scale = 1`.
+/// Returns `scale · A⁻¹` for the matrix `A` given by its LU decomposition and pivot
+/// record. The inverse is `scale = 1`.
 ///
-/// The firmware does not solve with the identity. It forms U⁻¹ and L⁻¹ with rounded
-/// 10-digit entries and multiplies them:
+/// The result is not computed by solving with the identity. It is formed from U⁻¹ and L⁻¹
+/// with rounded 10-digit entries, which are multiplied:
 ///
-/// 1. U⁻¹, column `j` from the diagonal up: the entry `(i, j)` is `e_ij` minus the 13-digit
-///    sum of `u_ik·iu_kj` for `k` from `i + 1` to `j`, divided by `u_ii` and rounded
-///    (`e_ij` is 1 on the diagonal and 0 above it).
+/// 1. U⁻¹, column `j` from the diagonal up: the entry `(i, j)` is `e_ij` minus the
+///    13-digit sum of `u_ik·iu_kj` for `k` from `i + 1` to `j`, divided by `u_ii` and
+///    rounded (`e_ij` is 1 on the diagonal and 0 above it).
 /// 2. L⁻¹, unit diagonal, column `j` from the diagonal down: the entry is `e_ij` minus
 ///    the 13-digit sum of `l_ik·il_kj` for `k` from `i − 1` down to `j`, rounded.
 /// 3. Element `(i, j)` of the product is the 13-digit sum of `iu_ik·il_kj` for `k` from
@@ -682,6 +1007,29 @@ pub fn solve(
 ///
 /// Returns [`Error::ImproperMath`] (Error 0) if a diagonal element of U is zero, as
 /// [`solve`] does.
+///
+/// # Panics
+///
+/// Panics in a debug build if `pivots` has fewer than `n − 1` entries. A release build
+/// does not panic and treats the missing entries as no exchange.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::linalg::{lu_decompose, scaled_inverse};
+/// use hp15c_core::Real;
+///
+/// let a = [2_u8, 1, 1, 3].map(Real::from);
+/// let lu = lu_decompose(&a, 2).value;
+/// let inverse = scaled_inverse(&lu.elements, &lu.pivots, 2, Real::ONE)?;
+/// let expected: [Real; 4] = ["0.6".parse()?, "-0.2".parse()?, "-0.2".parse()?, "0.4".parse()?];
+/// assert_eq!(inverse.value, expected);
+/// // With a scale, each element is multiplied: 5·A⁻¹.
+/// let scaled = scaled_inverse(&lu.elements, &lu.pivots, 2, Real::from(5_u8))?;
+/// let expected: [Real; 4] = ["3".parse()?, "-1".parse()?, "-1".parse()?, "2".parse()?];
+/// assert_eq!(scaled.value, expected);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn scaled_inverse(
     lu: &[Real],
     pivots: &[usize],

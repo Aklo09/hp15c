@@ -12,30 +12,63 @@ use crate::parser::Parser;
 use crate::program::BYTES_PER_REGISTER;
 use thiserror::Error;
 
-/// An error in the text given to [`Calculator::load_program`](crate::Calculator::load_program).
+/// The error of reading program text: the line of the text that cannot be read, and why.
 ///
-/// The message names the line of the text, for example `line 3: unknown keycode 99`.
+/// [`Calculator::load_program`](crate::Calculator::load_program) returns it. The message
+/// names the line, for example `line 3: unknown keycode 99`.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{Calculator, ProgramTextErrorKind};
+///
+/// let mut calc = Calculator::new();
+/// let error = calc.load_program("43 11\n99").unwrap_err();
+/// assert_eq!(error.line, 2);
+/// assert_eq!(error.kind, ProgramTextErrorKind::UnknownKeycode("99".to_string()));
+/// assert_eq!(error.to_string(), "line 2: unknown keycode 99");
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[error("line {line}: {kind}")]
 pub struct ProgramTextError {
     /// The line of the text, counting from 1.
     pub line: usize,
-    /// What is wrong with it.
+    /// What is wrong with the line.
     pub kind: ProgramTextErrorKind,
 }
 
 /// What is wrong with a line of program text.
 ///
-/// The enum is `#[non_exhaustive]`: new kinds can be added without a breaking change, so a
-/// `match` on it needs a wildcard arm.
+/// The enum is `#[non_exhaustive]`: new kinds can be added without a breaking change, so
+/// a `match` on it needs a wildcard arm.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{Calculator, ProgramTextErrorKind};
+///
+/// let mut calc = Calculator::new();
+/// // The second line is numbered 5, but the next line is 2.
+/// let error = calc.load_program("001-43 11\n005-43 32").unwrap_err();
+/// match error.kind {
+///     ProgramTextErrorKind::WrongLineNumber { expected, found } => {
+///         assert_eq!((expected, found), (2, 5));
+///     }
+///     _ => panic!("another kind of error: {error}"),
+/// }
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum ProgramTextErrorKind {
-    /// A field is not a keycode of the HP-15C. It holds the field, cut to 20 characters.
+    /// A field is not a keycode of the HP-15C.
+    ///
+    /// It holds the field, cut to 20 characters.
     #[error("unknown keycode {0}")]
     UnknownKeycode(String),
-    /// The keycodes do not form exactly one complete instruction: there are none, they
-    /// stop in the middle of an instruction, or they run on into a second one.
+    /// The keycodes do not form exactly one complete instruction.
+    ///
+    /// There are none, they stop in the middle of an instruction, or they run on into a
+    /// second one.
     #[error("the keycodes are not exactly one instruction")]
     NotOneInstruction,
     /// The instruction cannot be stored in a program, such as `←` or `SST`.
@@ -45,8 +78,8 @@ pub enum ProgramTextErrorKind {
     /// to E or `(i)`, which are the only ones that have a "User" form.
     #[error("only STO and RCL of A to E or (i) can be marked u")]
     NotUserForm,
-    /// The keycodes read as an instruction whose own listing is different, so the line
-    /// is not written the way the calculator lists it.
+    /// The keycodes read as an instruction whose own listing is different, so the line is
+    /// not written the way the calculator lists it.
     #[error("the keycodes read as an instruction listed as {listed}")]
     ListingMismatch {
         /// How the instruction that was read is listed.
@@ -91,15 +124,18 @@ pub(crate) fn save(lines: &[Op]) -> String {
     text
 }
 
-/// The comment written after the keycodes of `op`: its name, with ASCII `-` for the `−` of
-/// [`Op`]'s `Display`.
+/// Returns the comment written after the keycodes of `op`.
+///
+/// It is the name of `op`, with ASCII `-` for the `−` of [`Op`]'s `Display`.
 fn comment(op: Op) -> String {
     op.to_string().replace('−', "-")
 }
 
 /// Reads program text into program lines, checking that they fit in the register pool
-/// next to everything else that `pool` uses. Its program registers are those of the
-/// program that the new one replaces, and do not count.
+/// next to everything else that `pool` uses.
+///
+/// The program registers of `pool` are those of the program that the new one replaces,
+/// and do not count.
 pub(crate) fn load(text: &str, pool: PoolUsage) -> Result<Vec<Op>, ProgramTextError> {
     let with_program = |program_registers| PoolUsage {
         program_registers,

@@ -9,17 +9,34 @@ use crate::memory::Reg;
 use crate::number::Real;
 use std::cmp::Ordering;
 
-/// A two-operand arithmetic operation.
+/// A two-operand arithmetic operation: addition, subtraction, multiplication or division.
+///
+/// It is the operator of [`Op::Arith`] and of the register arithmetic [`Op::StoArith`]
+/// and [`Op::RclArith`]. With `r` for the register, `Op::Arith` computes `Y op X`,
+/// `Op::StoArith` computes `r op X` and `Op::RclArith` computes `X op r`, so subtraction
+/// and division depend on the order.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::Calculator;
+///
+/// let mut calc = Calculator::new();
+/// // `−` and `÷` take Y first: 2 ENTER 8 − is 2 − 8, not 8 − 2.
+/// calc.press_keys("2 ENTER 8 -")?;
+/// assert_eq!(calc.display().text, "-6.0000");
+/// # Ok::<(), hp15c_core::ParseKeyError>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ArithOp {
-    /// `+`
+    /// `+`: addition.
     Add,
-    /// `−`
+    /// `−`: subtraction.
     Sub,
-    /// `×`
+    /// `×`: multiplication.
     Mul,
-    /// `÷`
+    /// `÷`: division. A zero divisor is Error 0.
     Div,
 }
 
@@ -32,14 +49,14 @@ impl ArithOp {
         (ArithOp::Div, Key::Divide),
     ];
 
-    /// The operator a key types, or `None` for any other key.
+    /// Returns the operator that a key types, or `None` for any other key.
     pub(crate) fn from_key(key: Key) -> Option<ArithOp> {
         ArithOp::KEYS
             .iter()
             .find_map(|&(op, k)| (k == key).then_some(op))
     }
 
-    /// The key that types the operator.
+    /// Returns the key that types the operator.
     pub(crate) fn key(self) -> Key {
         ArithOp::KEYS
             .iter()
@@ -48,70 +65,118 @@ impl ArithOp {
     }
 }
 
-/// The trigonometric angle mode.
+/// The unit in which the trigonometric functions take and return angles.
+///
+/// The mode also sets the unit of the angle θ in [`Op::ToPolar`] and [`Op::ToRect`]. In
+/// complex mode the trigonometric functions always use radians, and only those two still
+/// follow the mode. The calculator starts in degrees. The keys `g 7`, `g 8` and `g 9`
+/// select the mode ([`Op::SetAngle`]), and
+/// [`Calculator::angle_mode`](crate::Calculator::angle_mode) returns it.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{AngleMode, Calculator};
+///
+/// let mut calc = Calculator::new();
+/// assert_eq!(calc.angle_mode(), AngleMode::Deg);
+/// // g 8 is RAD.
+/// calc.press_keys("g 8")?;
+/// assert_eq!(calc.angle_mode(), AngleMode::Rad);
+/// # Ok::<(), hp15c_core::ParseKeyError>(())
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum AngleMode {
-    /// Degrees (the default).
+    /// Degrees (`DEG`, g 7). This is the default.
     #[default]
     Deg,
-    /// Radians.
+    /// Radians (`RAD`, g 8).
     Rad,
-    /// Grads.
+    /// Grads (`GRD`, g 9).
     Grad,
 }
 
 /// A function of the number in X alone.
 ///
-/// It replaces X with the result, saves the old X in LASTx and enables stack lift.
+/// The result replaces X, the old X goes to LASTx, the rest of the stack stays as it is,
+/// and stack lift is enabled. A function that is undefined for X, such as `LN` of 0, is
+/// Error 0. A matrix descriptor in X is Error 1, except for `1/x`, which inverts the
+/// matrix.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::Calculator;
+///
+/// let mut calc = Calculator::new();
+/// calc.press_keys("9 sqrt")?;
+/// assert_eq!(calc.display().text, "3.0000");
+/// // LASTx holds the argument. g ENTER is LSTx.
+/// calc.press_keys("g ENTER")?;
+/// assert_eq!(calc.display().text, "9.0000");
+///
+/// // LN is g ex, and ln 0 is undefined.
+/// calc.press_keys("0 g ex")?;
+/// assert_eq!(calc.display().text, " Error  0");
+/// # Ok::<(), hp15c_core::ParseKeyError>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum MonadicFn {
-    /// `√x`
+    /// `√x`: the square root.
     Sqrt,
-    /// `x²` (g √x)
+    /// `x²` (g √x): the square.
     Square,
-    /// `eˣ`
+    /// `eˣ`: e raised to the power X.
     Exp,
-    /// `LN` (g eˣ)
+    /// `LN` (g eˣ): the natural logarithm.
     Ln,
-    /// `10ˣ`
+    /// `10ˣ`: 10 raised to the power X.
     Exp10,
-    /// `LOG` (g 10ˣ)
+    /// `LOG` (g 10ˣ): the base-10 logarithm.
     Log10,
-    /// `1/x`
+    /// `1/x`: the reciprocal. With a matrix descriptor in X it stores the inverse of the
+    /// matrix in the result matrix, and X takes the descriptor of the result matrix.
     Reciprocal,
-    /// `ABS` (g CHS)
+    /// `ABS` (g CHS): the absolute value.
     Abs,
     /// `INT` (g STO): the integer part, truncating toward zero.
     Int,
     /// `FRAC` (f STO): the fractional part, with the sign of X.
     Frac,
     /// `RND` (g x⇄y): round X to the number of digits the display shows.
+    ///
+    /// `FIX n` rounds to the decimals it shows, at most n, and a number that it shows in
+    /// scientific form is rounded like `SCI n`. `SCI n` and `ENG n` round to n + 1
+    /// significant digits, even where the display has room for only 7.
     Round,
-    /// `SIN`, in the current angle mode.
+    /// `SIN`: the sine of an angle, in the current angle mode outside complex mode.
     Sin,
-    /// `COS`, in the current angle mode.
+    /// `COS`: the cosine of an angle, in the current angle mode outside complex mode.
     Cos,
-    /// `TAN`, in the current angle mode.
+    /// `TAN`: the tangent of an angle, in the current angle mode outside complex mode.
     Tan,
-    /// `SIN⁻¹` (g SIN): the result is an angle in the current angle mode.
+    /// `SIN⁻¹` (g SIN): the arc sine, an angle in the current angle mode outside complex
+    /// mode.
     Asin,
-    /// `COS⁻¹` (g COS): the result is an angle in the current angle mode.
+    /// `COS⁻¹` (g COS): the arc cosine, an angle in the current angle mode outside
+    /// complex mode.
     Acos,
-    /// `TAN⁻¹` (g TAN): the result is an angle in the current angle mode.
+    /// `TAN⁻¹` (g TAN): the arc tangent, an angle in the current angle mode outside
+    /// complex mode.
     Atan,
-    /// `HYP SIN` (f GTO SIN)
+    /// `HYP SIN` (f GTO SIN): the hyperbolic sine.
     Sinh,
-    /// `HYP COS` (f GTO COS)
+    /// `HYP COS` (f GTO COS): the hyperbolic cosine.
     Cosh,
-    /// `HYP TAN` (f GTO TAN)
+    /// `HYP TAN` (f GTO TAN): the hyperbolic tangent.
     Tanh,
-    /// `HYP⁻¹ SIN` (g GTO SIN)
+    /// `HYP⁻¹ SIN` (g GTO SIN): the inverse hyperbolic sine.
     Asinh,
-    /// `HYP⁻¹ COS` (g GTO COS)
+    /// `HYP⁻¹ COS` (g GTO COS): the inverse hyperbolic cosine.
     Acosh,
-    /// `HYP⁻¹ TAN` (g GTO TAN)
+    /// `HYP⁻¹ TAN` (g GTO TAN): the inverse hyperbolic tangent.
     Atanh,
     /// `x!` (f 0): the factorial, or Γ(x + 1) for a non-integer.
     Factorial,
@@ -126,48 +191,147 @@ pub enum MonadicFn {
 }
 
 /// A function of Y and X that drops the stack like `+`, `−`, `×` and `÷`.
+///
+/// The result replaces X, Y takes Z, Z takes T, T keeps its value, and LASTx takes the
+/// old X. A matrix descriptor in X or Y is Error 1, except for the matrix forms of `Py,x`
+/// and `Cy,x`.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::Calculator;
+///
+/// let mut calc = Calculator::new();
+/// // 2 ENTER 10 yx is 2 raised to the power 10.
+/// calc.press_keys("2 ENTER 1 0 yx")?;
+/// assert_eq!(calc.display().text, "1,024.0000");
+///
+/// // 5 ENTER 2 g + is Cy,x: the ways to choose 2 of 5 items.
+/// calc.press_keys("5 ENTER 2 g +")?;
+/// assert_eq!(calc.display().text, "10.0000");
+/// # Ok::<(), hp15c_core::ParseKeyError>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum DyadicFn {
-    /// `yˣ`
+    /// `yˣ`: Y raised to the power X. It is Error 0 if Y is 0 and X is not positive, and,
+    /// outside complex mode, if Y is negative and X is not an integer.
     Power,
-    /// `Py,x` (f +): permutations.
+    /// `Py,x` (f +): the number of permutations of Y items taken X at a time.
+    ///
+    /// It is Error 0 unless Y and X are whole numbers below 10¹⁰ with X no larger than Y.
+    /// With a matrix descriptor in X it is instead the complex-matrix transform of the
+    /// Owner's Handbook (pp. 160 to 166): the matrix `ZC` (`m × 2n`, each complex element
+    /// in two adjacent columns) becomes the partitioned form ZP (`2m × n`, real parts
+    /// above imaginary parts). The matrix needs an even number of columns, or it is Error
+    /// 11. The stack and LASTx do not change.
     Permutations,
-    /// `Cy,x` (g +): combinations.
+    /// `Cy,x` (g +): the number of combinations of Y items taken X at a time.
+    ///
+    /// It is Error 0 unless Y and X are whole numbers below 10¹⁰ with X no larger than Y.
+    /// With a matrix descriptor in X it is instead the inverse transform of `Py,x`: the
+    /// partitioned form ZP (`2m × n`) becomes ZC (`m × 2n`). The matrix needs an even
+    /// number of rows, or it is Error 11. The stack and LASTx do not change.
     Combinations,
 }
 
-/// A statistics operation on the sums in R2 to R7.
+/// A statistics operation on the sums that `Σ+` keeps in R2 to R7.
+///
+/// R2 to R7 hold, in this order, the count n, Σx, Σx², Σy, Σy² and Σxy. Every operation
+/// needs R7 to be allocated, or it is Error 3, and, except for `CLEAR Σ`, which
+/// overwrites them, a matrix descriptor in one of those registers is Error 1. Operations
+/// that read X or Y also give Error 1 for a descriptor there.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{Calculator, Real, StackRegister, Value};
+///
+/// let mut calc = Calculator::new();
+/// // Enter the points (x, y) = (2, 4) and (6, 8): y ENTER x Σ+.
+/// calc.press_keys("4 ENTER 2 S+ 8 ENTER 6 S+")?;
+/// // The means (g 0) are x̄ = 4 in X and ȳ = 6 in Y.
+/// calc.press_keys("g 0")?;
+/// assert_eq!(calc.stack(StackRegister::X), Value::Number(Real::from(4_u8)));
+/// assert_eq!(calc.stack(StackRegister::Y), Value::Number(Real::from(6_u8)));
+/// # Ok::<(), hp15c_core::ParseKeyError>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum StatFn {
     /// `Σ+`: add the pair (X, Y) to the sums.
+    ///
+    /// LASTx takes the old X, X becomes the new count n, and stack lift is disabled.
     Add,
     /// `Σ−` (g Σ+): remove the pair (X, Y) from the sums.
+    ///
+    /// The stack changes as for [`StatFn::Add`].
     Remove,
-    /// `CLEAR Σ` (f GSB): zero R2 to R7 and the real X, Y, Z and T. The imaginary stack
-    /// is left alone.
+    /// `CLEAR Σ` (f GSB): zero R2 to R7 and the real X, Y, Z and T.
+    ///
+    /// The imaginary stack and LASTx are left alone.
     Clear,
-    /// `x̄` (g 0): the means of x and y.
+    /// `x̄` (g 0): put the mean of x in X and the mean of y in Y.
+    ///
+    /// The stack lifts twice if lift is enabled and once if not. It is Error 2 if n is 0.
     Mean,
-    /// `s` (g .): the sample standard deviations of x and y.
+    /// `s` (g .): put the sample standard deviation of x in X and that of y in Y, with
+    /// divisor n − 1.
+    ///
+    /// The stack lifts as for [`StatFn::Mean`]. It is Error 2 if n is 1 or less, and also
+    /// when rounding makes n Σx² − (Σx)² or n Σy² − (Σy)² negative, which can happen for
+    /// nearly equal values.
     StdDev,
-    /// `L.R.` (f Σ+): intercept and slope of the regression line.
+    /// `L.R.` (f Σ+): put the intercept of the least-squares line in X and its slope in
+    /// Y.
+    ///
+    /// The stack lifts as for [`StatFn::Mean`]. It is Error 2 if n is 1 or less or all x
+    /// are equal.
     LinearRegression,
-    /// `ŷ,r` (f .): the estimate of y at X, and the correlation coefficient.
+    /// `ŷ,r` (f .): put the estimate ŷ of y at X in X and the correlation coefficient r
+    /// in Y.
+    ///
+    /// LASTx takes the old X and the stack lifts once. It is Error 2 under the conditions
+    /// of [`StatFn::LinearRegression`], and if all y are equal.
     Estimate,
-    /// `RCL Σ+`: copy Σx (R3) into X and Σy (R5) into Y, lifting the stack twice if lift
-    /// is enabled and once if not (Owner's Handbook p. 50). The keycodes `45 49` are
-    /// inferred, not shown in any Handbook listing.
+    // The keycodes `45 49` are inferred, not shown in any Handbook listing.
+    /// `RCL Σ+`: copy Σx (R3) into X and Σy (R5) into Y.
+    ///
+    /// The stack lifts twice if lift is enabled and once if not (Owner's Handbook p. 50).
     Recall,
 }
 
-/// The ten matrix functions of `f MATRIX n` (`n` from 0 to 9).
+/// The ten matrix functions of `f MATRIX n`, with `n` from 0 to 9.
 ///
-/// MATRIX 0 and 1 set up the matrices and the row and column numbers. MATRIX 2 and 3
-/// convert a complex matrix between its partitioned form ZP and the form Z̃ that complex
-/// arithmetic needs (Owner's Handbook pp. 164 to 166). MATRIX 4 to 9 are the transpose,
-/// `YᵀX`, the residual, the norms and the determinant.
+/// `MATRIX 0` and `MATRIX 1` set up the matrices and the row and column numbers.
+/// `MATRIX 2` and `MATRIX 3` convert a complex matrix between its partitioned form ZP and
+/// the form Z̃ that complex arithmetic needs (Owner's Handbook pp. 164 to 166).
+/// `MATRIX 4` to `MATRIX 9` are the transpose, `YᵀX`, the residual, the norms and the
+/// determinant.
+///
+/// The functions that store a matrix put it in the result matrix, which [`Op::SetResult`]
+/// designates. A function that needs a matrix and finds a number is Error 11, and one
+/// whose result does not fit the register pool is Error 10. Nothing changes when a
+/// function fails.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{Calculator, Digit, MatrixFn, MatrixName, Real};
+///
+/// // MATRIX 0 dimensions every matrix 0 × 0.
+/// assert_eq!(MatrixFn::ClearAll.digit(), Digit::D0);
+/// assert_eq!(MatrixFn::from_digit(Digit::D9), MatrixFn::Determinant);
+///
+/// let mut calc = Calculator::new();
+/// // A is 1 × 1 with the element 5 (f DIM A, then 5 STO MATRIX A), and MATRIX 9 is the
+/// // determinant of the matrix whose descriptor RCL MATRIX A recalls.
+/// calc.press_keys("1 ENTER 1 f SIN sqrt 5 STO CHS sqrt")?;
+/// calc.press_keys("RCL CHS sqrt f CHS 9")?;
+/// assert_eq!(calc.display().text, "5.0000");
+/// assert_eq!(calc.matrix(MatrixName::A).get(1, 1), Some(Real::from(5_u8)));
+/// # Ok::<(), hp15c_core::ParseKeyError>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum MatrixFn {
@@ -175,22 +339,56 @@ pub enum MatrixFn {
     ClearAll,
     /// `MATRIX 1`: store 1 in R0 and R1, the row and column numbers.
     ResetIndices,
-    /// `MATRIX 2`: transform the partitioned form ZP (`2m × n`, real parts above
-    /// imaginary parts) into Z̃ (`2m × 2n`, `[[X, −Y], [Y, X]]`).
+    /// `MATRIX 2`: transform the partitioned form ZP of the matrix in X into Z̃, in
+    /// place.
+    ///
+    /// ZP is `2m × n` with the real parts above the imaginary parts, and Z̃ is `2m × 2n`,
+    /// `[[X, −Y], [Y, X]]`. The matrix needs an even number of rows, or it is Error 11,
+    /// and the doubled matrix must fit the pool, or it is Error 10. The descriptor stays
+    /// in X, and the stack and LASTx do not change.
     PartitionedToTilde,
-    /// `MATRIX 3`: transform Z̃ (`2m × 2n`) back into ZP (`2m × n`).
+    /// `MATRIX 3`: transform Z̃ (`2m × 2n`) of the matrix in X back into ZP (`2m × n`),
+    /// in place.
+    ///
+    /// The matrix needs an even number of columns, or it is Error 11. The stack and LASTx
+    /// do not change.
     TildeToPartitioned,
-    /// `MATRIX 4`: transpose.
+    /// `MATRIX 4`: transpose the matrix in X, in place.
+    ///
+    /// The stack and LASTx do not change.
     Transpose,
-    /// `MATRIX 5`: transpose of Y times X.
+    /// `MATRIX 5`: store the transpose of Y times X, `YᵀX`, in the result matrix.
+    ///
+    /// Y and X must be matrices with the same number of rows, and the result matrix must
+    /// be neither of them, or it is Error 11. The stack drops as for a two-number
+    /// function, and X holds the descriptor of the result matrix.
     TransposeMultiply,
-    /// `MATRIX 6`: residual.
+    /// `MATRIX 6`: store the residual `R − YX` in the result matrix `R`.
+    ///
+    /// Y and X must be matrices, with as many columns in Y as rows in X, and `R` must
+    /// already have as many rows as Y and as many columns as X and be neither of them, or
+    /// it is Error 11. The stack drops as for a two-number function, and X holds the
+    /// descriptor of `R`.
     Residual,
-    /// `MATRIX 7`: row norm.
+    /// `MATRIX 7`: replace X with the row norm of the matrix in X, the largest sum of the
+    /// absolute values of one row.
+    ///
+    /// LASTx takes the descriptor. With a number in X nothing is an error: LASTx takes X,
+    /// X is unchanged and a running program skips its next line (Owner's Handbook p.
+    /// 177).
     RowNorm,
-    /// `MATRIX 8`: Frobenius norm.
+    /// `MATRIX 8`: replace X with the Frobenius norm of the matrix in X, the square root
+    /// of the sum of the squares of its elements.
+    ///
+    /// LASTx and a number in X are treated as for [`MatrixFn::RowNorm`].
     FrobeniusNorm,
-    /// `MATRIX 9`: determinant, with LU decomposition.
+    /// `MATRIX 9`: replace X with the determinant of the square matrix in X.
+    ///
+    /// A matrix that is not square is Error 11.
+    ///
+    /// The LU decomposition of the matrix goes into the result matrix, which is
+    /// redimensioned `n × n`, and LASTx takes the descriptor. A matrix that is already in
+    /// LU form is used as it is and copied into the result matrix.
     Determinant,
 }
 
@@ -209,7 +407,15 @@ impl MatrixFn {
         (MatrixFn::Determinant, Digit::D9),
     ];
 
-    /// The function selected by the digit of `MATRIX n`.
+    /// Returns the function that `MATRIX n` runs for the digit `n`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Digit, MatrixFn};
+    ///
+    /// assert_eq!(MatrixFn::from_digit(Digit::D4), MatrixFn::Transpose);
+    /// ```
     pub fn from_digit(d: Digit) -> MatrixFn {
         MatrixFn::DIGITS
             .iter()
@@ -217,7 +423,15 @@ impl MatrixFn {
             .or_invariant(MatrixFn::Determinant)
     }
 
-    /// The digit `n` of `MATRIX n`.
+    /// Returns the digit `n` that selects the function in `MATRIX n`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Digit, MatrixFn};
+    ///
+    /// assert_eq!(MatrixFn::FrobeniusNorm.digit(), Digit::D8);
+    /// ```
     pub fn digit(self) -> Digit {
         MatrixFn::DIGITS
             .iter()
@@ -226,13 +440,33 @@ impl MatrixFn {
     }
 }
 
-/// One complete instruction, as produced by the key parser.
+/// One complete instruction, as the key parser produces it.
 ///
 /// An `Op` is a plain value: it carries all its arguments (such as the register of a
 /// `STO`) and does not depend on calculator state, so it can be stored as a program line.
+/// [`Calculator::program_lines`](crate::Calculator::program_lines) returns a program as a
+/// slice of `Op`s. The `Display` implementation writes the name of the instruction,
+/// [`Op::keys`] gives the keys that type it, and [`Op::listing`] gives the keycodes of
+/// its program line.
+///
+/// The summary of each variant starts with the name of the instruction as the keys print
+/// it, and gives the keys that type it in brackets where the name does not show them.
 ///
 /// The enum is `#[non_exhaustive]`: new instructions can be added without a breaking
 /// change, so a `match` on it needs a wildcard arm.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{ArithOp, Digit, Op, Reg, RegArg};
+///
+/// // STO + 1 adds X to R1.
+/// let op = Op::StoArith(ArithOp::Add, RegArg::Direct(Reg::numbered(Digit::D1)));
+/// assert_eq!(op.to_string(), "STO + 1");
+/// // It takes two bytes of program memory, and it can be a program line.
+/// assert_eq!(op.bytes(), 2);
+/// assert!(op.is_programmable());
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
@@ -241,16 +475,31 @@ pub enum Op {
     Digit(Digit),
     /// The decimal point key during number entry.
     DecimalPoint,
-    /// EEX: start the exponent of the number being entered.
+    /// `EEX`: start the exponent of the number being entered.
     Eex,
-    /// CHS: negate the number being entered, its exponent after EEX, or X (every element of
-    /// the matrix when X holds a descriptor).
+    /// `CHS`: negate the number being entered, its exponent after EEX, or X.
+    ///
+    /// When X holds a matrix descriptor, every element of that matrix is negated in place
+    /// and the stack and LASTx do not change (Owner's Handbook p. 148).
     Chs,
     /// `←`: delete the last character entered, or clear X when nothing is being entered.
+    ///
+    /// Not programmable. Stack lift is disabled once X is cleared; while digits remain,
+    /// the flag is unchanged. In program mode it deletes the current program line.
     Backspace,
-    /// ENTER: copy X into Y, lifting the stack, and disable stack lift.
+    /// `ENTER`: copy X into Y, lifting the stack, and disable stack lift.
     Enter,
-    /// `+`, `−`, `×` or `÷` on Y and X.
+    /// `+`, `−`, `×` or `÷`: combine Y and X into X.
+    ///
+    /// The stack drops and LASTx takes the old X. A division by zero is Error 0. When X
+    /// or Y holds a matrix descriptor the operation is a matrix operation (Owner's
+    /// Handbook pp. 147 to 158): the result is stored in the result matrix, which is
+    /// redimensioned, and X takes its descriptor. It is Error 11 if the sizes do not
+    /// conform. With two matrices, it is also Error 11 if the result matrix is X or Y for
+    /// `×`, or X for `÷`. It is Error 10 if the result does not fit the register pool. It
+    /// is Error 0 for a division by a scalar zero, or by a matrix in LU form with a 0 on
+    /// its diagonal. A singular matrix is not an error: its zero pivot is replaced by a
+    /// tiny number.
     Arith(ArithOp),
     /// `x⇄y`: exchange X and Y.
     SwapXY,
@@ -262,223 +511,406 @@ pub enum Op {
     ClearX,
     /// `LSTx` (g ENTER): recall LASTx into X.
     LastX,
-    /// `STO r`: store X in a register.
+    // Storing a descriptor in a matrix element is Error 1: unverified on an original
+    // HP-15C.
+    /// `STO r`: store X in a register or a matrix element.
+    ///
+    /// [`RegArg`] says which places `r` can name and how naming one fails. A register
+    /// keeps a matrix descriptor as it is, but a matrix element holds a number only, so
+    /// storing a descriptor in one is Error 1. Error 3 if the register is not allocated.
     Sto(RegArg),
-    /// `STO + r` and the other three forms: `r = r op X`.
+    /// `STO + r` and the other three forms: store `r op X` in `r`.
+    ///
+    /// X and LASTx are unchanged. It is Error 1 if `r` or X holds a matrix descriptor,
+    /// and Error 0 for a division by zero.
     StoArith(ArithOp, RegArg),
-    /// `RCL r`: recall a register into X.
+    /// `RCL r`: recall a register or a matrix element into X.
+    ///
+    /// A register can hold a matrix descriptor, which is recalled as it is.
     Rcl(RegArg),
-    /// The "User" form of `STO A` to `STO E` and `STO (i)`: the store of [`Op::Sto`],
-    /// then the row and column numbers in R0 and R1 move to the next element of the
-    /// matrix, as USER mode does on the keyboard (Owner's Handbook pp. 144 and 176).
-    /// When they wrap back to 1 a program skips its next line. It is the instruction
-    /// keyed in while USER mode is on, and a program lists it with `u` after the line
-    /// number. It never moves R0 and R1 when the register is not a matrix element
-    /// (`(i)` with a number in I).
+    /// The "User" form of `STO A` to `STO E` and `STO (i)`: store X as [`Op::Sto`] does,
+    /// then move the row and column numbers in R0 and R1 on to the next element of the
+    /// matrix.
+    ///
+    /// USER mode on the keyboard (Owner's Handbook pp. 144 and 176) keys in this
+    /// instruction instead of the plain `STO`, and a program lists it with `u` after the
+    /// line number. The column number grows by one, the row number grows by one after the
+    /// last column and the column number goes back to 1, and after the last element both
+    /// go back to 1, which makes a running program skip its next line. R0 and R1 do not
+    /// move when the register is not a matrix element, as for `(i)` with a number in I.
     StoUser(ElementArg),
-    /// The "User" form of `RCL A` to `RCL E` and `RCL (i)`: see [`Op::StoUser`].
+    /// The "User" form of `RCL A` to `RCL E` and `RCL (i)`: recall as [`Op::Rcl`] does,
+    /// then move R0 and R1 as [`Op::StoUser`] does.
     RclUser(ElementArg),
     /// `STO g A` to `STO g E` and `STO g (i)`: store the number in Z in the element of
-    /// the matrix at row Y and column X. The stack drops twice, so X is the stored value
-    /// and Y, Z and T hold T. LASTx does not change (Owner's Handbook pp. 146 and 176).
-    /// With a number in I, `(i)` is register (i): Y and X are consumed but ignored.
+    /// the matrix at row Y and column X.
+    ///
+    /// The row and column are the absolute values of the integer parts of Y and X. The
+    /// stack drops twice, so X is the stored value and Y, Z and T hold T. LASTx does not
+    /// change (Owner's Handbook pp. 146 and 176).
+    ///
+    /// It is Error 3 if the matrix has no such element, and Error 1 if X, Y or Z holds a
+    /// matrix descriptor. With a number in I, `(i)` is register (i) as for [`Op::Sto`]: Y
+    /// and X are consumed but ignored, even if they hold descriptors, and Z may then be a
+    /// descriptor.
     StoRowCol(ElementArg),
     /// `RCL g A` to `RCL g E` and `RCL g (i)`: recall the element of the matrix at row Y
-    /// and column X. Row and column are lost and the element is lifted into X.
-    /// LASTx does not change. With a number in I, `(i)` is register (i): Y and X are
-    /// consumed but ignored.
+    /// and column X.
+    ///
+    /// The row and column are the absolute values of the integer parts of Y and X. They
+    /// are lost: X takes the element, Y takes Z, Z takes T and T keeps its value, as
+    /// after a two-number function. LASTx does not change.
+    ///
+    /// It is Error 3 if the matrix has no such element, and Error 1 if X or Y holds a
+    /// matrix descriptor. With a number in I, `(i)` is register (i) as for [`Op::Rcl`]: Y
+    /// and X are consumed but ignored.
     RclRowCol(ElementArg),
-    /// `RCL + r` and the other three forms: `X = X op r`. LASTx does not change (measured
-    /// on an original HP-15C, issue 11).
+    // LASTx does not change: measured on an original HP-15C, issue 11.
+    /// `RCL + r` and the other three forms: replace X with `X op r`.
+    ///
+    /// LASTx does not change. It is Error 1 if `r` or X holds a matrix descriptor, and
+    /// Error 0 for a division by zero.
     RclArith(ArithOp, RegArg),
-    /// A function of X alone, such as `SIN` or `LN`.
+    /// A function of X alone, such as `SIN` or `LN`: see [`MonadicFn`].
     Monadic(MonadicFn),
-    /// A function of Y and X that drops the stack, such as `yˣ`.
+    /// A function of Y and X that drops the stack, such as `yˣ`: see [`DyadicFn`].
     Dyadic(DyadicFn),
-    /// `%` (g yˣ): X becomes Y × X / 100. Y is kept and the stack does not drop.
+    /// `%` (g yˣ): replace X with Y × X / 100, keeping Y.
+    ///
+    /// The stack does not drop. LASTx takes the old X.
     Percent,
-    /// `Δ%` (g 1/x): X becomes 100 × (X − Y) / Y. Y is kept and the stack does not drop.
+    /// `Δ%` (g 1/x): replace X with 100 × (X − Y) / Y, keeping Y.
+    ///
+    /// The stack does not drop. LASTx takes the old X. It is Error 0 if Y is 0.
     DeltaPercent,
-    /// `→P` (g 1): the rectangular pair (x in X, y in Y) becomes r in X and θ in Y.
+    /// `→P` (g 1): convert the rectangular pair (x in X, y in Y) to polar, r in X and θ
+    /// in Y.
+    ///
+    /// θ is in the current angle mode, from −180° (excluded) to 180° before rounding; a
+    /// point just below the negative x axis rounds to −180°. LASTx takes the old X. In
+    /// complex mode the complex number in X is converted instead, with r in real X and θ
+    /// in imaginary X.
     ToPolar,
-    /// `→R` (f 1): the polar pair (r in X, θ in Y) becomes x in X and y in Y.
+    /// `→R` (f 1): convert the polar pair (r in X, θ in Y) to rectangular, x in X and y
+    /// in Y.
+    ///
+    /// θ is in the current angle mode. LASTx takes the old X. In complex mode the complex
+    /// number in X, with r in real X and θ in imaginary X, is converted instead.
     ToRect,
     /// `π` (g EEX): recall π into X.
     Pi,
-    /// `RAN#` (f ENTER): next pseudo-random number in [0, 1), into X.
+    /// `RAN#` (f ENTER): recall the next pseudo-random number, in [0, 1), into X.
     Random,
     /// `STO RAN#`: seed the random number generator from X.
-    StoRandom,
-    /// `RCL RAN#`: recall the generator's seed, as a fraction, into X.
-    RclRandom,
-    /// A statistics operation.
-    Stat(StatFn),
-    /// `CLEAR REG` (f CLEAR REG): zero all storage registers.
-    ClearReg,
-    /// `CLEAR PREFIX` (f CLEAR PREFIX): no effect on the stack or registers.
-    ClearPrefix,
-    /// `FIX`, `SCI` or `ENG` (f 7, f 8, f 9): set the notation. The digit count is a digit
-    /// from 0 to 9, or with `I` it comes from register I.
     ///
-    /// With `I` the count is the integer part of I limited to -6 to 9 (a count below 0
-    /// shows as 0 digits but is kept for ∫). Error 1 if I holds a matrix descriptor.
+    /// It is Error 1 if X holds a matrix descriptor.
+    StoRandom,
+    /// `RCL RAN#`: recall the seed of the generator, as a fraction, into X.
+    RclRandom,
+    /// A statistics operation such as `Σ+`: see [`StatFn`].
+    Stat(StatFn),
+    /// `CLEAR REG` (f x⇄y): set every allocated storage register, and I, to zero.
+    ClearReg,
+    /// `CLEAR PREFIX` (f ←): show all ten digits of the mantissa of X until the next key.
+    ///
+    /// It changes neither the stack nor the registers. It ends the number being entered
+    /// but leaves stack lift as it was. Not programmable.
+    ClearPrefix,
+    /// `FIX`, `SCI` or `ENG` (f 7, f 8, f 9): set the display notation and its digit
+    /// count.
+    ///
+    /// The digit count is a digit from 0 to 9, or with `I` it comes from register I: the
+    /// integer part of I, limited to −6 to 9. A count below 0 shows as 0 digits but is
+    /// kept for [`Op::Integrate`], which takes the uncertainty of the integral from it.
+    /// It is Error 1 if I holds a matrix descriptor.
     Format(FormatKind, FormatArg),
-    /// `DEG`, `RAD` or `GRAD`.
+    /// `DEG`, `RAD` or `GRD` (g 7, g 8, g 9): set the angle mode.
     SetAngle(AngleMode),
     /// `LBL` (f SST): mark a program line with a label.
+    ///
+    /// A running program does nothing at this line. A program may carry the same label
+    /// twice, and a branch goes to the first one it meets.
     Label(Label),
     /// `GTO` label, or `GTO I`: continue the program at a label.
+    ///
+    /// The search for the label starts at the line after the current one, wraps through
+    /// line 000 and ends at the current line itself. It is Error 4 if the label is not in
+    /// the program. [`Target::Indirect`] says what `I` names.
+    ///
+    /// From the keyboard in Run mode, `GTO` only moves the program position to the label,
+    /// and clears the pending subroutine returns.
     Gto(Target),
     /// `GSB` label, or `GSB I`: run the subroutine at a label and return after it.
+    ///
+    /// The label is found as for [`Op::Gto`]. A running program remembers the line after
+    /// the `GSB` as a return, and up to 7 returns can be pending: it is Error 5 if there
+    /// is no room for another. The subroutine ends at an [`Op::Rtn`], which goes back to
+    /// the remembered line.
+    ///
+    /// From the keyboard in Run mode, `GSB` clears the pending returns and starts the
+    /// program at the label, and the `RTN` that ends the subroutine stops it.
     Gsb(Target),
-    /// `SOLVE` label (f ÷, then the label; I is not accepted): find a root of f(x) = 0,
-    /// where f is the subroutine at the label, starting from the estimates in Y and X
-    /// (Owner's Handbook Section 13 and Appendix D). Programmable, two bytes.
+    // An error inside the subroutine keeps the SOLVE: measured on an original HP-15C,
+    // 2026-12-09.
+    /// `SOLVE` label (f ÷, then the label): find a root of f(x) = 0, where f is the
+    /// subroutine at the label.
     ///
-    /// Before each run of the subroutine, x fills X, Y, Z and T of the real stack and
-    /// the subroutine returns f(x) in X (the real part in complex mode, and a descriptor
-    /// is Error 1). When the search ends, X is the root (or with no root the estimate
-    /// with the smallest |f|), Y the previous estimate, Z f(X) and T what the last run
-    /// left in Y; LASTx is whatever the subroutine left, and stack lift is enabled. A
-    /// root continues the program at the next line. From the keyboard the program stops
-    /// and X shows; with no root a keyboard SOLVE shows Error 8, and a program line skips
-    /// the next line with no error (p. 192).
+    /// The search starts from the estimates in Y and X. The label cannot be `I`. The
+    /// instruction is programmable and takes two bytes (Owner's Handbook Section 13 and
+    /// Appendix D).
+    ///
+    /// Before each run of the subroutine, x fills X, Y, Z and T of the real stack, and
+    /// the subroutine returns f(x) in X. In complex mode f(x) is the real part of X. A
+    /// matrix descriptor in X when the subroutine returns is Error 1.
+    ///
+    /// When the search ends:
+    ///
+    /// - X is the root, or with no root the estimate with the smallest |f|.
+    /// - Y is the previous estimate, Z is f(X), and T is what the last run left in Y.
+    /// - LASTx is whatever the subroutine left, and stack lift is enabled.
+    ///
+    /// A root continues the program at the next line. From the keyboard the program stops
+    /// and X shows. With no root, a keyboard SOLVE shows Error 8 with the stack as above,
+    /// and a program line skips the next line with no error (p. 192).
     ///
     /// A program line uses one pending return and each run of the subroutine another; a
-    /// keyboard SOLVE uses none of its own. It holds 5 free registers of the pool while it
-    /// works. Errors, in this order: 7 for a SOLVE program line inside a SOLVE, 4 for a
-    /// missing label, 5 for no room on the return stack (program line only), 10 for no
-    /// room in the pool, 1 for a descriptor in X or Y. A keyboard SOLVE first clears the
-    /// return stack and drops a SOLVE halted earlier, as a keyboard GSB clears the
-    /// returns. An error inside the subroutine stops the program on the failing line and
-    /// keeps the SOLVE, so R/S runs that line again and the SOLVE goes on (measured on an
-    /// original HP-15C, 2026-12-09). Only Error 1, a descriptor in X at the subroutine's
-    /// RTN, drops it.
+    /// keyboard SOLVE uses none of its own. While it works, the SOLVE holds 5 free
+    /// registers of the pool.
+    ///
+    /// Before it starts, the SOLVE checks the following, in this order. If a check fails,
+    /// nothing changes.
+    ///
+    /// - Error 7 for a SOLVE program line inside a SOLVE.
+    /// - Error 4 for a missing label.
+    /// - Error 5 for no room on the return stack (program line only).
+    /// - Error 10 for no room in the pool.
+    /// - Error 1 for a matrix descriptor in X or Y.
+    ///
+    /// A keyboard SOLVE that passes these checks clears the return stack and drops any
+    /// SOLVE or ∫ halted earlier, as a keyboard `GSB` clears the returns.
+    ///
+    /// An error inside the subroutine stops the program on the failing line and keeps the
+    /// SOLVE, so `R/S` runs that line again and the SOLVE goes on. Only Error 1, a matrix
+    /// descriptor in X at the subroutine's `RTN`, drops it.
     Solve(Label),
-    /// `∫` label (f ×, then the label; I is not accepted): integrate the function that
-    /// the subroutine at the label computes, from the limit in Y to the limit in X
-    /// (Owner's Handbook Section 14 and Appendix E). Programmable, two bytes. A negative
-    /// integral comes from a lower limit in X.
+    // An error inside the subroutine keeps the ∫: *unverified* on an original HP-15C,
+    // measured only for SOLVE.
+    /// `∫` label (f ×, then the label): integrate the function that the subroutine at the
+    /// label computes, from the limit in Y to the limit in X.
     ///
-    /// Before each run of the subroutine, x fills X, Y, Z and T of the real stack and
-    /// the subroutine returns f(x) in X, as for [`Op::Solve`]. When the integration
-    /// ends, X is the integral, Y its uncertainty, Z the limit that was in X and T the
-    /// limit that was in Y. LASTx holds the latest approximation while the integration
-    /// runs and the integral at the end, and stack lift is enabled. The uncertainty
-    /// comes from the display format: FIX n gives each function value an absolute
-    /// uncertainty of 0.5×10⁻ⁿ, SCI n and ENG n a relative one (`FIX I` and the like with
-    /// a negative I count down to n = −6). A program line continues at the next line; from
-    /// the keyboard the program stops and X shows.
+    /// The label cannot be `I`. The instruction is programmable and takes two bytes
+    /// (Owner's Handbook Section 14 and Appendix E). Exchanging the limits changes the
+    /// sign of the integral.
+    ///
+    /// Before each run of the subroutine, x fills X, Y, Z and T of the real stack, and
+    /// the subroutine returns f(x) in X, as for [`Op::Solve`].
+    ///
+    /// When the integration ends:
+    ///
+    /// - X is the integral and Y its uncertainty.
+    /// - Z is the limit that was in X and T is the limit that was in Y.
+    /// - LASTx holds the latest approximation while the integration runs and the integral
+    ///   at the end.
+    /// - Stack lift is enabled.
+    ///
+    /// The uncertainty comes from the display format. `FIX n` gives each function value
+    /// an absolute uncertainty of half a unit in the last decimal that `FIX n` shows of
+    /// it, which is 0.5×10⁻ⁿ unless the number is too large for n decimals. `SCI n` and
+    /// `ENG n` give a relative one. `FIX I` and the like with a negative I count down to
+    /// n = −6.
+    ///
+    /// A program line continues at the next line; from the keyboard the program stops and
+    /// X shows.
     ///
     /// A program line uses one pending return and each run of the subroutine another; a
-    /// keyboard ∫ uses none of its own. It holds 23 free registers of the pool while it
-    /// works. Errors, in this order: 7 for a ∫ program line inside a ∫, 4 for a missing
-    /// label, 5 for no room on the return stack (program line only), 10 for no room in
-    /// the pool, 1 for a descriptor in X or Y. A keyboard ∫ first clears the return stack
-    /// and drops a SOLVE or ∫ halted earlier. An error inside the subroutine stops the
-    /// program on the failing line and keeps the ∫, so R/S runs that line again and the ∫
-    /// goes on (*unverified*; measured only for SOLVE). Only Error 1, a descriptor in X at
-    /// the subroutine's RTN, drops it. A SOLVE can run inside the subroutine of a ∫ and a ∫
-    /// inside the subroutine of a SOLVE (Owner's Handbook pp. 193 and 203).
+    /// keyboard ∫ uses none of its own. While it works, the ∫ holds 23 free registers of
+    /// the pool.
+    ///
+    /// Before it starts, the ∫ checks the following, in this order. If a check fails,
+    /// nothing changes.
+    ///
+    /// - Error 7 for a ∫ program line inside a ∫.
+    /// - Error 4 for a missing label.
+    /// - Error 5 for no room on the return stack (program line only).
+    /// - Error 10 for no room in the pool.
+    /// - Error 1 for a matrix descriptor in X or Y.
+    ///
+    /// A keyboard ∫ that passes these checks clears the return stack and drops any SOLVE
+    /// or ∫ halted earlier.
+    ///
+    /// An error inside the subroutine stops the program on the failing line and keeps the
+    /// ∫, so `R/S` runs that line again and the ∫ goes on. Only Error 1, a matrix
+    /// descriptor in X at the subroutine's `RTN`, drops it. A SOLVE can run inside the
+    /// subroutine of a ∫ and a ∫ inside the subroutine of a SOLVE (Owner's Handbook pp.
+    /// 193 and 203).
     Integrate(Label),
     /// `RTN` (g GSB): end the program, or return from a subroutine.
+    ///
+    /// A running program also acts as `RTN` after its last line. From the keyboard in Run
+    /// mode, it moves to line 000 and clears the pending returns.
     Rtn,
     /// `R/S`: start or stop the program.
     RunStop,
     /// `PSE` (f R/S): pause about one second to show X.
     Pause,
-    /// A conditional test (`x≤y`, `x=0` or `TEST n`): run the next program line only if it holds.
+    /// A conditional test (`x≤y`, `x=0` or `TEST n`): a running program runs the next
+    /// line only if it holds, and skips it otherwise.
+    ///
+    /// See [`Test`].
     Test(Test),
     /// `SF n` (g 4): set a flag.
+    ///
+    /// Setting flag 8 turns complex mode on, which is Error 10 if the pool has no room
+    /// for the imaginary stack. [`FlagArg`] says what `I` names.
     SetFlag(FlagArg),
     /// `CF n` (g 5): clear a flag.
+    ///
+    /// Clearing flag 8 turns complex mode off and discards the imaginary stack.
     ClearFlag(FlagArg),
-    /// `F? n` (g 6): run the next program line only if the flag is set.
+    /// `F? n` (g 6): a running program runs the next line only if the flag is set, and
+    /// skips it otherwise.
     TestFlag(FlagArg),
-    /// `x⇄ r` (f 4): exchange X with a register.
+    /// `x⇄ r` (f 4): exchange X with a register or a matrix element.
     Exchange(RegArg),
-    /// `DSE r` (f 5): decrement the loop counter in a register and skip the next line when it is at or below its limit.
+    /// `DSE r` (f 5): decrement the loop counter in a register and skip the next line
+    /// when it is at or below its limit.
+    ///
+    /// The register holds a control number `±nnnnn.xxxyy`: the counter `nnnnn`, the limit
+    /// `xxx` and the step `yy`, where a step of 0 means 1. The counter moves down by the
+    /// step and the register keeps the digits after the point, with the sign of the new
+    /// counter. It is Error 1 if the register holds a matrix descriptor, and Error 3 if
+    /// it is not allocated.
     Dse(RegArg),
-    /// `ISG r` (f 6): increment the loop counter in a register and skip the next line when it is above its limit.
+    /// `ISG r` (f 6): increment the loop counter in a register and skip the next line
+    /// when it is above its limit.
+    ///
+    /// The control number is as for [`Op::Dse`], and the counter moves up by the step.
     Isg(RegArg),
     /// `DIM` (f SIN) with `(i)` (COS), `I` (TAN) or a matrix letter: set the highest data
-    /// register, or dimension a matrix. See [`DimArg`] for each form.
+    /// register, or dimension a matrix.
+    ///
+    /// See [`DimArg`] for each form.
     Dim(DimArg),
     /// `RCL DIM` (RCL SIN) with `(i)` (COS), `I` (TAN) or a matrix letter: recall the
-    /// highest data register number, or the dimensions of a matrix. See [`DimArg`] for
-    /// each form.
+    /// highest data register number, or the dimensions of a matrix.
+    ///
+    /// See [`DimArg`] for each form.
     RclDim(DimArg),
     /// `RCL MATRIX A` to `RCL MATRIX E`: recall the matrix descriptor into X.
     RclMatrix(MatrixName),
-    /// `STO MATRIX A` to `STO MATRIX E`: copy the matrix whose descriptor is in X into the
-    /// matrix, redimensioning it, or store the number in X in every element.
+    /// `STO MATRIX A` to `STO MATRIX E`: store X in a matrix.
+    ///
+    /// A descriptor in X copies that matrix into this one, redimensioning it, which is
+    /// Error 10 if the copy does not fit the pool. A number in X is stored in every
+    /// element.
     StoMatrix(MatrixName),
     /// `RESULT A` to `RESULT E` (f EEX, then the letter): designate the result matrix.
+    ///
+    /// The matrix operations store their results in the result matrix.
     SetResult(MatrixName),
     /// `STO RESULT`: designate the matrix whose descriptor is in X as the result matrix.
+    ///
     /// A number in X is Error 11 (Owner's Handbook p. 208).
     StoResult,
     /// `RCL RESULT`: recall the descriptor of the result matrix into X.
     RclResult,
-    /// `MATRIX n` (f CHS, then a digit).
+    /// `MATRIX n` (f CHS, then a digit): run a matrix function, see [`MatrixFn`].
     Matrix(MatrixFn),
-    /// `GTO CHS nnn`: move the program pointer to line `nnn` (000 to 999) and clear the
-    /// pending subroutine returns. Not programmable.
+    /// `GTO CHS nnn`: move the program position to line `nnn` (000 to 999) and clear the
+    /// pending subroutine returns.
+    ///
+    /// Not programmable. It is Error 4 if the program has no such line.
     GotoLine(u16),
     /// `P/R` (g R/S): switch between run and program mode. Not programmable.
     ProgramMode,
-    /// `SST`: in program mode, step forward one program line (wrapping to line 000 after the
-    /// last). In Run mode, execute the line at the program position, branching as a running
-    /// program would, and stop. Not programmable.
+    /// `SST`: in program mode, step forward one program line, wrapping to line 000 after
+    /// the last.
+    ///
+    /// In Run mode, it executes the line at the program position, branching as a running
+    /// program would, and stops. Not programmable.
     SingleStep,
-    /// `BST` (g SST): step back one program line. Not programmable.
+    /// `BST` (g SST): step back one program line, wrapping from line 000 to the last
+    /// line. Not programmable.
     BackStep,
     /// `MEM` (g RCL): show the memory status. Not programmable.
     MemoryStatus,
-    /// `CLEAR PRGM` (f R↓): in program mode, delete every program line; in run mode, move
-    /// to line 000 and keep the program. Both clear the pending subroutine returns. Not
-    /// programmable.
+    /// `CLEAR PRGM` (f R↓): in program mode, delete every program line.
+    ///
+    /// In run mode, it moves to line 000 and keeps the program. Both clear the pending
+    /// subroutine returns. Not programmable.
     ClearProgram,
     /// `USER` (f RCL): toggle USER mode. Not programmable.
     UserMode,
     /// `I` (f TAN): turn complex mode on, then build the complex number (real Y, real X)
-    /// in X. Imaginary X takes the old real X and real X takes the old real Y. Both
-    /// stacks drop.
+    /// in X.
+    ///
+    /// Imaginary X takes the old real X and real X takes the old real Y. Both stacks
+    /// drop, and LASTx does not change. It is Error 1 if X or Y holds a matrix
+    /// descriptor, and Error 10 if the pool has no room for the imaginary stack.
     MakeComplex,
     /// `Re⇄Im` (f −): turn complex mode on, then exchange real X and imaginary X.
+    ///
+    /// It is Error 1 if X holds a matrix descriptor, and Error 10 if the pool has no room
+    /// for the imaginary stack.
     SwapReIm,
-    /// `(i)` (f COS): show imaginary X until the next key. Not programmable; Error 3
-    /// outside complex mode.
+    /// `(i)` (f COS): show imaginary X until the next key.
+    ///
+    /// Not programmable. It is Error 3 outside complex mode.
     ShowImaginary,
 }
 
 /// How an instruction changes the stack-lift flag once it has executed.
 ///
-/// The classification follows Appendix B of the HP-15C Owner's Handbook.
+/// Stack lift decides what the next number keyed in or recalled does: lift the stack over
+/// X, or overwrite X. [`Op::lift_effect`] gives the effect of each instruction. The
+/// classification follows Appendix B of the HP-15C Owner's Handbook.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{LiftEffect, Op};
+///
+/// // After ENTER the next number overwrites X, so `3 ENTER 4` keeps 3 in Y.
+/// assert_eq!(Op::Enter.lift_effect(), LiftEffect::Disable);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum LiftEffect {
-    /// The next number keyed in or recalled is lifted over X.
+    /// The instruction enables stack lift: the next number keyed in or recalled is lifted
+    /// over X.
     Enable,
-    /// The next number keyed in or recalled overwrites X.
+    /// The instruction disables stack lift: the next number keyed in or recalled
+    /// overwrites X.
     Disable,
-    /// The flag keeps the value it had before the instruction.
+    /// The instruction leaves the flag as it was before it.
     Neutral,
 }
 
 impl Op {
-    /// The effect of this instruction on stack lift, per Appendix B of the HP-15C Owner's
-    /// Handbook.
+    /// Returns how this instruction changes the stack-lift flag, per Appendix B of the
+    /// HP-15C Owner's Handbook.
     ///
-    /// ENTER, CLx, Σ+, Σ− and `←` disable lift. The display-format and angle settings,
-    /// BST, SST, MEM, `(i)`, USER, CLEAR PREFIX, CLEAR REG, CLEAR Σ, PSE, R/S, P/R and
-    /// GTO CHS nnn leave it as it was. Every other instruction enables it, including DIM,
-    /// MATRIX 0 and 1, RESULT and the STO and RCL forms of MATRIX, DIM and RESULT: a
-    /// recalled descriptor lifts the stack like a recalled number (p. 175).
+    /// `ENTER`, `CLx`, `Σ+`, `Σ−` and `←` disable lift. The display-format and angle
+    /// settings, `BST`, `SST`, `MEM`, `(i)`, `USER`, `CLEAR PREFIX`, `CLEAR REG`,
+    /// `CLEAR Σ`, `PSE`, `R/S`, `P/R` and `GTO CHS nnn` leave it as it was. Every other
+    /// instruction enables it, including `DIM`, `MATRIX 0` and `1`, `RESULT` and the
+    /// `STO` and `RCL` forms of `MATRIX`, `DIM` and `RESULT`: a recalled descriptor lifts
+    /// the stack like a recalled number (p. 175).
     ///
     /// While a number is being keyed in, the digit-entry keys leave the flag unchanged
     /// whatever this returns (Appendix B, footnote); [`Calculator`](crate::Calculator)
     /// applies that rule.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{ArithOp, LiftEffect, Op};
+    ///
+    /// assert_eq!(Op::Arith(ArithOp::Add).lift_effect(), LiftEffect::Enable);
+    /// assert_eq!(Op::Enter.lift_effect(), LiftEffect::Disable);
+    /// // R/S does not change the flag.
+    /// assert_eq!(Op::RunStop.lift_effect(), LiftEffect::Neutral);
+    /// ```
     pub fn lift_effect(self) -> LiftEffect {
         match self {
             Op::Enter | Op::ClearX | Op::Backspace => LiftEffect::Disable,
@@ -558,11 +990,21 @@ impl Op {
         }
     }
 
-    /// Whether executing this op ends the number being keyed in.
+    // CLEAR PREFIX ends the number but leaves stack lift as it was: measured on an
+    // original HP-15C, 2026-12-09, where `1 2 f CLEAR PREFIX 3 +` gives 15.
+    /// Returns `true` if executing this op ends the number being keyed in.
     ///
-    /// Only the keys that edit the number (digits, `.`, EEX, CHS, `←`) leave it open.
-    /// CLEAR PREFIX ends it, though it leaves stack lift as it was (measured on an
-    /// original HP-15C, 2026-12-09: `1 2 f CLEAR PREFIX 3 +` gives 15).
+    /// Only the keys that edit the number (digits, `.`, `EEX`, `CHS`, `←`) leave it open.
+    /// `CLEAR PREFIX` ends it, though it leaves stack lift as it was.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Digit, Op};
+    ///
+    /// assert!(!Op::Digit(Digit::D5).terminates_entry());
+    /// assert!(Op::Enter.terminates_entry());
+    /// ```
     pub fn terminates_entry(self) -> bool {
         !matches!(
             self,
@@ -572,34 +1014,76 @@ impl Op {
 }
 
 /// A register operand of `STO`, `RCL`, `x⇄`, `DSE` and `ISG`.
+///
+/// It names a storage register directly, through register I, or as an element of a
+/// matrix. A register that is not allocated is Error 3 when it is read or written:
+/// `DIM (i)` sets how many there are.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{Digit, MatrixName, Op, Reg, RegArg};
+///
+/// // STO 3, STO .3 and STO A name three different places.
+/// let r3 = Op::Sto(RegArg::Direct(Reg::numbered(Digit::D3)));
+/// let r_dot3 = Op::Sto(RegArg::Direct(Reg::dotted(Digit::D3)));
+/// let a = Op::Sto(RegArg::Matrix(MatrixName::A));
+/// assert_eq!(r3.to_string(), "STO 3");
+/// assert_eq!(r_dot3.to_string(), "STO .3");
+/// assert_eq!(a.to_string(), "STO A");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum RegArg {
     /// A named register: R0 to R9, R.0 to R.9, or I.
     Direct(Reg),
-    /// `(i)` (the COS key): the data register whose number is the absolute value of the
-    /// integer part of I (0 to 9 are R0 to R9, 10 to 19 are R.0 to R.9, 20 to 65 are
-    /// R20 to R65). R20 to R65 can be reached only this way. When I holds a matrix
-    /// descriptor it is the element of that matrix at row R0 and column R1 instead.
+    /// `(i)` (the COS key): the register that I points to, or a matrix element.
+    ///
+    /// With a number in I, the register is the data register whose number is the absolute
+    /// value of the integer part of I: 0 to 9 are R0 to R9, 10 to 19 are R.0 to R.9, and
+    /// 20 to 65 are R20 to R65. R20 to R65 can be reached only this way. It is Error 3 if
+    /// that number is above 65.
+    ///
+    /// When I holds a matrix descriptor, it is the element of that matrix at row R0 and
+    /// column R1 instead. It is Error 3 if the matrix has no such element, and Error 1 if
+    /// R0 or R1 holds a descriptor.
     Indirect,
     /// A matrix letter A to E: the element of that matrix at row R0 and column R1, used
     /// like a storage register (Owner's Handbook p. 173).
+    ///
+    /// It is Error 3 if the matrix has no such element, and Error 1 if R0 or R1 holds a
+    /// descriptor.
     Matrix(MatrixName),
 }
 
-/// The matrix operand of the instructions that take a matrix element by row and column:
-/// [`Op::StoUser`], [`Op::RclUser`], [`Op::StoRowCol`] and [`Op::RclRowCol`].
+/// The matrix operand of the instructions that take a matrix element by row and column.
+///
+/// These are [`Op::StoUser`], [`Op::RclUser`], [`Op::StoRowCol`] and [`Op::RclRowCol`].
+/// It converts to the equivalent [`RegArg`] with `From`.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{ElementArg, MatrixName, RegArg};
+///
+/// let arg = ElementArg::Matrix(MatrixName::B);
+/// assert_eq!(RegArg::from(arg), RegArg::Matrix(MatrixName::B));
+/// assert_eq!(RegArg::from(ElementArg::Indirect), RegArg::Indirect);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ElementArg {
     /// A matrix letter A to E.
     Matrix(MatrixName),
-    /// `(i)` (the COS key): the matrix whose descriptor is in I. With a number in I, the
-    /// data register that number names, as for [`RegArg::Indirect`].
+    /// `(i)` (the COS key): the matrix whose descriptor is in I.
+    ///
+    /// With a number in I, it is the data register that number names, as for
+    /// [`RegArg::Indirect`].
     Indirect,
 }
 
 impl From<ElementArg> for RegArg {
+    /// Converts an element operand to the register operand that names the same place.
     fn from(arg: ElementArg) -> RegArg {
         match arg {
             ElementArg::Matrix(name) => RegArg::Matrix(name),
@@ -608,10 +1092,24 @@ impl From<ElementArg> for RegArg {
     }
 }
 
-/// One of the 25 program labels.
+/// One of the 25 program labels: 0 to 9, .0 to .9 and A to E.
 ///
 /// A label is stored as its index, which is also the value I holds for `GTO I`: 0 to 9
-/// are labels 0 to 9, 10 to 19 are labels .0 to .9, and 20 to 24 are labels A to E.
+/// are labels 0 to 9, 10 to 19 are labels .0 to .9, and 20 to 24 are labels A to E. Build
+/// one with [`Label::numbered`], [`Label::dotted`], one of the constants [`Label::A`] to
+/// [`Label::E`], or [`Label::from_index`]. With the `serde` feature a label is its index,
+/// and deserializing fails above 24.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{Digit, Label};
+///
+/// assert_eq!(Label::numbered(Digit::D3).index(), 3);
+/// assert_eq!(Label::dotted(Digit::D3).index(), 13);
+/// assert_eq!(Label::A.index(), 20);
+/// assert_eq!(Label::dotted(Digit::D3).to_string(), ".3");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "u8"))]
@@ -623,53 +1121,114 @@ const LABEL_COUNT: u8 = 25;
 impl TryFrom<u8> for Label {
     type Error = OutOfRange;
 
-    /// The label with index `v` (see the type docs), or [`OutOfRange`] above 24.
-    /// [`Label::from_index`] gives an `Option` instead.
+    /// Converts a label index to the label, as [`Label::from_index`] does.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OutOfRange`] if `v` is above 24.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::Label;
+    ///
+    /// assert_eq!(Label::try_from(24), Ok(Label::E));
+    /// let too_big = Label::try_from(25);
+    /// assert_eq!(too_big.unwrap_err().to_string(), "invalid label index 25");
+    /// ```
     fn try_from(v: u8) -> Result<Label, OutOfRange> {
         Label::from_index(v).ok_or(OutOfRange::new("label index", v))
     }
 }
 
 impl Label {
-    /// Label A.
+    /// Label A, which the √x key types.
     pub const A: Label = Label(20);
-    /// Label B.
+    /// Label B, which the eˣ key types.
     pub const B: Label = Label(21);
-    /// Label C.
+    /// Label C, which the 10ˣ key types.
     pub const C: Label = Label(22);
-    /// Label D.
+    /// Label D, which the yˣ key types.
     pub const D: Label = Label(23);
-    /// Label E.
+    /// Label E, which the 1/x key types.
     pub const E: Label = Label(24);
 
-    /// Label `n`.
+    /// Returns label `n`, from 0 to 9.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Digit, Label};
+    ///
+    /// assert_eq!(Label::numbered(Digit::D7).to_string(), "7");
+    /// ```
     pub const fn numbered(n: Digit) -> Label {
         Label(n.get())
     }
 
-    /// Label `.n`.
+    /// Returns label `.n`, from .0 to .9.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Digit, Label};
+    ///
+    /// assert_eq!(Label::dotted(Digit::D7).to_string(), ".7");
+    /// ```
     pub const fn dotted(n: Digit) -> Label {
         Label(n.get() + 10)
     }
 
-    /// The label with this index (see the type docs). Returns `None` above 24.
+    /// Returns the label with index `n`, or `None` if `n` is above 24.
+    ///
+    /// The index is the one [`Label::index`] returns, and the one in register I for
+    /// `GTO I`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::Label;
+    ///
+    /// assert_eq!(Label::from_index(20), Some(Label::A));
+    /// assert_eq!(Label::from_index(25), None);
+    /// ```
     pub fn from_index(n: u8) -> Option<Label> {
         (n < LABEL_COUNT).then_some(Label(n))
     }
 
-    /// The index of the label: 0 to 24.
+    /// Returns the index of the label, from 0 to 24.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::Label;
+    ///
+    /// assert_eq!(Label::E.index(), 24);
+    /// ```
     pub fn index(self) -> u8 {
         self.0
     }
 
-    /// Whether this is one of the labels .0 to .9.
+    /// Returns `true` if this is one of the labels .0 to .9.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Digit, Label};
+    ///
+    /// assert!(Label::dotted(Digit::D0).is_dotted());
+    /// assert!(!Label::numbered(Digit::D0).is_dotted());
+    /// ```
     pub fn is_dotted(self) -> bool {
         (10..20).contains(&self.0)
     }
 }
 
 impl From<MatrixName> for Label {
-    /// The label with the same letter: A for matrix A, up to E for matrix E.
+    /// Converts a matrix name to the label with the same letter: A for matrix A, up to E
+    /// for matrix E.
+    ///
+    /// # Examples
     ///
     /// ```
     /// use hp15c_core::{Label, MatrixName};
@@ -684,53 +1243,98 @@ impl From<MatrixName> for Label {
     }
 }
 
-/// The operand of `GTO` and `GSB`.
+/// The place that `GTO` and `GSB` go to: a label, or the one that register I names.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{Label, Op, Target};
+///
+/// let gto_a = Op::Gto(Target::Label(Label::A));
+/// assert_eq!(gto_a.to_string(), "GTO A");
+/// assert_eq!(Op::Gsb(Target::Indirect).to_string(), "GSB I");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Target {
     /// A named label.
     Label(Label),
-    /// `I` (the TAN key): the label whose index is in register I.
+    /// `I` (the TAN key): the label or line that register I names.
+    ///
+    /// If I holds a matrix descriptor, the target is the label with the matrix's letter,
+    /// A to E, and nothing else about the matrix counts (Owner's Handbook p. 174).
+    ///
+    /// If I holds a number, the target depends on its sign. A number that is not negative
+    /// gives the label whose index is the integer part of I (see [`Label`]), and it is
+    /// Error 4 above 24. A negative number gives a line instead: the program position
+    /// goes to the line numbered by the integer part of |I|, which is Error 4 if the
+    /// program has fewer lines than that.
+    ///
+    /// It is also Error 4 if the label is not in the program.
     Indirect,
 }
 
 /// The flag operand of `SF`, `CF` and `F?`.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{Digit, FlagArg, Op};
+///
+/// assert_eq!(Op::SetFlag(FlagArg::Number(Digit::D3)).to_string(), "SF 3");
+/// assert_eq!(Op::TestFlag(FlagArg::Indirect).to_string(), "F? I");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum FlagArg {
     /// Flag 0 to 9.
     Number(Digit),
     /// `I` (the TAN key): the flag whose number is in register I.
+    ///
+    /// The number is the integer part of |I|. It is Error 6 if it is above 9, and Error 1
+    /// if I holds a matrix descriptor.
     Indirect,
 }
 
-/// The 12 conditional tests. A program runs the line after a test only if it holds.
+/// The 12 conditional tests: each compares X with 0 or with Y.
+///
+/// A program runs the line after a test only if it holds. Use [`Test::holds`] to evaluate
+/// one on two numbers.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{Op, Test};
+///
+/// assert_eq!(Op::Test(Test::XLeY).to_string(), "x≤y");
+/// assert_eq!(Op::Test(Test::XGtZero).to_string(), "TEST 1");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Test {
-    /// `x≤y` (g ÷)
+    /// `x≤y` (g ÷): X is less than or equal to Y.
     XLeY,
-    /// `x=0` (g ×)
+    /// `x=0` (g ×): X is zero.
     XEqZero,
-    /// `x≠0` (TEST 0)
+    /// `x≠0` (TEST 0): X is not zero.
     XNeZero,
-    /// `x>0` (TEST 1)
+    /// `x>0` (TEST 1): X is greater than zero.
     XGtZero,
-    /// `x<0` (TEST 2)
+    /// `x<0` (TEST 2): X is less than zero.
     XLtZero,
-    /// `x≥0` (TEST 3)
+    /// `x≥0` (TEST 3): X is greater than or equal to zero.
     XGeZero,
-    /// `x≤0` (TEST 4)
+    /// `x≤0` (TEST 4): X is less than or equal to zero.
     XLeZero,
-    /// `x=y` (TEST 5)
+    /// `x=y` (TEST 5): X equals Y.
     XEqY,
-    /// `x≠y` (TEST 6)
+    /// `x≠y` (TEST 6): X does not equal Y.
     XNeY,
-    /// `x>y` (TEST 7)
+    /// `x>y` (TEST 7): X is greater than Y.
     XGtY,
-    /// `x<y` (TEST 8)
+    /// `x<y` (TEST 8): X is less than Y.
     XLtY,
-    /// `x≥y` (TEST 9)
+    /// `x≥y` (TEST 9): X is greater than or equal to Y.
     XGeY,
 }
 
@@ -749,7 +1353,7 @@ impl Test {
         (Test::XGeY, Digit::D9),
     ];
 
-    /// The test selected by the digit after `g TEST`.
+    /// Returns the test selected by the digit after `g TEST`.
     pub(crate) fn from_digit(d: Digit) -> Test {
         Test::DIGITS
             .iter()
@@ -757,16 +1361,33 @@ impl Test {
             .or_invariant(Test::XGeY)
     }
 
-    /// The digit after `g TEST` that selects the test, or `None` for `x≤y` and `x=0`.
+    /// Returns the digit after `g TEST` that selects the test, or `None` for `x≤y` and
+    /// `x=0`.
     pub(crate) fn digit(self) -> Option<Digit> {
         Test::DIGITS
             .iter()
             .find_map(|&(t, digit)| (t == self).then_some(digit))
     }
 
-    /// Whether the test holds for the values in X and Y.
+    /// Returns `true` if the test holds for the numbers `x` and `y`, which stand for X
+    /// and Y.
     ///
-    /// Values compare by numeric value, so +0 and −0 are equal.
+    /// The tests against zero ignore `y`. This compares two real numbers; the calculator
+    /// also applies the rules for complex numbers (Owner's Handbook p. 132) and for
+    /// matrix descriptors (p. 174).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Real, Test};
+    ///
+    /// let two = Real::from(2_u8);
+    /// let three = Real::from(3_u8);
+    /// assert!(Test::XLtY.holds(two, three));
+    /// assert!(!Test::XGeY.holds(two, three));
+    /// // The tests against zero ignore `y`.
+    /// assert!(Test::XEqZero.holds(Real::ZERO, three));
+    /// ```
     pub fn holds(self, x: Real, y: Real) -> bool {
         let vs_zero = x.cmp(&Real::ZERO);
         let vs_y = x.cmp(&y);
@@ -788,14 +1409,24 @@ impl Test {
 }
 
 /// The notation set by `FIX`, `SCI` and `ENG`.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{Digit, FormatArg, FormatKind, Op};
+///
+/// let sci_4 = Op::Format(FormatKind::Sci, FormatArg::Number(Digit::D4));
+/// assert_eq!(sci_4.to_string(), "SCI 4");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum FormatKind {
-    /// `FIX` (f 7)
+    /// `FIX` (f 7): fixed-point notation, with a fixed number of digits after the decimal
+    /// point.
     Fix,
-    /// `SCI` (f 8)
+    /// `SCI` (f 8): scientific notation, a mantissa and a power of ten.
     Sci,
-    /// `ENG` (f 9)
+    /// `ENG` (f 9): engineering notation, with an exponent that is a multiple of three.
     Eng,
 }
 
@@ -807,14 +1438,15 @@ impl FormatKind {
         (FormatKind::Eng, Key::D9),
     ];
 
-    /// The notation a digit key selects after `f`, or `None` for any other key.
+    /// Returns the notation that a digit key selects after `f`, or `None` for any other
+    /// key.
     pub(crate) fn from_key(key: Key) -> Option<FormatKind> {
         FormatKind::KEYS
             .iter()
             .find_map(|&(kind, k)| (k == key).then_some(kind))
     }
 
-    /// The digit key that selects the notation after `f`: 7, 8 or 9.
+    /// Returns the digit key that selects the notation after `f`: 7, 8 or 9.
     pub(crate) fn key(self) -> Key {
         FormatKind::KEYS
             .iter()
@@ -824,42 +1456,83 @@ impl FormatKind {
 }
 
 /// The digit-count operand of `FIX`, `SCI` and `ENG`.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{Digit, FormatArg, FormatKind, Op};
+///
+/// let fix_i = Op::Format(FormatKind::Fix, FormatArg::Indirect);
+/// assert_eq!(fix_i.to_string(), "FIX I");
+/// assert_eq!(FormatArg::Number(Digit::D2).to_string(), "2");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum FormatArg {
     /// A digit count from 0 to 9.
     Number(Digit),
     /// `I` (the TAN key): the digit count is taken from register I.
+    ///
+    /// See [`Op::Format`] for how the count is read from I.
     Indirect,
 }
 
 /// The operand of `DIM` and `RCL DIM`: the data registers or a matrix.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{Calculator, MatrixName, StackRegister, Value};
+///
+/// let mut calc = Calculator::new();
+/// // 3 ENTER 4 f DIM A: matrix A is 3 × 4 (rows from Y, columns from X).
+/// calc.press_keys("3 ENTER 4 f SIN sqrt")?;
+/// let a = calc.matrix(MatrixName::A);
+/// assert_eq!((a.rows(), a.cols()), (3, 4));
+/// // RCL DIM A recalls the rows into Y and the columns into X.
+/// calc.press_keys("RCL SIN sqrt")?;
+/// assert_eq!(calc.stack(StackRegister::X), Value::Number(4_u8.into()));
+/// assert_eq!(calc.stack(StackRegister::Y), Value::Number(3_u8.into()));
+/// # Ok::<(), hp15c_core::ParseKeyError>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum DimArg {
     /// `(i)` (the COS key): the highest data register.
     ///
-    /// `DIM (i)` sets the highest data register to the integer part of X. A value below
-    /// 1 gives R1; a value above 65 is Error 10. `RCL DIM (i)` recalls the highest data
-    /// register number, `dd`, into X.
+    /// `DIM (i)` sets the highest data register to the integer part of X. A value below 1
+    /// gives R1, and a value above 65 is Error 10, as is a value for which the pool has
+    /// no room. It is Error 1 if X holds a matrix descriptor. The stack is unchanged.
+    /// `RCL DIM (i)` recalls the highest data register number, `dd`, into X.
     Registers,
     /// `I` (the TAN key): the matrix whose descriptor is in register I.
     ///
-    /// Works like `DIM A` to `DIM E` and `RCL DIM A` to `RCL DIM E` on that matrix. Error
-    /// 11 if I holds a number (Owner's Handbook pp. 174 and 208).
+    /// Works like `DIM A` to `DIM E` and `RCL DIM A` to `RCL DIM E` on that matrix. It is
+    /// Error 11 if I holds a number (Owner's Handbook pp. 174 and 208).
     Indirect,
     /// Matrix `A` to `E`.
     ///
     /// `DIM` dimensions the matrix to |int Y| rows and |int X| columns. Either count 0
-    /// gives 0 × 0. Error 10 if the pool has no room for the elements. The stack is
-    /// unchanged. `RCL DIM` recalls the rows of the matrix into Y and its columns into X.
+    /// gives 0 × 0. It is Error 10 if the pool has no room for the elements, and Error 1
+    /// if X or Y holds a matrix descriptor. The stack is unchanged. `RCL DIM` recalls the
+    /// rows of the matrix into Y and its columns into X.
     Matrix(MatrixName),
 }
 
 impl Op {
-    /// Whether the instruction can be stored as a program line.
+    /// Returns `true` if the instruction can be stored as a program line.
     ///
-    /// `←`, CLEAR PREFIX, GTO CHS nnn, P/R, SST, BST, MEM, CLEAR PRGM, USER and `(i)` cannot.
+    /// `←`, `CLEAR PREFIX`, `GTO CHS nnn`, `P/R`, `SST`, `BST`, `MEM`, `CLEAR PRGM`,
+    /// `USER` and `(i)` cannot.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::Op;
+    ///
+    /// assert!(Op::Rtn.is_programmable());
+    /// assert!(!Op::ProgramMode.is_programmable());
+    /// ```
     pub fn is_programmable(self) -> bool {
         !matches!(
             self,
@@ -876,25 +1549,45 @@ impl Op {
         )
     }
 
-    /// Whether this is the "User" form of `STO` or `RCL`, which a program lists with `u`
-    /// in place of the dash after the line number.
+    /// Returns `true` if this is the "User" form of `STO` or `RCL`, which a program lists
+    /// with `u` in place of the dash after the line number.
+    ///
+    /// The forms are [`Op::StoUser`] and [`Op::RclUser`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{ElementArg, MatrixName, Op};
+    ///
+    /// assert!(Op::StoUser(ElementArg::Matrix(MatrixName::A)).is_user_form());
+    /// assert!(!Op::StoRowCol(ElementArg::Matrix(MatrixName::A)).is_user_form());
+    /// ```
     pub fn is_user_form(self) -> bool {
         matches!(self, Op::StoUser(_) | Op::RclUser(_))
     }
 
-    /// The program memory the instruction takes, in bytes (1 or 2), or 0 if it is not
-    /// programmable.
+    // `GSB .n` takes two bytes although p. 218 of the Owner's Handbook does not list it:
+    // measured on an original HP-15C, 2026-12-12, check 45 in `docs/checks-round3.md`.
+    /// Returns the program memory the instruction takes, in bytes: 1 or 2, or 0 if it is
+    /// not programmable.
     ///
-    /// Two bytes: `LBL .n`, `GTO .n`, `GSB .n`, `SF`, `CF`, `F?`, `FIX`, `SCI` and `ENG` (all
-    /// forms), `x⇄`, `DSE` and `ISG` on R2 to R.9, `STO` and `RCL` with an arithmetic
-    /// operator, `MATRIX n`, `STO MATRIX A` to `E`, `SOLVE` and `∫` (every label), the "User"
-    /// forms
-    /// of `STO` and `RCL` ([`Op::StoUser`], [`Op::RclUser`]), and `STO g (i)` and
-    /// `RCL g (i)`. Everything
-    /// else, including `DIM A` to `E` and `DIM I`, `RCL MATRIX`, the RESULT forms and
-    /// `STO g A` to `E`, takes one byte (Owner's Handbook p. 218 lists the two-byte
-    /// instructions, but not `GSB .n`, which measured as two bytes on an original
-    /// HP-15C, 2026-12-12, check 45 in `docs/checks-round3.md`).
+    /// Two bytes: `LBL .n`, `GTO .n` and `GSB .n`; `SF`, `CF` and `F?`; `FIX`, `SCI` and
+    /// `ENG` in all forms; `x⇄`, `DSE` and `ISG` on R2 to R.9; `STO` and `RCL` with an
+    /// arithmetic operator; `MATRIX n`; `STO MATRIX A` to `E`; `SOLVE` and `∫` with every
+    /// label; the "User" forms of `STO` and `RCL` ([`Op::StoUser`], [`Op::RclUser`]); and
+    /// `STO g (i)` and `RCL g (i)`. Everything else takes one byte, including `DIM A` to
+    /// `E` and `DIM I`, `RCL MATRIX`, the `RESULT` forms and `STO g A` to `E`. Owner's
+    /// Handbook p. 218 lists the two-byte instructions, but not `GSB .n`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Digit, Label, Op};
+    ///
+    /// assert_eq!(Op::Enter.bytes(), 1);
+    /// assert_eq!(Op::Label(Label::dotted(Digit::D1)).bytes(), 2);
+    /// assert_eq!(Op::ProgramMode.bytes(), 0);
+    /// ```
     pub fn bytes(self) -> u8 {
         match self {
             Op::Label(l) | Op::Gto(Target::Label(l)) | Op::Gsb(Target::Label(l)) => {

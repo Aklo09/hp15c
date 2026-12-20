@@ -1,36 +1,86 @@
 //! Complex arithmetic and functions, as the HP-15C computes them in Complex mode.
 //!
-//! Every function takes [`Complex`] values and returns the result with an overflow flag,
-//! like the real functions in [`sci`]. The definitions and principal branches
-//! are those of the *HP-15C Advanced Functions Handbook*, Section 3, pp. 59-62.
+//! A [`Complex`] holds two [`Real`] parts. Every function takes complex values and
+//! returns the result with an overflow flag, like the real functions in [`sci`]. Start
+//! with [`add`], [`mul`] and [`div`] for arithmetic, and with [`sqrt`], [`ln`], [`power`]
+//! and [`sin`] for functions. [`arith`], [`monadic`] and [`dyadic`] pick a function by
+//! its operation code. The definitions and principal branches are those of the *HP-15C
+//! Advanced Functions Handbook*, Section 3, pp. 59-62.
 //!
-//! - **Real numbers give real answers.** When every imaginary part is zero and the real
-//!   function is defined for the arguments, the result is the real function's result with
-//!   imaginary part zero. So `2³` is exactly `8` and a polynomial of a real number stays
-//!   real. A real argument outside the real function's domain gives the complex value:
-//!   `√−5` is `0 + 2.236067977i`.
-//! - **Angles are radians.** The trigonometric functions and their inverses ignore the
-//!   angle mode (p. 58). Only [`to_polar`] and [`to_rect`] use it.
-//! - **Branch cuts** are drawn on a calculator without a signed zero, so each function's
-//!   docs say which side of its cut the cut itself belongs to: the cut takes the values of
-//!   the side it is continuous with.
-//! - **Rounding and accuracy.** `+`, `−` and `×` are exact for each component and rounded
-//!   once. Division and the functions compute in `f64`, from sums and products formed
-//!   exactly where a cancellation could lose digits, and round each component once to 10
-//!   digits. The complex relative error is about 5×10⁻¹⁰ at most, which is the final
-//!   rounding itself and inside the Handbook's `6×10⁻¹⁰` (p. 64). A component much smaller
-//!   than the other is as accurate as its size allows. Exceptions:
-//!   - Radian angles of 10⁸ and above use plain `f64` trigonometry, as the real functions
-//!     do, so the error grows with the angle (about 10⁻⁸ at 10⁸ and more beyond).
-//!   - `yˣ` with a general `y` (neither real-negative nor pure imaginary) forms the angle
-//!     Im(x LN y) in `f64`: about 8×10⁻¹⁰ at 10⁷ and 2.4×10⁻⁹ at 10⁸ for `2^(iy)`.
-//!     10ˣ, eˣ and `yˣ` with `y` real-negative or pure imaginary and `x` real reduce the
-//!     angle exactly and keep the 5×10⁻¹⁰ bound up to 10⁸.
-//!   - A component below `1E-99` becomes 0, so a result near the bottom of the range can
-//!     lose its smaller component.
-//! - **Overflow.** An intermediate `f64` value can overflow to infinity (`e^1000`); the
-//!   component is then clamped to ±9.999999999E99 and `overflow` is set. Zero factors
-//!   are handled so that `0 × ∞` is 0, not NaN.
+//! # Real arguments
+//!
+//! When every imaginary part is zero and the real function is defined for the arguments,
+//! the result is the real function's result with imaginary part zero. So `2³` is exactly
+//! `8` and a polynomial of a real number stays real. A real argument outside the real
+//! function's domain gives the complex value: `√−5` is `0 + 2.236067977i`.
+//!
+//! # Angles
+//!
+//! The trigonometric functions and their inverses work in radians and ignore the angle
+//! mode (p. 58). Only [`to_polar`] and [`to_rect`] use an [`AngleMode`].
+//!
+//! # Branch cuts
+//!
+//! Many complex functions have more than one valid result: both `2i` and `−2i` are square
+//! roots of −4. The functions here return one of them, the principal value. That makes
+//! the result jump where the choice changes, along a line called the branch cut. For
+//! [`sqrt`] and [`ln`] it is the negative real axis:
+//!
+//! ```
+//! use hp15c_core::math::complex::{Complex, sqrt};
+//!
+//! // −4 lies on the cut.
+//! let on = sqrt(Complex::real("-4".parse()?))?.value;
+//! assert_eq!(on, Complex::new("0".parse()?, "2".parse()?));
+//! // Just below it, the root is close to −2i instead of 2i.
+//! let below = sqrt(Complex::new("-4".parse()?, "-1e-9".parse()?))?.value;
+//! assert_eq!(below, Complex::new("2.5e-10".parse()?, "-2".parse()?));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! An identity such as `ln(z·w) = ln z + ln w` can therefore be off by `2πi`.
+//!
+//! The calculator has no signed zero to tell the two sides apart, so a point on a cut has
+//! one value. Each function's docs say which side of its cut the cut itself belongs to:
+//! the cut takes the values of the side it is continuous with.
+//!
+//! # Accuracy
+//!
+//! [`add`], [`sub`], [`mul`] and [`square`] form each part exactly and round it once.
+//! [`div`] by a real or purely imaginary number divides each part as real division does.
+//! The other functions compute in `f64`, from sums and products formed exactly where a
+//! cancellation could lose digits, and round each part once to 10 digits. The relative
+//! error of the complex result is about 5×10⁻¹⁰ at most, which is the final rounding
+//! itself and inside the Handbook's 6×10⁻¹⁰ (p. 64). A part much smaller than the other
+//! is as accurate as its size allows. There are three exceptions:
+//!
+//! - A radian angle of 10⁸ or more uses plain `f64` trigonometry, as the real functions
+//!   do, so the error grows with the angle: about 10⁻⁸ at 10⁸ and more beyond.
+//! - [`power`] with a general base (neither negative real nor pure imaginary) forms the
+//!   angle Im(x LN y) in `f64`, with an error of about 8×10⁻¹⁰ at 10⁷ and 2.4×10⁻⁹ at 10⁸
+//!   for `2^(iy)`. [`exp`] and [`exp10`], and [`power`] with a negative real or pure
+//!   imaginary base and a real exponent, reduce the angle exactly and keep the 5×10⁻¹⁰
+//!   bound up to 10⁸.
+//! - A part below `1E-99` becomes 0, so a result near the bottom of the range can lose
+//!   its smaller part.
+//!
+//! # Overflow
+//!
+//! An intermediate `f64` value can overflow to infinity (`e^1000`). The part is then
+//! clamped to `±9.999999999E99` and `overflow` is set. Zero factors are handled so that
+//! `0 × ∞` is 0, not NaN.
+//!
+//! # Examples
+//!
+//! ```
+//! use hp15c_core::math::complex::{Complex, sqrt};
+//!
+//! // The square root of a negative real number is imaginary.
+//! let z = Complex::real("-5".parse()?);
+//! let root = sqrt(z)?.value;
+//! assert_eq!(root, Complex::new("0".parse()?, "2.236067977".parse()?));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 
 use super::conv;
 use super::sci;
@@ -41,6 +91,21 @@ use crate::op::{AngleMode, ArithOp, DyadicFn, MonadicFn};
 use std::f64::consts::{FRAC_PI_2, LN_10, PI};
 
 /// A complex number `re + i·im` of two [`Real`]s.
+///
+/// Two complex numbers are equal if both parts are equal. Use the functions of this
+/// module for arithmetic.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::Complex;
+/// use hp15c_core::Real;
+///
+/// let z = Complex::new(Real::from(3_u8), Real::from(4_u8));
+/// assert_eq!(z.re, Real::from(3_u8));
+/// assert_eq!(z.im, Real::from(4_u8));
+/// assert_eq!(Complex::real(Real::ONE), Complex::new(Real::ONE, Real::ZERO));
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Complex {
     /// The real part.
@@ -56,28 +121,69 @@ impl Complex {
         im: Real::ZERO,
     };
 
-    /// `re + i·im`.
+    /// Creates the complex number `re + i·im`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::math::complex::Complex;
+    /// use hp15c_core::Real;
+    ///
+    /// let i = Complex::new(Real::ZERO, Real::ONE);
+    /// assert_eq!(i.im, Real::ONE);
+    /// ```
     pub fn new(re: Real, im: Real) -> Complex {
         Complex { re, im }
     }
 
-    /// A real number: `re + 0i`.
+    /// Creates the complex number `re + 0i` from a real number.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::math::complex::Complex;
+    /// use hp15c_core::Real;
+    ///
+    /// let z = Complex::real(Real::from(7_u8));
+    /// assert!(z.is_real());
+    /// ```
     pub fn real(re: Real) -> Complex {
         Complex { re, im: Real::ZERO }
     }
 
-    /// `true` if both parts are zero.
+    /// Returns `true` if both parts are zero.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::math::complex::Complex;
+    /// use hp15c_core::Real;
+    ///
+    /// assert!(Complex::ZERO.is_zero());
+    /// assert!(!Complex::new(Real::ZERO, Real::ONE).is_zero());
+    /// ```
     pub fn is_zero(self) -> bool {
         self.re.is_zero() && self.im.is_zero()
     }
 
-    /// `true` if the imaginary part is zero.
+    /// Returns `true` if the imaginary part is zero.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::math::complex::Complex;
+    /// use hp15c_core::Real;
+    ///
+    /// assert!(Complex::new(Real::ONE, Real::ZERO).is_real());
+    /// assert!(!Complex::new(Real::ZERO, Real::ONE).is_real());
+    /// ```
     pub fn is_real(self) -> bool {
         self.im.is_zero()
     }
 }
 
-/// The result of a complex function: a [`Complex`] with the overflow flag of its parts.
+/// The result of a complex function: a [`Complex`] with the overflow flag of its parts,
+/// or an [`Error`].
 pub type ComplexResult = Result<Arith<Complex>, Error>;
 
 /// Combines two rounded components, keeping the overflow of either.
@@ -91,7 +197,7 @@ fn pair(re: Arith, im: Arith) -> Arith<Complex> {
     }
 }
 
-/// A rounded pair as the real and imaginary parts of a complex number.
+/// Converts a rounded pair into the real and imaginary parts of a complex number.
 fn from_pair(p: Arith<(Real, Real)>) -> Arith<Complex> {
     Arith {
         value: Complex::new(p.value.0, p.value.1),
@@ -108,7 +214,7 @@ fn finish(re: f64, im: f64) -> ComplexResult {
     Ok(pair(Real::from_f64(re)?, Real::from_f64(im)?))
 }
 
-/// The real result `r` as a complex number with imaginary part zero.
+/// Converts the real result `r` into a complex number with imaginary part zero.
 fn from_real(r: Arith) -> Arith<Complex> {
     Arith {
         value: Complex::real(r.value),
@@ -116,7 +222,7 @@ fn from_real(r: Arith) -> Arith<Complex> {
     }
 }
 
-/// The real function's answer when `z` is real and the function is defined there.
+/// Returns the real function's answer when `z` is real and the function is defined there.
 fn real_answer(z: Complex, f: impl FnOnce(Real) -> Result<Arith, Error>) -> Option<Arith<Complex>> {
     if z.is_real() {
         f(z.re).ok().map(from_real)
@@ -125,18 +231,21 @@ fn real_answer(z: Complex, f: impl FnOnce(Real) -> Result<Arith, Error>) -> Opti
     }
 }
 
-/// `a × b` for `f64`s, with zero when either is zero even if the other is infinite.
+/// Returns `a × b` for `f64`s, with zero when either is zero even if the other is
+/// infinite.
 fn mul_f(a: f64, b: f64) -> f64 {
     if a == 0.0 || b == 0.0 { 0.0 } else { a * b }
 }
 
-/// `(a + bi)(c + di)` in `f64`.
+/// Returns `(a + bi)(c + di)` in `f64`.
 fn mul_c((a, b): (f64, f64), (c, d): (f64, f64)) -> (f64, f64) {
     (a * c - b * d, a * d + b * c)
 }
 
-/// `x − 1` for `x ≥ 0`. Exact in `Real` for `x` from 0.5 to 1.5, where converting `x`
-/// to `f64` first would lose the digits that matter near 1.
+/// Returns `x − 1` for `x ≥ 0`.
+///
+/// It is exact in `Real` for `x` from 0.5 to 1.5, where converting `x` to `f64` first
+/// would lose the digits that matter near 1.
 fn minus_one(x: Real) -> f64 {
     let (low, high) = (
         Real::from_scaled(false, 5, -1),
@@ -149,7 +258,8 @@ fn minus_one(x: Real) -> f64 {
     }
 }
 
-/// `|z|² − 1` for `z = x + iy` whose larger component lies in [0.5, 1.5], or `None`.
+/// Returns `|z|² − 1` for `z = x + iy` whose larger component lies in [0.5, 1.5], or
+/// `None`.
 ///
 /// With `d = |big| − 1` exact in `Real`, `|z|² − 1 = d² + 2d + small²`. The squares are
 /// summed exactly, so the result is exactly `0` for `0.6 + 0.8i` and keeps its digits
@@ -171,7 +281,8 @@ fn excess_over_one(x: Real, y: Real) -> Option<f64> {
     Some(Real::sum_of_products_f64(d, d, small, small) + 2.0 * d.to_f64())
 }
 
-/// `ln |x + iy|`, accurate near `|z| = 1` through [`excess_over_one`] and `ln_1p`.
+/// Returns `ln |x + iy|`, accurate near `|z| = 1` through [`excess_over_one`] and
+/// `ln_1p`.
 fn ln_abs(x: Real, y: Real) -> f64 {
     match excess_over_one(x, y) {
         Some(excess) => 0.5 * excess.ln_1p(),
@@ -179,17 +290,62 @@ fn ln_abs(x: Real, y: Real) -> f64 {
     }
 }
 
-/// `z + w`.
+/// Returns `z + w`, each part rounded once to 10 digits.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, add};
+/// use hp15c_core::Real;
+///
+/// // One part overflows and the other does not.
+/// let big: Real = "5e99".parse()?;
+/// let z = Complex::new(big, Real::ONE);
+/// let sum = add(z, Complex::new(big, Real::from(2_u8)));
+/// assert!(sum.overflow);
+/// assert_eq!(sum.value.re, "9.999999999e99".parse()?);
+/// assert_eq!(sum.value.im, Real::from(3_u8));
+/// # Ok::<(), hp15c_core::ParseRealError>(())
+/// ```
 pub fn add(z: Complex, w: Complex) -> Arith<Complex> {
     pair(z.re.plus(w.re), z.im.plus(w.im))
 }
 
-/// `z − w`.
+/// Returns `z − w`, each part rounded once to 10 digits.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, sub};
+///
+/// // Decimal parts subtract exactly, unlike 0.3 − 0.1 in binary.
+/// let z = Complex::new("0.3".parse()?, "1".parse()?);
+/// let w = Complex::new("0.1".parse()?, "1".parse()?);
+/// assert_eq!(sub(z, w).value, Complex::new("0.2".parse()?, "0".parse()?));
+/// # Ok::<(), hp15c_core::ParseRealError>(())
+/// ```
 pub fn sub(z: Complex, w: Complex) -> Arith<Complex> {
     pair(z.re.minus(w.re), z.im.minus(w.im))
 }
 
-/// `z × w`: `(ac − bd) + i(ad + bc)`, each part formed exactly and rounded once.
+/// Returns `z × w`, which is `(ac − bd) + i(ad + bc)` for `z = a + bi` and `w = c + di`.
+///
+/// Each part is formed exactly and rounded once, so a cancellation between the products
+/// does not lose digits.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, mul};
+///
+/// // The real part is 1.000000001² − 1.000000002, which is 10⁻¹⁸.
+/// let z = Complex::new("1.000000001".parse()?, "1.000000002".parse()?);
+/// let w = Complex::new("1.000000001".parse()?, "1".parse()?);
+/// let product = mul(z, w).value;
+/// assert_eq!(product.re, "1e-18".parse()?);
+/// assert_eq!(product.im, "2.000000004".parse()?);
+/// # Ok::<(), hp15c_core::ParseRealError>(())
+/// ```
 pub fn mul(z: Complex, w: Complex) -> Arith<Complex> {
     pair(
         Real::sum_of_products(z.re, w.re, -z.im, w.im),
@@ -197,15 +353,32 @@ pub fn mul(z: Complex, w: Complex) -> Arith<Complex> {
     )
 }
 
-/// `z ÷ w`.
+/// Returns `z ÷ w`, rounded to 10 digits in each part.
 ///
-/// A real or purely imaginary `w` divides each part of `z` by a `Real`, so the parts are
-/// rounded exactly as real division rounds. Otherwise the numerator and `|w|²` are formed
-/// exactly and divided in `f64`.
+/// A real or purely imaginary `w` divides each part of `z` by a [`Real`], so the parts
+/// are rounded exactly as real division rounds. Otherwise the numerator and `|w|²` are
+/// formed exactly and divided in `f64`.
 ///
 /// # Errors
 ///
 /// Returns [`Error::ImproperMath`] if `w` is zero.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, div};
+/// use hp15c_core::Error;
+///
+/// let z = Complex::new("1".parse()?, "2".parse()?);
+/// let w = Complex::new("3".parse()?, "4".parse()?);
+/// // (1 + 2i)(3 − 4i) / 25 = (11 + 2i) / 25
+/// assert_eq!(div(z, w)?.value, Complex::new("0.44".parse()?, "0.08".parse()?));
+/// // A real divisor divides each part.
+/// let third = div(z, Complex::real("3".parse()?))?.value;
+/// assert_eq!(third, Complex::new("0.3333333333".parse()?, "0.6666666667".parse()?));
+/// assert_eq!(div(z, Complex::ZERO), Err(Error::ImproperMath));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn div(z: Complex, w: Complex) -> ComplexResult {
     if w.is_zero() {
         return Err(Error::ImproperMath);
@@ -230,11 +403,27 @@ pub fn div(z: Complex, w: Complex) -> ComplexResult {
     finish(re / den, im / den)
 }
 
-/// Applies a four-function operation to `y` and `x`: `y + x`, `y − x`, `y × x` or `y ÷ x`.
+/// Returns the result of the four-function operation `op` on `y` and `x`: `y + x`,
+/// `y − x`, `y × x` or `y ÷ x`.
 ///
 /// # Errors
 ///
 /// Returns [`Error::ImproperMath`] for a division by zero.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, arith};
+/// use hp15c_core::{ArithOp, Error, Real};
+///
+/// let y = Complex::new(Real::ONE, Real::ONE);
+/// let x = Complex::new(Real::ONE, -Real::ONE);
+/// // (1 + i)(1 − i) = 2
+/// let product = arith(ArithOp::Mul, y, x)?.value;
+/// assert_eq!(product, Complex::real(Real::from(2_u8)));
+/// assert_eq!(arith(ArithOp::Div, y, Complex::ZERO), Err(Error::ImproperMath));
+/// # Ok::<(), Error>(())
+/// ```
 pub fn arith(op: ArithOp, y: Complex, x: Complex) -> ComplexResult {
     match op {
         ArithOp::Add => Ok(add(y, x)),
@@ -244,7 +433,17 @@ pub fn arith(op: ArithOp, y: Complex, x: Complex) -> ComplexResult {
     }
 }
 
-/// `z²`, each part exact and rounded once.
+/// Returns `z²`, each part formed exactly and rounded once to 10 digits.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, square};
+/// use hp15c_core::Real;
+///
+/// let z = Complex::new(Real::ONE, Real::ONE);
+/// assert_eq!(square(z).value, Complex::new(Real::ZERO, Real::from(2_u8)));
+/// ```
 pub fn square(z: Complex) -> Arith<Complex> {
     pair(
         Real::sum_of_products(z.re, z.re, -z.im, z.im),
@@ -252,11 +451,23 @@ pub fn square(z: Complex) -> Arith<Complex> {
     )
 }
 
-/// `|z|`, with imaginary part zero.
+/// Returns the magnitude `|z|` as a complex number with imaginary part zero.
 ///
 /// # Errors
 ///
-/// Never fails for valid values; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, abs};
+/// use hp15c_core::Real;
+///
+/// let z = Complex::new(Real::from(3_u8), Real::from(4_u8));
+/// assert_eq!(abs(z)?.value, Complex::real(Real::from(5_u8)));
+/// # Ok::<(), hp15c_core::Error>(())
+/// ```
 pub fn abs(z: Complex) -> ComplexResult {
     if z.is_real() {
         return Ok(from_real(Arith {
@@ -267,11 +478,23 @@ pub fn abs(z: Complex) -> ComplexResult {
     finish(z.re.to_f64().hypot(z.im.to_f64()), 0.0)
 }
 
-/// `1/z = x/|z|² − i·y/|z|²`.
+/// Returns `1 / z`, which is `x/|z|² − i·y/|z|²` for `z = x + iy`.
 ///
 /// # Errors
 ///
 /// Returns [`Error::ImproperMath`] if `z` is zero.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, reciprocal};
+/// use hp15c_core::Error;
+///
+/// let z = Complex::new("3".parse()?, "4".parse()?);
+/// assert_eq!(reciprocal(z)?.value, Complex::new("0.12".parse()?, "-0.16".parse()?));
+/// assert_eq!(reciprocal(Complex::ZERO), Err(Error::ImproperMath));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn reciprocal(z: Complex) -> ComplexResult {
     if z.is_zero() {
         return Err(Error::ImproperMath);
@@ -296,14 +519,31 @@ pub fn reciprocal(z: Complex) -> ComplexResult {
     finish(z.re.to_f64() / den, -z.im.to_f64() / den)
 }
 
-/// The principal square root, with `−π < θ ≤ π`.
+/// Returns the principal square root of `z`, the one with a real part that is not
+/// negative.
 ///
-/// The cut is the negative real axis, and it belongs to the upper half-plane: `√−5` is
-/// `+2.236067977i` (Advanced Functions Handbook p. 60).
+/// The argument θ of `z` lies in `−π < θ ≤ π`, so the cut is the negative real axis, and
+/// it belongs to the upper half-plane: `√−5` is `+2.236067977i` (Advanced Functions
+/// Handbook p. 60).
 ///
 /// # Errors
 ///
-/// Never fails for valid values; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, sqrt};
+///
+/// // (2 + i)² = 3 + 4i
+/// let z = Complex::new("3".parse()?, "4".parse()?);
+/// assert_eq!(sqrt(z)?.value, Complex::new("2".parse()?, "1".parse()?));
+/// // On the cut, the root is +i√5, not −i√5.
+/// let cut = Complex::real("-5".parse()?);
+/// assert_eq!(sqrt(cut)?.value, Complex::new("0".parse()?, "2.236067977".parse()?));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn sqrt(z: Complex) -> ComplexResult {
     if let Some(r) = real_answer(z, sci::sqrt) {
         return Ok(r);
@@ -327,7 +567,7 @@ pub fn sqrt(z: Complex) -> ComplexResult {
     }
 }
 
-/// The principal natural logarithm: `ln|z| + iθ` with `−π < θ ≤ π`.
+/// Returns the principal natural logarithm of `z`: `ln|z| + iθ` with `−π < θ ≤ π`.
 ///
 /// The cut is the negative real axis, and it belongs to the upper half-plane: `LN(−1)` is
 /// `iπ` (p. 60).
@@ -335,6 +575,20 @@ pub fn sqrt(z: Complex) -> ComplexResult {
 /// # Errors
 ///
 /// Returns [`Error::ImproperMath`] if `z` is zero.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, ln};
+/// use hp15c_core::Error;
+///
+/// let minus_one = Complex::real("-1".parse()?);
+/// assert_eq!(ln(minus_one)?.value, Complex::new("0".parse()?, "3.141592654".parse()?));
+/// let z = Complex::new("1".parse()?, "1".parse()?);
+/// assert_eq!(ln(z)?.value, Complex::new("0.3465735903".parse()?, "0.7853981634".parse()?));
+/// assert_eq!(ln(Complex::ZERO), Err(Error::ImproperMath));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn ln(z: Complex) -> ComplexResult {
     if z.is_zero() {
         return Err(Error::ImproperMath);
@@ -345,11 +599,22 @@ pub fn ln(z: Complex) -> ComplexResult {
     finish(ln_abs(z.re, z.im), z.im.to_f64().atan2(z.re.to_f64()))
 }
 
-/// `LOG(z) = LN(z) / LN(10)` (p. 62), with the cut of [`ln`].
+/// Returns the base-10 logarithm of `z`, `LN(z) / LN(10)` (p. 62), with the cut of
+/// [`ln`].
 ///
 /// # Errors
 ///
 /// Returns [`Error::ImproperMath`] if `z` is zero.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, log10};
+///
+/// let z = Complex::real("-100".parse()?);
+/// assert_eq!(log10(z)?.value, Complex::new("2".parse()?, "1.364376354".parse()?));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn log10(z: Complex) -> ComplexResult {
     if z.is_zero() {
         return Err(Error::ImproperMath);
@@ -363,11 +628,24 @@ pub fn log10(z: Complex) -> ComplexResult {
     )
 }
 
-/// `eᶻ = eˣ(cos y + i sin y)`.
+/// Returns `eᶻ`, which is `eˣ(cos y + i sin y)` for `z = x + iy`.
 ///
 /// # Errors
 ///
-/// Never fails for valid values; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, exp};
+///
+/// // Euler's identity holds only to the precision of the held π.
+/// let z = Complex::new("0".parse()?, "3.141592654".parse()?);
+/// let w = exp(z)?.value;
+/// assert_eq!(w, Complex::new("-1".parse()?, "-4.102067615e-10".parse()?));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn exp(z: Complex) -> ComplexResult {
     if let Some(r) = real_answer(z, sci::exp) {
         return Ok(r);
@@ -377,11 +655,23 @@ pub fn exp(z: Complex) -> ComplexResult {
     finish(mul_f(e, c), mul_f(e, s))
 }
 
-/// `10ᶻ = e^(z ln 10)`.
+/// Returns `10ᶻ`, which is `e^(z ln 10)`.
 ///
 /// # Errors
 ///
-/// Never fails for valid values; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, exp10};
+///
+/// let i = Complex::new("0".parse()?, "1".parse()?);
+/// let w = exp10(i)?.value;
+/// assert_eq!(w, Complex::new("-0.6682015102".parse()?, "0.743980337".parse()?));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn exp10(z: Complex) -> ComplexResult {
     if let Some(r) = real_answer(z, sci::exp10) {
         return Ok(r);
@@ -391,7 +681,7 @@ pub fn exp10(z: Complex) -> ComplexResult {
     finish(mul_f(e, c), mul_f(e, s))
 }
 
-/// `e^(p + iq)` for `f64` parts, with zero for a zero trigonometric factor.
+/// Returns `e^(p + iq)` for `f64` parts, with zero for a zero trigonometric factor.
 fn exp_f64(p: f64, q: f64) -> (f64, f64) {
     let e = p.exp();
     let (s, c) = q.sin_cos();
@@ -401,7 +691,7 @@ fn exp_f64(p: f64, q: f64) -> (f64, f64) {
 /// The largest integer exponent that `yˣ` computes by repeated multiplication.
 const MAX_INTEGER_POWER: u64 = 1024;
 
-/// `z^n` for an integer `n`, by repeated squaring in `f64`.
+/// Returns `z^n` for an integer `n`, by repeated squaring in `f64`.
 ///
 /// Returns `None` if the result is not finite or a negative power would divide by zero,
 /// so that the caller can use the logarithm instead.
@@ -438,7 +728,7 @@ fn rotate_quadrants(quadrant: u128, (s, c): (f64, f64)) -> (f64, f64) {
     }
 }
 
-/// The sine and cosine of `x·k·π/2` for a `Real` `x` and `k` of 1 or 2.
+/// Returns the sine and cosine of `x·k·π/2` for a `Real` `x` and `k` of 1 or 2.
 ///
 /// `x·k` is reduced exactly in decimal to a quadrant and a fraction of a quadrant, which is
 /// then converted to an angle of at most π/4. So `x = 0.5, k = 1` has no error at all in
@@ -481,7 +771,7 @@ const LN_10_E27: u128 = 2_302_585_092_994_045_684_017_991_455;
 /// π/2 to 36 decimals, as an integer.
 const HALF_PI_E36: u128 = 1_570_796_326_794_896_619_231_321_691_639_751_442;
 
-/// The sine and cosine of `y·ln 10`.
+/// Returns the sine and cosine of `y·ln 10`.
 ///
 /// For `1 ≤ |y| < 10⁸` the product is formed exactly in 128-bit decimal (ln 10 held to 27
 /// decimals) and reduced by an exact multiple of π/2 (held to 36 decimals), as
@@ -510,24 +800,48 @@ fn sin_cos_ln10(y: Real) -> (f64, f64) {
     (if y.is_negative() { -s } else { s }, c)
 }
 
-/// `yˣ = e^(x LN y)` (p. 62).
+/// Returns `yˣ`, which is `e^(x LN y)` (p. 62).
 ///
-/// - Real `y` and `x` give the real `yˣ` when it is defined, so `2³ = 8` exactly.
+/// - Real `y` and `x` give the real `yˣ` when it is defined, so `2³` is exactly `8`.
 /// - An integer `x` up to 1024 in magnitude is computed by repeated multiplication, so
 ///   `(1 + i)⁸` is exactly `16`.
-/// - `0ˣ` is `0` when Re(x) > 0 and an error otherwise. *The value for Re(x) > 0 is
-///   unverified.*
+/// - `0ˣ` is 0 when Re(x) > 0, and an error otherwise.
 /// - For a negative real or pure imaginary `y`, arg `y` is a multiple of π/2 (the upper
 ///   side of the cut of LN for negative `y`), and the part Re(x)·arg `y` of the angle is
 ///   reduced exactly in quarter-turns. So `(−4)^0.5` is exactly `2i`, and `i^1234567.895`
 ///   is as accurate as the 10-digit result allows.
-/// - In every other case the angle Im(p) of `e^p` with `p = x LN y` is formed in `f64`.
-///   Its error is about 10⁻¹⁶·|Im p|, so the result is right to 10 digits while
-///   |Im p| is below about 10⁶ and loses digits beyond that (measured 8×10⁻¹⁰ at 10⁷ and 2.4×10⁻⁹ at 10⁸ for 2^(iy)).
+/// - In every other case the angle Im(p) of `e^p`, with `p = x LN y`, is formed in `f64`.
+///   Its error is about 10⁻¹⁶·|Im p|, so the result is right to 10 digits while |Im p| is
+///   below about 10⁶ and loses digits beyond that: 8×10⁻¹⁰ at 10⁷ and 2.4×10⁻⁹ at 10⁸ for
+///   `2^(iy)`.
 ///
 /// # Errors
 ///
 /// Returns [`Error::ImproperMath`] if `y` is zero and Re(x) ≤ 0.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, power};
+/// use hp15c_core::Error;
+///
+/// // (1 + i)⁸ = 16 exactly.
+/// let y = Complex::new("1".parse()?, "1".parse()?);
+/// let x = Complex::real("8".parse()?);
+/// assert_eq!(power(y, x)?.value, Complex::real("16".parse()?));
+///
+/// // The root of a negative number is imaginary.
+/// let minus_four = Complex::real("-4".parse()?);
+/// let half = Complex::real("0.5".parse()?);
+/// assert_eq!(power(minus_four, half)?.value, Complex::new("0".parse()?, "2".parse()?));
+///
+/// // iⁱ is real: e^(−π/2).
+/// let i = Complex::new("0".parse()?, "1".parse()?);
+/// assert_eq!(power(i, i)?.value, Complex::real("0.2078795764".parse()?));
+///
+/// assert_eq!(power(Complex::ZERO, Complex::real("-1".parse()?)), Err(Error::ImproperMath));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn power(y: Complex, x: Complex) -> ComplexResult {
     if y.is_real()
         && x.is_real()
@@ -536,6 +850,7 @@ pub fn power(y: Complex, x: Complex) -> ComplexResult {
         return Ok(from_real(r));
     }
     if y.is_zero() {
+        // The value 0 for Re(x) > 0 is *unverified*.
         return if x.re > Real::ZERO {
             Ok(Arith {
                 value: Complex::ZERO,
@@ -576,11 +891,24 @@ pub fn power(y: Complex, x: Complex) -> ComplexResult {
     finish(re, im)
 }
 
-/// `sin z = sin x cosh y + i cos x sinh y`.
+/// Returns `sin z`, which is `sin x cosh y + i cos x sinh y` for `z = x + iy`, with `x`
+/// in radians.
 ///
 /// # Errors
 ///
-/// Never fails for valid values; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, sin};
+///
+/// // The sine of an imaginary number is imaginary and unbounded.
+/// let z = Complex::new("0".parse()?, "1".parse()?);
+/// assert_eq!(sin(z)?.value, Complex::new("0".parse()?, "1.175201194".parse()?));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn sin(z: Complex) -> ComplexResult {
     if let Some(r) = real_answer(z, |x| sci::sin(x, AngleMode::Rad)) {
         return Ok(r);
@@ -590,11 +918,24 @@ pub fn sin(z: Complex) -> ComplexResult {
     finish(mul_f(s, y.cosh()), mul_f(c, y.sinh()))
 }
 
-/// `cos z = cos x cosh y − i sin x sinh y`.
+/// Returns `cos z`, which is `cos x cosh y − i sin x sinh y` for `z = x + iy`, with `x`
+/// in radians.
 ///
 /// # Errors
 ///
-/// Never fails for valid values; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, cos};
+///
+/// let z = Complex::new("1".parse()?, "1".parse()?);
+/// let w = cos(z)?.value;
+/// assert_eq!(w, Complex::new("0.8337300251".parse()?, "-0.9888977058".parse()?));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn cos(z: Complex) -> ComplexResult {
     if let Some(r) = real_answer(z, |x| sci::cos(x, AngleMode::Rad)) {
         return Ok(r);
@@ -604,7 +945,7 @@ pub fn cos(z: Complex) -> ComplexResult {
     finish(mul_f(c, y.cosh()), -mul_f(s, y.sinh()))
 }
 
-/// `tan` of `angle + i·hyp` as `(real, imaginary)`, or `None` at a pole.
+/// Returns `tan` of `angle + i·hyp` as `(real, imaginary)`, or `None` at a pole.
 ///
 /// Uses `tan(a + ib) = (sin a cos a sech² b + i tanh b) / (cos² a + sin² a tanh² b)`, which
 /// stays finite for a large `b`.
@@ -622,11 +963,28 @@ fn tan_parts(angle: Real, hyp: Real) -> Option<(f64, f64)> {
     (den != 0.0).then(|| (mul_f(mul_f(s, c), sech2) / den, h / den))
 }
 
-/// `tan z = sin z / cos z`.
+/// Returns `tan z`, which is `sin z / cos z`, with the real part of `z` in radians.
+///
+/// It is computed in a form that stays finite for a large imaginary part: `tan(1000i)` is
+/// `i`.
 ///
 /// # Errors
 ///
 /// Returns [`Error::ImproperMath`] if `cos z` is zero, which no 10-digit `z` reaches.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, tan};
+///
+/// let z = Complex::new("1".parse()?, "1".parse()?);
+/// let w = tan(z)?.value;
+/// assert_eq!(w, Complex::new("0.2717525853".parse()?, "1.083923327".parse()?));
+/// // `sin z` and `cos z` are both huge for 1000i, but their ratio is not.
+/// let tall = Complex::new("0".parse()?, "1000".parse()?);
+/// assert_eq!(tan(tall)?.value, Complex::new("0".parse()?, "1".parse()?));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn tan(z: Complex) -> ComplexResult {
     if let Some(r) = real_answer(z, |x| sci::tan(x, AngleMode::Rad)) {
         return Ok(r);
@@ -635,11 +993,24 @@ pub fn tan(z: Complex) -> ComplexResult {
     finish(re, im)
 }
 
-/// `sinh z = sinh x cos y + i cosh x sin y`.
+/// Returns `sinh z`, which is `sinh x cos y + i cosh x sin y` for `z = x + iy`, with `y`
+/// in radians.
 ///
 /// # Errors
 ///
-/// Never fails for valid values; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, sinh};
+///
+/// let z = Complex::new("1".parse()?, "1".parse()?);
+/// let w = sinh(z)?.value;
+/// assert_eq!(w, Complex::new("0.6349639148".parse()?, "1.298457581".parse()?));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn sinh(z: Complex) -> ComplexResult {
     if let Some(r) = real_answer(z, sci::sinh) {
         return Ok(r);
@@ -649,11 +1020,24 @@ pub fn sinh(z: Complex) -> ComplexResult {
     finish(mul_f(x.sinh(), c), mul_f(x.cosh(), s))
 }
 
-/// `cosh z = cosh x cos y + i sinh x sin y`.
+/// Returns `cosh z`, which is `cosh x cos y + i sinh x sin y` for `z = x + iy`, with `y`
+/// in radians.
 ///
 /// # Errors
 ///
-/// Never fails for valid values; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, cosh};
+///
+/// let z = Complex::new("1".parse()?, "1".parse()?);
+/// let w = cosh(z)?.value;
+/// assert_eq!(w, Complex::new("0.8337300251".parse()?, "0.9888977058".parse()?));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn cosh(z: Complex) -> ComplexResult {
     if let Some(r) = real_answer(z, sci::cosh) {
         return Ok(r);
@@ -663,11 +1047,22 @@ pub fn cosh(z: Complex) -> ComplexResult {
     finish(mul_f(x.cosh(), c), mul_f(x.sinh(), s))
 }
 
-/// `tanh z = sinh z / cosh z`, computed as `−i tan(iz)`.
+/// Returns `tanh z`, which is `sinh z / cosh z`, computed as `−i tan(iz)`.
 ///
 /// # Errors
 ///
 /// Returns [`Error::ImproperMath`] if `cosh z` is zero, which no 10-digit `z` reaches.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, tanh};
+///
+/// let z = Complex::new("1".parse()?, "1".parse()?);
+/// let w = tanh(z)?.value;
+/// assert_eq!(w, Complex::new("1.083923327".parse()?, "0.2717525853".parse()?));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn tanh(z: Complex) -> ComplexResult {
     if let Some(r) = real_answer(z, sci::tanh) {
         return Ok(r);
@@ -676,7 +1071,7 @@ pub fn tanh(z: Complex) -> ComplexResult {
     finish(im, -re)
 }
 
-/// The first-quadrant arcsine of `x + iy` for `x, y ≥ 0`, as
+/// Returns the first-quadrant arcsine of `x + iy` for `x, y ≥ 0`, as
 /// `(Re asin, Re acos, Im asin)`.
 ///
 /// This is the algorithm of Hull, Fairgrieve and Tang: `A = (|z + 1| + |z − 1|)/2`, with
@@ -709,7 +1104,8 @@ fn asin_quadrant(x: Real, y: Real) -> (f64, f64, f64) {
     (xf.atan2(root), root.atan2(xf), im)
 }
 
-/// `true` if `asin z` has a negative imaginary part: Im z < 0, or `z` real above 1.
+/// Returns `true` if `asin z` has a negative imaginary part: Im z < 0, or `z` real above
+/// 1.
 ///
 /// On the real axis, outside the real domain, the cut takes the value of the side it is
 /// continuous with: below the axis for `z > 1`, above it for `z < −1`.
@@ -721,27 +1117,30 @@ fn asin_im_negative(z: Complex) -> bool {
     }
 }
 
-/// `SIN⁻¹ z`, with real part in [−π/2, π/2].
+/// Returns the principal inverse sine `SIN⁻¹ z`, with real part in [−π/2, π/2].
 ///
 /// The cuts are the real axis beyond ±1. `z > 1` belongs to the lower half-plane and
 /// `z < −1` to the upper one, so `SIN⁻¹(−z) = −SIN⁻¹(z)` holds everywhere:
-/// `SIN⁻¹ 2.404 = 1.570796327 − 1.523910918i` (Owner's Handbook p. 133, Advanced Functions
-/// Handbook p. 61).
+/// `SIN⁻¹ 2.404 = 1.570796327 − 1.523910918i` (Owner's Handbook p. 133, Advanced
+/// Functions Handbook p. 61).
 ///
 /// # Errors
 ///
-/// Never fails for valid values; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
 ///
 /// # Examples
 ///
 /// ```
 /// use hp15c_core::math::complex::{Complex, asin};
-/// use hp15c_core::Real;
 ///
-/// let x = Complex::real(Real::from_scaled(false, 2404, -3));
-/// let w = asin(x).unwrap().value;
-/// assert_eq!(w.re.to_string(), "1.570796327E0");
-/// assert_eq!(w.im.to_string(), "-1.523910918E0");
+/// let x = Complex::real("2.404".parse()?);
+/// let w = asin(x)?.value;
+/// assert_eq!(w, Complex::new("1.570796327".parse()?, "-1.523910918".parse()?));
+/// // The opposite sign on the real axis gives the opposite value.
+/// let minus_x = Complex::real("-2.404".parse()?);
+/// assert_eq!(asin(minus_x)?.value, Complex::new("-1.570796327".parse()?, "1.523910918".parse()?));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn asin(z: Complex) -> ComplexResult {
     if let Some(r) = real_answer(z, |x| sci::asin(x, AngleMode::Rad)) {
@@ -754,14 +1153,26 @@ pub fn asin(z: Complex) -> ComplexResult {
     )
 }
 
-/// `COS⁻¹ z = π/2 − SIN⁻¹ z`, with real part in [0, π].
+/// Returns the principal inverse cosine `COS⁻¹ z`, which is `π/2 − SIN⁻¹ z`, with real
+/// part in [0, π].
 ///
 /// The cuts are the real axis beyond ±1: `z > 1` belongs to the lower half-plane of the
 /// argument (`COS⁻¹ 2.404` is `+1.523910918i`) and `z < −1` to the upper one (p. 61).
 ///
 /// # Errors
 ///
-/// Never fails for valid values; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, acos};
+///
+/// let x = Complex::real("2.404".parse()?);
+/// assert_eq!(acos(x)?.value, Complex::new("0".parse()?, "1.523910918".parse()?));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn acos(z: Complex) -> ComplexResult {
     if let Some(r) = real_answer(z, |x| sci::acos(x, AngleMode::Rad)) {
         return Ok(r);
@@ -773,20 +1184,39 @@ pub fn acos(z: Complex) -> ComplexResult {
     )
 }
 
-/// `TAN⁻¹ z`, with real part in [−π/2, π/2], from
-/// `Re = ½ atan2(2x, 1 − x² − y²)` and `Im = ¼ ln((x² + (y + 1)²)/(x² + (y − 1)²))`.
+/// Returns the principal inverse tangent `TAN⁻¹ z`, with real part in [−π/2, π/2].
 ///
 /// The cuts run along the imaginary axis from `i` up and from `−i` down. The upper cut
-/// belongs to the right half-plane and the lower cut to the left one, so the real part
-/// on the axis is `+π/2` for `y > 1` and `−π/2` for `y < −1` (p. 61).
+/// belongs to the right half-plane and the lower cut to the left one, so the real part on
+/// the axis is `+π/2` for `y > 1` and `−π/2` for `y < −1` (p. 61).
 ///
 /// # Errors
 ///
 /// Returns [`Error::ImproperMath`] at the poles `z = ±i`.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, atan};
+/// use hp15c_core::Error;
+///
+/// let z = Complex::new("1".parse()?, "1".parse()?);
+/// let w = atan(z)?.value;
+/// assert_eq!(w, Complex::new("1.017221968".parse()?, "0.4023594781".parse()?));
+/// // On the cut above `i`, the real part is +π/2.
+/// let on_cut = Complex::new("0".parse()?, "2".parse()?);
+/// let w = atan(on_cut)?.value;
+/// assert_eq!(w, Complex::new("1.570796327".parse()?, "0.5493061443".parse()?));
+/// assert_eq!(atan(Complex::new("0".parse()?, "1".parse()?)), Err(Error::ImproperMath));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn atan(z: Complex) -> ComplexResult {
     if let Some(r) = real_answer(z, |x| sci::atan(x, AngleMode::Rad)) {
         return Ok(r);
     }
+    // The definition is Re = ½ atan2(2x, 1 − x² − y²) and
+    // Im = ¼ ln((x² + (y + 1)²) / (x² + (y − 1)²)). The code evaluates Im as
+    // ¼ ln_1p(4y / (x² + (y − 1)²)), which is the same value without the cancellation.
     let (xf, y_abs) = (z.re.to_f64(), z.im.abs());
     let ym1 = minus_one(y_abs);
     let den = xf * xf + ym1 * ym1;
@@ -807,14 +1237,28 @@ pub fn atan(z: Complex) -> ComplexResult {
     finish(re, if z.im.is_negative() { -im } else { im })
 }
 
-/// `SINH⁻¹ z = −i SIN⁻¹(iz)` (p. 62).
+/// Returns the principal inverse hyperbolic sine `SINH⁻¹ z`, which is `−i SIN⁻¹(iz)` (p.
+/// 62).
 ///
 /// The cuts are the imaginary axis beyond ±i, inherited from [`asin`]: `SINH⁻¹(iy)` has
 /// real part `cosh⁻¹ y ≥ 0` for `y > 1` and `−cosh⁻¹|y|` for `y < −1`.
 ///
 /// # Errors
 ///
-/// Never fails for valid values; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, asinh};
+///
+/// // On the cut above `i`, the real part is positive.
+/// let z = Complex::new("0".parse()?, "2".parse()?);
+/// let w = asinh(z)?.value;
+/// assert_eq!(w, Complex::new("1.316957897".parse()?, "1.570796327".parse()?));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn asinh(z: Complex) -> ComplexResult {
     if let Some(r) = real_answer(z, sci::asinh) {
         return Ok(r);
@@ -826,14 +1270,30 @@ pub fn asinh(z: Complex) -> ComplexResult {
     })
 }
 
-/// `COSH⁻¹ z`, with real part ≥ 0 and imaginary part in (−π, π].
+/// Returns the principal inverse hyperbolic cosine `COSH⁻¹ z`, with real part ≥ 0 and
+/// imaginary part in (−π, π].
 ///
-/// The cut is the real axis below 1 and it belongs to the upper half-plane:
-/// `COSH⁻¹(−2)` is `1.316957897 + iπ` and `COSH⁻¹(0.5)` is `1.047197551i` (p. 62).
+/// The cut is the real axis below 1, and it belongs to the upper half-plane: `COSH⁻¹(−2)`
+/// is `1.316957897 + iπ` and `COSH⁻¹(0.5)` is `1.047197551i` (p. 62).
 ///
 /// # Errors
 ///
-/// Never fails for valid values; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, acosh};
+///
+/// let z = Complex::real("-2".parse()?);
+/// let w = acosh(z)?.value;
+/// assert_eq!(w, Complex::new("1.316957897".parse()?, "3.141592654".parse()?));
+/// // The real function is not defined below 1, but this one is.
+/// let half = Complex::real("0.5".parse()?);
+/// assert_eq!(acosh(half)?.value, Complex::new("0".parse()?, "1.047197551".parse()?));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn acosh(z: Complex) -> ComplexResult {
     if let Some(r) = real_answer(z, sci::acosh) {
         return Ok(r);
@@ -843,14 +1303,28 @@ pub fn acosh(z: Complex) -> ComplexResult {
     finish(b, if z.im.is_negative() { -angle } else { angle })
 }
 
-/// `TANH⁻¹ z = −i TAN⁻¹(iz)` (p. 62).
+/// Returns the principal inverse hyperbolic tangent `TANH⁻¹ z`, which is `−i TAN⁻¹(iz)`
+/// (p. 62).
 ///
-/// The cuts are the real axis beyond ±1, inherited from [`atan`]: `TANH⁻¹ x` has imaginary
-/// part `−π/2` for `x > 1` and `+π/2` for `x < −1`.
+/// The cuts are the real axis beyond ±1, inherited from [`atan`]: `TANH⁻¹ x` has
+/// imaginary part `−π/2` for `x > 1` and `+π/2` for `x < −1`.
 ///
 /// # Errors
 ///
 /// Returns [`Error::ImproperMath`] at the poles `z = ±1`.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, atanh};
+/// use hp15c_core::Error;
+///
+/// let z = Complex::real("2".parse()?);
+/// let w = atanh(z)?.value;
+/// assert_eq!(w, Complex::new("0.5493061443".parse()?, "-1.570796327".parse()?));
+/// assert_eq!(atanh(Complex::real("1".parse()?)), Err(Error::ImproperMath));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn atanh(z: Complex) -> ComplexResult {
     if let Some(r) = real_answer(z, sci::atanh) {
         return Ok(r);
@@ -862,8 +1336,24 @@ pub fn atanh(z: Complex) -> ComplexResult {
     })
 }
 
-/// Applies a one-number function to `z`, or returns `None` for a function that ignores
-/// the imaginary part (INT, FRAC, RND, x!, →H.MS, →H, →RAD and →DEG).
+/// Returns the result of the one-number function `f` on `z`, or `None` for a function
+/// that ignores the imaginary part.
+///
+/// Those are `Int`, `Frac`, `Round`, `Factorial`, `ToHms`, `ToHours`, `ToRad` and `ToDeg`
+/// of [`MonadicFn`].
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, monadic};
+/// use hp15c_core::MonadicFn;
+///
+/// let z = Complex::new("3".parse()?, "4".parse()?);
+/// let root = monadic(MonadicFn::Sqrt, z).transpose()?;
+/// assert_eq!(root.map(|r| r.value), Some(Complex::new("2".parse()?, "1".parse()?)));
+/// assert_eq!(monadic(MonadicFn::Factorial, z), None);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn monadic(f: MonadicFn, z: Complex) -> Option<ComplexResult> {
     Some(match f {
         MonadicFn::Sqrt => sqrt(z),
@@ -897,8 +1387,24 @@ pub fn monadic(f: MonadicFn, z: Complex) -> Option<ComplexResult> {
     })
 }
 
-/// Applies a two-number function to `y` and `x`, or returns `None` for Py,x and Cy,x,
-/// which ignore the imaginary parts.
+/// Returns the result of the two-number function `f` on `y` and `x`, or `None` for the
+/// permutations and combinations, which ignore the imaginary parts.
+///
+/// Only [`DyadicFn::Power`] has a complex version.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, dyadic};
+/// use hp15c_core::DyadicFn;
+///
+/// let y = Complex::new("1".parse()?, "1".parse()?);
+/// let x = Complex::real("8".parse()?);
+/// let power = dyadic(DyadicFn::Power, y, x).transpose()?;
+/// assert_eq!(power.map(|r| r.value), Some(Complex::real("16".parse()?)));
+/// assert_eq!(dyadic(DyadicFn::Permutations, y, x), None);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn dyadic(f: DyadicFn, y: Complex, x: Complex) -> Option<ComplexResult> {
     match f {
         DyadicFn::Power => Some(power(y, x)),
@@ -906,24 +1412,54 @@ pub fn dyadic(f: DyadicFn, y: Complex, x: Complex) -> Option<ComplexResult> {
     }
 }
 
-/// `→P` in Complex mode: replaces `a + ib` with `r + iθ`, with θ in `mode` units in
-/// (−180°, 180°].
+/// Returns `r + iθ`, the polar form of `z = a + ib`, with θ in `mode` units in (−180°,
+/// 180°] before rounding. A point just below the negative real axis rounds to −180°.
+///
+/// The real part of the result is the magnitude `r` and the imaginary part is the angle
+/// θ.
 ///
 /// # Errors
 ///
-/// Never fails for valid values; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, to_polar};
+/// use hp15c_core::AngleMode;
+///
+/// let z = Complex::new("3".parse()?, "4".parse()?);
+/// let w = to_polar(z, AngleMode::Deg)?.value;
+/// assert_eq!(w, Complex::new("5".parse()?, "53.13010235".parse()?));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn to_polar(z: Complex, mode: AngleMode) -> ComplexResult {
     conv::to_polar(z.re, z.im, mode).map(from_pair)
 }
 
-/// `→R` in Complex mode: replaces `r + iθ`, with θ in `mode` units, by `r cos θ + i r sin θ`.
+/// Returns the rectangular form of the polar `z = r + iθ`, with θ in `mode` units:
+/// `r cos θ + i r sin θ`.
 ///
 /// The angle is reduced exactly in its own units, so `r + i·180°` gives exactly `−r + 0i`
 /// (Advanced Functions Handbook p. 58).
 ///
 /// # Errors
 ///
-/// Never fails for valid values; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::complex::{Complex, to_rect};
+/// use hp15c_core::AngleMode;
+///
+/// let z = Complex::new("2".parse()?, "180".parse()?);
+/// let w = to_rect(z, AngleMode::Deg)?.value;
+/// assert_eq!(w, Complex::new("-2".parse()?, "0".parse()?));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn to_rect(z: Complex, mode: AngleMode) -> ComplexResult {
     conv::to_rect(z.re, z.im, mode).map(from_pair)
 }

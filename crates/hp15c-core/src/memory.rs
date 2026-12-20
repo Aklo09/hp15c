@@ -13,6 +13,21 @@ use std::fmt;
 pub const STAT_COUNT: usize = 6;
 
 /// A register address: `R0` to `R9`, `R.0` to `R.9`, or the index register I.
+///
+/// A `Reg` cannot name `R20` and above, which only an indirect address reaches. Build one
+/// with [`Reg::numbered`], [`Reg::dotted`] or [`Reg::I`]. Its `Display` text is `R3`,
+/// `R.3` or `I`. To label a register by its indirect number, which can go up to 65, use
+/// [`Reg::indirect_name`].
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{Digit, Reg};
+///
+/// assert_eq!(Reg::numbered(Digit::D3).to_string(), "R3");
+/// assert_eq!(Reg::dotted(Digit::D3).to_string(), "R.3");
+/// assert_eq!(Reg::I.to_string(), "I");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "RegRepr"))]
@@ -42,12 +57,12 @@ impl TryFrom<RegRepr> for Reg {
 }
 
 impl Reg {
-    /// `Rn`.
+    /// Returns the register `Rn`, for the digit `n`.
     pub const fn numbered(n: Digit) -> Reg {
         Reg(n.get())
     }
 
-    /// `R.n`.
+    /// Returns the register `R.n`, for the digit `n`.
     pub const fn dotted(n: Digit) -> Reg {
         Reg(n.get() + 10)
     }
@@ -55,13 +70,17 @@ impl Reg {
     /// The index register I.
     pub const I: Reg = Reg(INDEX_ID);
 
-    /// The name of data register `n` in indirect numbering, as the calculator writes it:
-    /// `R0` to `R9`, `R.0` to `R.9` for 10 to 19, and `R20` and up for the registers a
-    /// `DIM` adds. Use it to label what
+    /// Returns the name of data register `n` in indirect numbering, as the calculator
+    /// writes it.
+    ///
+    /// The names are `R0` to `R9`, `R.0` to `R.9` for 10 to 19, and `R20` and up for the
+    /// registers a `DIM` adds. Use it to label what
     /// [`Calculator::register_by_number`](crate::Calculator::register_by_number) reads.
     ///
-    /// It is an associated function because a `Reg` cannot hold R20 and up. A `Reg`'s
-    /// own text comes from its [`Display`](std::fmt::Display) implementation.
+    /// It is an associated function because a `Reg` cannot hold R20 and up. A `Reg`'s own
+    /// text comes from its [`Display`](std::fmt::Display) implementation.
+    ///
+    /// # Examples
     ///
     /// ```
     /// use hp15c_core::Reg;
@@ -74,14 +93,14 @@ impl Reg {
         Slot::Number(n).to_string()
     }
 
-    /// Internal number: `n` for `Rn` and `10 + n` for `R.n`, the same as in indirect
-    /// numbering, and 20 for I. In indirect numbering 20 is R20, so convert to a [`Slot`]
-    /// to address a register.
+    /// Returns the internal number: `n` for `Rn` and `10 + n` for `R.n`, the same as in
+    /// indirect numbering, and 20 for I. In indirect numbering 20 is R20, so convert to a
+    /// [`Slot`] to address a register.
     pub(crate) fn index(self) -> usize {
         usize::from(self.0)
     }
 
-    /// Which kind of register this is, with its digit.
+    /// Returns which kind of register this is, with its digit.
     pub(crate) fn kind(self) -> RegKind {
         match self.0 {
             INDEX_ID => RegKind::Index,
@@ -157,8 +176,8 @@ pub const SOLVE_REGISTERS: usize = 5;
 /// [`SOLVE_REGISTERS`]; the two together take this many, not the sum.
 pub const INTEGRATE_REGISTERS: usize = 23;
 
-/// The pool registers held while a SOLVE and a ∫ are in progress: none, a SOLVE alone
-/// [`SOLVE_REGISTERS`], and a ∫ with or without a SOLVE [`INTEGRATE_REGISTERS`].
+/// Returns the pool registers held while a SOLVE and a ∫ are in progress: none, a SOLVE
+/// alone [`SOLVE_REGISTERS`], and a ∫ with or without a SOLVE [`INTEGRATE_REGISTERS`].
 pub(crate) fn iteration_registers(solve_active: bool, integrate_active: bool) -> usize {
     match (solve_active, integrate_active) {
         (_, true) => INTEGRATE_REGISTERS,
@@ -189,8 +208,8 @@ pub(crate) struct PoolUsage {
 }
 
 impl PoolUsage {
-    /// The registers of the pool that nothing uses, or `None` if more are needed than the
-    /// pool has.
+    /// Returns the registers of the pool that nothing uses, or `None` if more are needed
+    /// than the pool has.
     pub fn free(self) -> Option<usize> {
         let data = usize::from(self.highest_data_register).saturating_sub(1);
         let complex = if self.complex { COMPLEX_REGISTERS } else { 0 };
@@ -212,27 +231,45 @@ impl PoolUsage {
     }
 }
 
-/// The memory allocation that MEM shows: `dd uu pp-b`.
+/// The memory allocation that MEM shows, in the form `dd uu pp-b`.
+///
+/// [`Calculator::memory_status`](crate::Calculator::memory_status) returns it. Its
+/// `Display` text is the display of MEM, with `dd`, `uu` and `pp` each right-aligned in
+/// two cells, such as `19 46  0-0`.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::Calculator;
+///
+/// let calc = Calculator::new();
+/// let status = calc.memory_status();
+/// assert_eq!(status.highest_data_register, 19);
+/// assert_eq!(status.to_string(), "19 46  0-0");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MemoryStatus {
-    /// `dd`: the highest allocated data register (1 to 65).
+    /// `dd`: the highest allocated data register, from 1 to 65.
     pub highest_data_register: u8,
-    /// `uu`: the pool registers that neither data, program memory, the complex stack, matrix
-    /// elements nor a SOLVE or ∫ in progress use.
+    /// `uu`: the pool registers that neither data, program memory, the complex stack,
+    /// matrix elements nor a SOLVE or ∫ in progress use.
     pub uncommitted_registers: u8,
     /// `pp`: the pool registers that program memory takes.
     pub program_registers: u8,
-    /// `b`: the bytes left in the last program register before another one is taken (0
-    /// to 6, and 0 when the program is empty).
+    /// `b`: the bytes left in the last program register before another one is taken, from
+    /// 0 to 6.
+    ///
+    /// It is 0 when the program is empty.
     pub spare_bytes: u8,
 }
 
 impl fmt::Display for MemoryStatus {
-    /// Formats as the display shows it, with `dd`, `uu` and `pp` each right-aligned in two
-    /// cells: `19 46  0-0`, `19 45  1-6`, ` 1 64  0-0`. Measured on an original HP-15C
-    /// (2026-12-09), and `uu` below 10 is placed like the others (`56  9  0-0`, check 39
-    /// in `docs/checks-round3.md`, 2026-12-12).
+    /// Formats as the display of MEM shows it, with `dd`, `uu` and `pp` each
+    /// right-aligned in two cells: `19 46  0-0`, `19 45  1-6`, ` 1 64  0-0`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The layout was measured on an original HP-15C (2026-12-09), and `uu` below 10
+        // is placed like the others (`56  9  0-0`, check 39 in `docs/checks-round3.md`,
+        // 2026-12-12).
         write!(
             f,
             "{:>2} {:>2} {:>2}-{}",
@@ -381,7 +418,7 @@ impl Memory {
         Ok(())
     }
 
-    /// The highest allocated data register, `dd` (1 to 65).
+    /// Returns the highest allocated data register, `dd` (1 to 65).
     pub fn highest(&self) -> u8 {
         u8::try_from(self.registers.len().saturating_sub(1)).or_invariant(MAX_HIGHEST)
     }
@@ -403,7 +440,8 @@ impl Memory {
         Ok(())
     }
 
-    /// The statistics registers R2 to R7 (n, Σx, Σx², Σy, Σy², Σxy), in that order.
+    /// Returns the statistics registers R2 to R7 (n, Σx, Σx², Σy, Σy², Σxy), in that
+    /// order.
     ///
     /// # Errors
     ///
@@ -440,13 +478,13 @@ impl Memory {
         Ok(())
     }
 
-    /// The index register I as a number, or zero if it holds a matrix descriptor (see
-    /// [`Memory::index_value`]).
+    /// Returns the index register I as a number, or zero if it holds a matrix descriptor
+    /// (see [`Memory::index_value`]).
     pub fn index_register(&self) -> Real {
         self.index.number_or_zero()
     }
 
-    /// The index register I, which holds a number or a matrix descriptor.
+    /// Returns the index register I, which holds a number or a matrix descriptor.
     pub fn index_value(&self) -> Value {
         self.index
     }

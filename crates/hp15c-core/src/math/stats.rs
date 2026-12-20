@@ -76,7 +76,7 @@ impl Sums {
         }
     }
 
-    /// The sums in R2 to R7 order.
+    /// Returns the sums in R2 to R7 order.
     pub fn to_array(self) -> [Real; STAT_COUNT] {
         [self.n, self.sx, self.sx2, self.sy, self.sy2, self.sxy]
     }
@@ -112,7 +112,7 @@ impl Sums {
         ops.finish(sums)
     }
 
-    /// The means `(x̄, ȳ)`.
+    /// Returns the means `(x̄, ȳ)`.
     ///
     /// # Errors
     ///
@@ -124,7 +124,7 @@ impl Sums {
         Ok(ops.finish((mx, my)))
     }
 
-    /// `n Σ² − (Σ)²` for the x terms (`y` false) or the y terms.
+    /// Returns `n Σ² − (Σ)²` for the x terms (`y` false) or the y terms.
     fn spread(self, ops: &mut Ops, y: bool) -> Real {
         let (sum, sum2) = if y {
             (self.sy, self.sy2)
@@ -136,14 +136,14 @@ impl Sums {
         ops.sub(a, b)
     }
 
-    /// `n Σxy − Σx Σy`.
+    /// Returns `n Σxy − Σx Σy`.
     fn cross(self, ops: &mut Ops) -> Real {
         let a = ops.mul(self.n, self.sxy);
         let b = ops.mul(self.sx, self.sy);
         ops.sub(a, b)
     }
 
-    /// The sample standard deviations `(sx, sy)`, with divisor `n − 1`.
+    /// Returns the sample standard deviations `(sx, sy)`, with divisor `n − 1`.
     ///
     /// Equal values give 0.
     ///
@@ -167,7 +167,8 @@ impl Sums {
         Ok(ops.finish((sx, sy)))
     }
 
-    /// The least-squares line `y = intercept + slope · x`, as `(intercept, slope)`.
+    /// Returns the least-squares line `y = intercept + slope · x`, as
+    /// `(intercept, slope)`.
     ///
     /// # Errors
     ///
@@ -194,7 +195,7 @@ impl Sums {
         Ok((intercept, slope))
     }
 
-    /// The estimate `ŷ` at `x` and the correlation coefficient `r`, as `(ŷ, r)`.
+    /// Returns the estimate `ŷ` at `x` and the correlation coefficient `r`, as `(ŷ, r)`.
     ///
     /// `r` is computed as `(n Σxy − Σx Σy) / √(dx · dy)` with the square root and the
     /// division done in `f64` and rounded once, because rounding the root to 10 digits

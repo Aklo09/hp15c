@@ -20,13 +20,30 @@ impl fmt::Display for Field {
     }
 }
 
-/// The keycodes of one program line.
+// The display lays the fields out in its cells slightly differently from this text; see
+// `Listing::display_cells`.
+/// The keycodes of one program line, such as `42,21,11` for `LBL A`.
 ///
-/// A line has one to three fields of two characters each. One field is shown alone, two
-/// are separated by a space and three by commas. The `Display` text is the Handbook
-/// listing format that the program files use: ` 2` for the digit 2, `43 32` for RTN,
-/// `44  1` for STO 1, `44,40, 1` for STO + 1 and `42,21,.1` for LBL .1. The display
-/// lays the fields out in its cells slightly differently (`Listing::display_cells`).
+/// [`Op::listing`](crate::Op::listing) returns it. A line has one to three fields of two
+/// characters each. The `Display` text is the Handbook listing format that the program
+/// files use: one field is shown alone, two are separated by a space and three by commas.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{Digit, Label, Op};
+///
+/// let listing = |op: Op| op.listing().map(|l| l.to_string());
+/// assert_eq!(listing(Op::Digit(Digit::D2)), Some(" 2".to_string()));
+/// assert_eq!(listing(Op::Rtn), Some("43 32".to_string()));
+/// assert_eq!(listing(Op::Label(Label::A)), Some("42,21,11".to_string()));
+/// // A `.` and the digit after it make one field: LBL .1.
+/// let dotted = Label::from_index(11).ok_or("no label .1")?;
+/// assert_eq!(listing(Op::Label(dotted)), Some("42,21,.1".to_string()));
+/// // An instruction that cannot be stored in a program has no listing.
+/// assert_eq!(listing(Op::ProgramMode), None);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Listing {
     fields: [Field; 3],
@@ -34,7 +51,7 @@ pub struct Listing {
 }
 
 impl Listing {
-    /// Builds a listing from one to three fields. Extra fields are dropped.
+    /// Creates a listing from one to three fields. Extra fields are dropped.
     pub(crate) fn new(fields: &[Field]) -> Listing {
         let mut out = [Field::Code(0); 3];
         let len = fields.len().min(3);
@@ -42,7 +59,7 @@ impl Listing {
         Listing { fields: out, len }
     }
 
-    /// The listing as the display shows it, in the power-up convention.
+    /// Returns the listing as the display shows it, in the power-up convention.
     ///
     /// Unlike the `Display` text, which is the format of program files, this follows the
     /// 10 digit cells of the display. A field is two cells: a one-digit code is a blank and
@@ -76,8 +93,8 @@ impl Listing {
 }
 
 impl Field {
-    /// The two display cells of the field, with a `.` mark after the first where a dotted
-    /// field has one: `42`, ` 2` or ` .2`.
+    /// Returns the two display cells of the field, with a `.` mark after the first where
+    /// a dotted field has one: `42`, ` 2` or ` .2`.
     fn cells(self) -> String {
         match self {
             Field::Code(c) => format!("{c:>2}"),

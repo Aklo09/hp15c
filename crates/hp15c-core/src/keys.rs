@@ -8,9 +8,29 @@ macro_rules! define_keys {
     ($( $(#[$doc:meta])* $name:ident, $mnemonic:literal, $code:literal; )*) => {
         /// A physical key of the HP-15C.
         ///
-        /// Variants are named after the key's primary label. The shifted functions
-        /// (gold `f` and blue `g` labels) are reached by pressing [`Key::F`] or
-        /// [`Key::G`] first.
+        /// Variants are named after the key's primary label. The shifted functions (gold
+        /// `f` and blue `g` labels) are reached by pressing [`Key::F`] or [`Key::G`]
+        /// first. [`Calculator::press`](crate::Calculator::press) takes one key, and
+        /// [`Calculator::press_keys`](crate::Calculator::press_keys) takes a string of
+        /// key mnemonics separated by white space.
+        ///
+        /// Each key has a text mnemonic, which [`Key::mnemonic`] returns and
+        /// [`str::parse`] reads back, and a keycode, the number the HP-15C shows for the
+        /// key in a program line. The mnemonic is the primary label in ASCII, with a few
+        /// exceptions such as `sqrt`, `RDN`, `x<>y` and `BSP`.
+        ///
+        /// # Examples
+        ///
+        /// ```
+        /// use hp15c_core::Key;
+        ///
+        /// assert_eq!("sqrt".parse::<Key>()?, Key::Sqrt);
+        /// assert_eq!(Key::Sqrt.mnemonic(), "sqrt");
+        /// // The √x key is in row 1, column 1 of the keycodes.
+        /// assert_eq!(Key::Sqrt.keycode(), 11);
+        /// assert_eq!(Key::ALL.len(), 39);
+        /// # Ok::<(), hp15c_core::ParseKeyError>(())
+        /// ```
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
         pub enum Key {
@@ -18,16 +38,44 @@ macro_rules! define_keys {
         }
 
         impl Key {
-            /// All 39 keys in keyboard order (row by row, left to right).
+            /// All 39 keys in keyboard order, row by row and left to right.
             pub const ALL: [Key; 39] = [ $( Key::$name, )* ];
 
-            /// The HP keycode: row × 10 + column, with column 10 written as 0. Digit
-            /// keys use the digit itself (so `0` is 0 and `7` is 7).
+            /// Returns the HP keycode: row × 10 + column, with column 10 written as 0.
+            ///
+            /// Digit keys use the digit itself, so `0` is 0 and `7` is 7.
+            ///
+            /// # Examples
+            ///
+            /// ```
+            /// use hp15c_core::Key;
+            ///
+            /// assert_eq!(Key::Enter.keycode(), 36);
+            /// // Column 10 is written as 0: `÷` is row 1, column 10.
+            /// assert_eq!(Key::Divide.keycode(), 10);
+            /// assert_eq!(Key::D7.keycode(), 7);
+            /// ```
             pub fn keycode(self) -> u8 {
                 match self { $( Key::$name => $code, )* }
             }
 
-            /// The text mnemonic of the key, for example `"R/S"` or `"x<>y"`.
+            /// Returns the text mnemonic of the key, for example `"R/S"` or `"x<>y"`.
+            ///
+            /// The mnemonics are the words that
+            /// [`Calculator::press_keys`](crate::Calculator::press_keys) reads.
+            /// [`str::parse`] reads one back.
+            ///
+            /// # Examples
+            ///
+            /// ```
+            /// use hp15c_core::Key;
+            ///
+            /// assert_eq!(Key::RunStop.mnemonic(), "R/S");
+            /// assert_eq!(Key::SwapXY.mnemonic(), "x<>y");
+            /// for key in Key::ALL {
+            ///     assert_eq!(key.mnemonic().parse(), Ok(key));
+            /// }
+            /// ```
             pub fn mnemonic(self) -> &'static str {
                 match self { $( Key::$name => $mnemonic, )* }
             }
@@ -116,26 +164,42 @@ define_keys! {
     Add, "+", 40;
 }
 
-/// The labels printed on and around one key, from [`Key::labels`].
+/// The labels printed on and around one key, as [`Key::labels`] returns them.
 ///
-/// These are the printed labels. USER mode swaps the primary and gold functions of the
-/// A to E keys (the top row) but not what is printed, so the labels do not change with
-/// it. The symbols are the calculator's own (`√x`, `÷`, `−` U+2212, `Σ+`, `SIN⁻¹`). The
+/// These are the printed labels. USER mode swaps the primary and gold functions of the A
+/// to E keys (the top row) but not what is printed, so the labels do not change with it.
+/// The symbols are the calculator's own (`√x`, `÷`, `−` U+2212, `Σ+`, `SIN⁻¹`). The
 /// exchange keys read `⇄`, where the faceplate prints `≷`.
+///
+/// The struct may grow, so build it only with [`Key::labels`].
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::Key;
+///
+/// let labels = Key::Sqrt.labels();
+/// assert_eq!(labels.primary, "√x");
+/// assert_eq!(labels.gold, Some("A"));
+/// assert_eq!(labels.blue, Some("x²"));
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct KeyLabels {
     /// The label on the key top, such as `"√x"`, `"ENTER"` or `"f"`.
     pub primary: &'static str,
-    /// The gold label above the key, such as `"A"` on the √x key. `None` for ON, `f`
-    /// and `g`.
+    /// The gold label above the key, such as `"A"` on the √x key.
+    ///
+    /// It is `None` for ON, `f` and `g`.
     pub gold: Option<&'static str>,
-    /// The blue label on the slanted front face of the key, such as `"x²"` on the √x
-    /// key. `None` for ON, `f` and `g`.
+    /// The blue label on the slanted front face of the key, such as `"x²"` on the √x key.
+    ///
+    /// It is `None` for ON, `f` and `g`.
     pub blue: Option<&'static str>,
-    /// The gold label printed once over a bracket spanning several keys. It is
-    /// `Some("CLEAR")` on GSB, R↓, x⇄y and ←, whose own gold labels (`Σ`, `PRGM`,
-    /// `REG`, `PREFIX`) sit under that bracket. `None` on every other key.
+    /// The gold label printed once over a bracket that spans several keys.
+    ///
+    /// It is `Some("CLEAR")` on GSB, R↓, x⇄y and ←, whose own gold labels (`Σ`, `PRGM`,
+    /// `REG`, `PREFIX`) sit under that bracket. It is `None` on every other key.
     pub bracket: Option<&'static str>,
 }
 
@@ -168,28 +232,42 @@ impl KeyLabels {
     }
 }
 
-/// Where a key sits on the keyboard. See [`Key::position`].
+/// Where a key sits on the keyboard, as [`Key::position`] returns it.
+///
+/// Positions count from the top left of a keyboard of [`Key::ROWS`] rows and
+/// [`Key::COLUMNS`] columns.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::Key;
+///
+/// let position = Key::Sqrt.position();
+/// assert_eq!((position.row, position.col, position.height), (0, 0, 1));
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeyPosition {
-    /// Row of the key's top edge, 0 to 3 from the top.
+    /// The row of the key's top edge, from 0 at the top to 3.
     pub row: usize,
-    /// Column, 0 to 9 from the left.
+    /// The column, from 0 at the left to 9.
     pub col: usize,
-    /// How many rows the key spans: 2 for ENTER, 1 for every other key.
+    /// The number of rows the key spans: 2 for ENTER and 1 for every other key.
     pub height: usize,
 }
 
 impl Key {
-    /// Number of rows of the keyboard.
+    /// The number of rows of the keyboard.
     pub const ROWS: usize = 4;
-    /// Number of columns of the keyboard.
+    /// The number of columns of the keyboard.
     pub const COLUMNS: usize = 10;
 
-    /// The place of this key on the keyboard, for drawing it.
+    /// Returns the place of this key on the keyboard, for drawing it.
     ///
     /// [`Key::ALL`] lists the keys row by row. Rows 0 to 2 hold ten keys each. ENTER is
     /// the sixth key of row 2 and also covers the sixth column of row 3, so row 3 holds
     /// nine keys and skips that column.
+    ///
+    /// # Examples
     ///
     /// ```
     /// use hp15c_core::Key;
@@ -217,8 +295,11 @@ impl Key {
         }
     }
 
-    /// The labels printed on and around this key, for drawing the keyboard. See
-    /// [`KeyLabels`] for what each field holds.
+    /// Returns the labels printed on and around this key, for drawing the keyboard.
+    ///
+    /// See [`KeyLabels`] for what each field holds.
+    ///
+    /// # Examples
     ///
     /// ```
     /// use hp15c_core::Key;
@@ -277,7 +358,9 @@ impl Key {
         }
     }
 
-    /// The key that types the digit `d`; the inverse of [`Key::digit`].
+    /// Returns the key that types the digit `d`; the inverse of [`Key::digit`].
+    ///
+    /// # Examples
     ///
     /// ```
     /// use hp15c_core::{Digit, Key};
@@ -301,7 +384,16 @@ impl Key {
         }
     }
 
-    /// The digit on a digit key (`D0` to `D9`), or `None` for any other key.
+    /// Returns the digit on a digit key (`D0` to `D9`), or `None` for any other key.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Digit, Key};
+    ///
+    /// assert_eq!(Key::D7.digit(), Some(Digit::D7));
+    /// assert_eq!(Key::Enter.digit(), None);
+    /// ```
     pub fn digit(self) -> Option<Digit> {
         match self {
             Key::D0 => Some(Digit::D0),
@@ -344,7 +436,21 @@ impl FromStr for Key {
     }
 }
 
-/// A mnemonic in a key sequence that names no key.
+/// The error of reading a key mnemonic that names no key.
+///
+/// The field holds the text that was not a mnemonic. Parsing a [`Key`] returns this
+/// error, and so does [`Calculator::press_keys`](crate::Calculator::press_keys) for the
+/// first word that is not a mnemonic.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{Key, ParseKeyError};
+///
+/// let err = "ENTRE".parse::<Key>().unwrap_err();
+/// assert_eq!(err, ParseKeyError("ENTRE".to_string()));
+/// assert_eq!(err.to_string(), "unknown key mnemonic `ENTRE`");
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[error("unknown key mnemonic `{0}`")]
 pub struct ParseKeyError(pub String);

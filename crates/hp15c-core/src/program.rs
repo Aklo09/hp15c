@@ -63,55 +63,57 @@ impl TryFrom<ProgramRepr> for Program {
 }
 
 impl Program {
-    /// An empty program at line 000.
+    /// Creates an empty program at line 000.
     #[cfg(test)]
     pub fn new() -> Program {
         Program::default()
     }
 
-    /// The number of lines (not counting line 000).
+    /// Returns the number of lines, not counting line 000.
     pub fn len(&self) -> usize {
         self.lines.len()
     }
 
-    /// Whether there are no lines.
+    /// Returns `true` if there are no lines.
     #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.lines.is_empty()
     }
 
-    /// The current line number, from 0 (line 000) to [`Program::len`].
+    /// Returns the current line number, from 0 (line 000) to [`Program::len`].
     pub fn current(&self) -> usize {
         self.current
     }
 
-    /// The instruction on line `n`, counting from 1. Returns `None` for line 000 and for
-    /// lines past the end.
+    /// Returns the instruction on line `n`, counting from 1.
+    ///
+    /// Returns `None` for line 000 and for lines past the end.
     pub fn line(&self, n: usize) -> Option<Op> {
         self.lines.get(n.checked_sub(1)?).copied()
     }
 
-    /// The instruction on the current line, or `None` at line 000.
+    /// Returns the instruction on the current line, or `None` at line 000.
     pub fn current_op(&self) -> Option<Op> {
         self.line(self.current)
     }
 
-    /// All lines in order, starting with line 001.
+    /// Returns all lines in order, starting with line 001.
     pub fn lines(&self) -> &[Op] {
         &self.lines
     }
 
-    /// The program memory the lines take, in bytes.
+    /// Returns the program memory the lines take, in bytes.
     pub fn bytes(&self) -> usize {
         self.lines.iter().map(|op| usize::from(op.bytes())).sum()
     }
 
-    /// The pool registers the program takes, pp: the bytes divided by 7, rounded up.
+    /// Returns the pool registers the program takes, pp: the bytes divided by 7, rounded
+    /// up.
     pub fn registers(&self) -> usize {
         self.registers_with(0)
     }
 
-    /// The pool registers the program would take with `extra` more bytes.
+    /// Returns the pool registers the program would take with `extra` more bytes.
     pub fn registers_with(&self, extra: usize) -> usize {
         (self.bytes() + extra).div_ceil(BYTES_PER_REGISTER)
     }
@@ -124,8 +126,9 @@ impl Program {
         self.current += 1;
     }
 
-    /// Deletes the current line and moves to the line before it. Does nothing at line
-    /// 000.
+    /// Deletes the current line and moves to the line before it.
+    ///
+    /// Does nothing at line 000.
     pub fn delete(&mut self) {
         if self.current > 0 {
             self.lines.remove(self.current - 1);
@@ -133,8 +136,9 @@ impl Program {
         }
     }
 
-    /// Replaces every line with `lines` and moves to line 000. Memory limits are not
-    /// checked here.
+    /// Replaces every line with `lines` and moves to line 000.
+    ///
+    /// Memory limits are not checked here.
     pub(crate) fn replace_lines(&mut self, lines: Vec<Op>) {
         self.lines = lines;
         self.current = 0;
@@ -171,8 +175,8 @@ impl Program {
         Ok(())
     }
 
-    /// The line of the first `LBL label`, searching forward from the line after `from`,
-    /// wrapping through line 000 and ending with line `from` itself.
+    /// Returns the line of the first `LBL label`, searching forward from the line after
+    /// `from`, wrapping through line 000 and ending with line `from` itself.
     ///
     /// Duplicate labels are allowed; the first one met wins. Returns `None` if no line
     /// carries the label.

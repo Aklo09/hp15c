@@ -1,4 +1,28 @@
 //! Coordinate, time and angle-unit conversions.
+//!
+//! Use [`to_polar`] and [`to_rect`] to change between rectangular and polar coordinates,
+//! [`to_hms`] and [`to_hours`] to change between decimal hours and the `H.MMSSss` format,
+//! and [`to_radians`] and [`to_degrees`] to change the unit of an angle. Only the
+//! coordinate conversions depend on an [`AngleMode`]. The `H.MMSSss` format holds hours
+//! before the decimal point, then two digits of minutes, two of seconds and the decimals
+//! of the seconds, so `1.140420` is 1 hour 14 minutes 4.20 seconds.
+//!
+//! Except for the `H.MMSSss` conversions, the functions compute in `f64` and round the
+//! result to 10 digits, as the functions of [`sci`](super::sci) do. A result above
+//! `9.999999999E99` in magnitude becomes `±9.999999999E99` and sets `overflow`.
+//!
+//! # Examples
+//!
+//! ```
+//! use hp15c_core::Real;
+//! use hp15c_core::math::conv::{to_hms, to_hours};
+//!
+//! let hours: Real = "1.2345".parse()?;
+//! // 0.2345 hours is 14 minutes and 4.2 seconds.
+//! assert_eq!(to_hms(hours).value, "1.14042".parse()?);
+//! assert_eq!(to_hours("1.14042".parse()?).value, hours);
+//! # Ok::<(), hp15c_core::ParseRealError>(())
+//! ```
 
 use super::sci::{from_radians, sin_cos};
 use crate::error::Error;
@@ -6,11 +30,13 @@ use crate::invariant::Invariant;
 use crate::number::{Arith, Real};
 use crate::op::AngleMode;
 
-/// Largest number of decimals for which the H.MS conversions use exact 128-bit
-/// integers. Smaller values go through a single `Real` multiplication or division.
+/// The largest number of decimals for which the H.MS conversions use exact 128-bit
+/// integers.
+///
+/// Smaller values go through a single `Real` multiplication or division.
 const EXACT_DECIMALS: i32 = 20;
 
-/// Two rounded results as a pair, keeping the overflow of either.
+/// Combines two rounded results as a pair, keeping the overflow of either.
 fn pair(a: Arith, b: Arith) -> Arith<(Real, Real)> {
     Arith {
         value: (a.value, b.value),
@@ -18,13 +44,34 @@ fn pair(a: Arith, b: Arith) -> Arith<(Real, Real)> {
     }
 }
 
-/// Converts rectangular `(x, y)` to polar `(r, θ)`, with θ in `mode` units.
+/// Returns the polar form `(r, θ)` of the point `(x, y)`, with θ in `mode` units.
 ///
-/// θ lies in (−180°, 180°].
+/// `r` is the distance from the origin. Before rounding, θ lies in (−180°, 180°], which
+/// is (−200, 200] grad and (−π, π] radians, so a point on the negative x axis gives +180°
+/// and not −180°. A point just below that axis rounds to −180°.
+/// The origin gives `(0, 0)`. `overflow` is set if `r` is out of the range.
 ///
 /// # Errors
 ///
-/// Never fails for valid values; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::conv::to_polar;
+/// use hp15c_core::{AngleMode, Real};
+///
+/// let (x, y) = (Real::from(3_u8), Real::from(4_u8));
+/// let (r, theta) = to_polar(x, y, AngleMode::Deg)?.value;
+/// assert_eq!(r, Real::from(5_u8));
+/// assert_eq!(theta.to_string(), "5.313010235E1");
+///
+/// // The negative x axis is at +180°.
+/// let (_, theta) = to_polar(-Real::ONE, Real::ZERO, AngleMode::Deg)?.value;
+/// assert_eq!(theta, Real::from(180_u8));
+/// # Ok::<(), hp15c_core::Error>(())
+/// ```
 pub fn to_polar(x: Real, y: Real, mode: AngleMode) -> Result<Arith<(Real, Real)>, Error> {
     let (xf, yf) = (x.to_f64(), y.to_f64());
     let r = Real::from_f64(xf.hypot(yf))?;
@@ -32,13 +79,32 @@ pub fn to_polar(x: Real, y: Real, mode: AngleMode) -> Result<Arith<(Real, Real)>
     Ok(pair(r, theta))
 }
 
-/// Converts polar `(r, θ)`, with θ in `mode` units, to rectangular `(x, y)`.
+/// Returns the rectangular form `(x, y)` of the point with radius `r` and angle `theta`
+/// in `mode` units.
 ///
-/// Right angles are exact: `r = 1`, `θ = 90°` gives `x = 0`.
+/// The angle is reduced exactly, as [`sin`](super::sci::sin) and [`cos`](super::sci::cos)
+/// do, so right angles give exact results: `r = 1`, `θ = 90°` gives `x = 0`.
 ///
 /// # Errors
 ///
-/// Never fails for valid values; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::conv::to_rect;
+/// use hp15c_core::{AngleMode, Real};
+///
+/// // The cosine of 90° is exactly zero, not 6×10⁻¹⁷ as in binary floating point.
+/// let (x, y) = to_rect(Real::ONE, Real::from(90_u8), AngleMode::Deg)?.value;
+/// assert_eq!((x, y), (Real::ZERO, Real::ONE));
+///
+/// let (x, y) = to_rect(Real::from(2_u8), Real::from(30_u8), AngleMode::Deg)?.value;
+/// assert_eq!(x.to_string(), "1.732050808E0");
+/// assert_eq!(y, Real::ONE);
+/// # Ok::<(), hp15c_core::Error>(())
+/// ```
 pub fn to_rect(r: Real, theta: Real, mode: AngleMode) -> Result<Arith<(Real, Real)>, Error> {
     let (s, c) = sin_cos(theta, mode);
     let rf = r.to_f64();
@@ -46,8 +112,9 @@ pub fn to_rect(r: Real, theta: Real, mode: AngleMode) -> Result<Arith<(Real, Rea
 }
 
 /// Splits `|x|` into `(decimals, whole, fraction)` with
-/// `|x| = whole + fraction / 10^decimals`. Returns `None` if `x` has no fractional part
-/// or too many decimals for exact work.
+/// `|x| = whole + fraction / 10^decimals`.
+///
+/// Returns `None` if `x` has no fractional part or too many decimals for exact work.
 fn split(x: Real) -> Option<(u32, u128, u128)> {
     let decimals = 9 - i32::from(x.exponent());
     if decimals <= 0 || decimals > EXACT_DECIMALS {
@@ -73,8 +140,10 @@ fn scaled(x: Real, num: u32, den: u32) -> Arith {
     }
 }
 
-/// One pass of the hours-to-minutes conversion: `int(v) + 0.6 × frac(v)`, with the
-/// product and the sum each rounded to 10 digits. `overflow` is set if either overflows.
+/// Performs one pass of the hours-to-minutes conversion: `int(v) + 0.6 × frac(v)`, with
+/// the product and the sum each rounded to 10 digits.
+///
+/// `overflow` is set if either overflows.
 fn hms_step(v: Real) -> Arith {
     let scaled = v.fract().times(Real::from_scaled(false, 6, -1));
     let sum = v.trunc().plus(scaled.value);
@@ -84,27 +153,45 @@ fn hms_step(v: Real) -> Arith {
     }
 }
 
-/// Converts decimal hours to H.MMSSss (hours, minutes, seconds with decimals).
+/// Converts decimal hours `x` to the `H.MMSSss` format.
 ///
-/// `1.2345` gives `1.140420`. The conversion runs on `|x|` and the sign is restored.
+/// `1.2345` hours is 1 hour 14 minutes 4.2 seconds, which is `1.140420`. The sign is
+/// carried over to the whole value, and an integer is returned unchanged.
 ///
-/// The calculator rounds to 10 digits after each step, so the last digit can differ
-/// from the exactly rounded result, and 59 minutes 60 seconds never appears:
-/// `1.999999999` gives `1.595999999`. This follows a model fitted to five measurements
-/// on an original HP-15C (issue 13), with every operation rounded to 10 digits:
+/// The calculator rounds to 10 digits after each of two steps, one for the minutes and
+/// one for the seconds. So the last digit can differ from the exactly rounded result:
+/// `1.999999999` hours gives `1.595999999`.
 ///
-/// ```text
-/// step(v) = int(v) + 0.6 × frac(v)
-/// result  = step(step(|x|) × 100) ÷ 100
+/// # Examples
+///
 /// ```
+/// use hp15c_core::math::conv::to_hms;
+/// use hp15c_core::Real;
 ///
-/// The first step turns the fraction of an hour into minutes and the second turns the
-/// fraction of a minute into seconds. It is not the calculator's actual routine. The
-/// five measurements were all positive values above 1 with at most ten digits; an
-/// original HP-15C also gives −1.3, 0.3 and 1E15 for −1.5, 0.5 and 1E15 (2026-12-09),
-/// which covers negative `x`, `|x|` below 1 and `|x|` so large that `step(|x|) × 100`
-/// needs more than 10 digits.
+/// let x: Real = "1.2345".parse()?;
+/// assert_eq!(to_hms(x).value, "1.14042".parse()?);
+/// // A negative value converts as its magnitude does.
+/// assert_eq!(to_hms(-x).value, "-1.14042".parse()?);
+///
+/// // Just below 2 hours, the result is 1 hour 59 minutes 59.99999 seconds.
+/// let almost: Real = "1.999999999".parse()?;
+/// assert_eq!(to_hms(almost).value, "1.595999999".parse()?);
+/// # Ok::<(), hp15c_core::ParseRealError>(())
+/// ```
 pub fn to_hms(x: Real) -> Arith {
+    // This follows a model fitted to five measurements on an original HP-15C (issue 13),
+    // with every operation rounded to 10 digits:
+    //
+    //     step(v) = int(v) + 0.6 × frac(v)
+    //     result  = step(step(|x|) × 100) ÷ 100
+    //
+    // The first step turns the fraction of an hour into minutes and the second turns the
+    // fraction of a minute into seconds. It is not the calculator's actual routine. The
+    // five measurements were all positive values above 1 with at most ten digits; an
+    // original HP-15C also gives −1.3, 0.3 and 1E15 for −1.5, 0.5 and 1E15 (2026-12-09),
+    // which covers negative `x`, `|x|` below 1 and `|x|` so large that `step(|x|) × 100`
+    // needs more than 10 digits. The conversion runs on `|x|` and the sign is restored.
+    // With this model 59 minutes 60 seconds never appears: 1.999999999 gives 1.595999999.
     if x.is_integer() {
         return Arith {
             value: x,
@@ -129,10 +216,27 @@ pub fn to_hms(x: Real) -> Arith {
     }
 }
 
-/// Converts H.MMSSss to decimal hours. The inverse of [`to_hms`].
+/// Converts a time in the `H.MMSSss` format to decimal hours.
 ///
-/// `1.140420` gives `1.2345`. The sign applies to the whole value. Minutes and seconds
-/// are not checked to be below 60.
+/// `1.140420` is `1.2345`. This is the inverse of [`to_hms`], up to the rounding of that
+/// function. The minutes and the seconds are not checked to be below 60, and the sign
+/// applies to the whole value. The result is rounded once from the exact value.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::conv::{to_hms, to_hours};
+/// use hp15c_core::Real;
+///
+/// assert_eq!(to_hours("1.14042".parse()?).value, "1.2345".parse()?);
+/// // 60 minutes are accepted: 1 hour 60 minutes is 2 hours.
+/// assert_eq!(to_hours("1.6".parse()?).value, Real::from(2_u8));
+///
+/// // `to_hms` keeps 9 decimals, so converting back can differ in the last digits.
+/// let hms = to_hms("1.999999999".parse()?).value;
+/// assert_eq!(to_hours(hms).value, "1.999999997".parse()?);
+/// # Ok::<(), hp15c_core::ParseRealError>(())
+/// ```
 pub fn to_hours(x: Real) -> Arith {
     if x.is_integer() {
         return Arith {
@@ -158,20 +262,50 @@ pub fn to_hours(x: Real) -> Arith {
     Real::from_wide(x.is_negative(), mantissa, exp10)
 }
 
-/// Converts degrees to radians.
+/// Converts an angle `x` in degrees to radians, rounded to 10 digits.
+///
+/// This does not depend on any angle mode.
 ///
 /// # Errors
 ///
-/// Never fails for a valid `Real`; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::conv::to_radians;
+/// use hp15c_core::Real;
+///
+/// let pi = to_radians(Real::from(180_u8))?.value;
+/// assert_eq!(pi.to_string(), "3.141592654E0");
+/// # Ok::<(), hp15c_core::Error>(())
+/// ```
 pub fn to_radians(x: Real) -> Result<Arith, Error> {
     Real::from_f64(x.to_f64().to_radians())
 }
 
-/// Converts radians to degrees.
+/// Converts an angle `x` in radians to degrees, rounded to 10 digits.
+///
+/// This does not depend on any angle mode.
 ///
 /// # Errors
 ///
-/// Never fails for a valid `Real`; the `Result` keeps the signature uniform.
+/// Never fails. It returns a `Result` only to match the signature of the functions in
+/// this module that can fail.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::conv::to_degrees;
+/// use hp15c_core::Real;
+///
+/// assert_eq!(to_degrees(Real::ONE)?.value.to_string(), "5.729577951E1");
+/// // The held π is 4×10⁻¹⁰ too large, which rounding to 10 digits hides.
+/// let half_turn = to_degrees(hp15c_core::math::sci::pi())?.value;
+/// assert_eq!(half_turn, Real::from(180_u8));
+/// # Ok::<(), hp15c_core::Error>(())
+/// ```
 pub fn to_degrees(x: Real) -> Result<Arith, Error> {
     Real::from_f64(x.to_f64().to_degrees())
 }

@@ -31,7 +31,7 @@ pub(crate) struct Flags {
 }
 
 impl Flags {
-    /// Whether flag `n` is set.
+    /// Returns `true` if flag `n` is set.
     ///
     /// # Errors
     ///
@@ -57,12 +57,12 @@ impl Flags {
         Ok(())
     }
 
-    /// Whether the complex-mode flag (flag 8) is set.
+    /// Returns `true` if the complex-mode flag (flag 8) is set.
     pub fn complex(&self) -> bool {
         self.bits[COMPLEX_BIT]
     }
 
-    /// Whether the overflow flag (flag 9) is set.
+    /// Returns `true` if the overflow flag (flag 9) is set.
     pub fn overflow(&self) -> bool {
         self.bits[OVERFLOW_BIT]
     }

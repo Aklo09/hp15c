@@ -1,5 +1,23 @@
-//! Factorial and gamma function, permutations and combinations. The random number
-//! generator behind RAN# is internal to the calculator.
+//! Factorial, permutations and combinations.
+//!
+//! [`factorial`] also gives the gamma function, Γ(x + 1), for a number that is not an
+//! integer. [`permutations`] and [`combinations`] count the ordered and unordered
+//! selections of `x` items from `y`. Each returns the result rounded to 10 digits. A
+//! result above `9.999999999E99` clamps to that value and sets `overflow`.
+//!
+//! # Examples
+//!
+//! ```
+//! use hp15c_core::math::prob::combinations;
+//! use hp15c_core::Real;
+//!
+//! // The number of poker hands: 5 cards from 52.
+//! let hands = combinations(Real::from(52_u8), Real::from(5_u8))?;
+//! assert_eq!(hands.value, Real::from(2_598_960_u32));
+//! # Ok::<(), hp15c_core::Error>(())
+//! ```
+
+// The random number generator behind RAN# is `Rng` below. It is internal to the calculator.
 
 use crate::error::Error;
 use crate::invariant::Invariant;
@@ -42,7 +60,7 @@ impl Wide {
         self.mant /= u128::from(d);
     }
 
-    /// Whether the value is certainly above `9.999999999E99`.
+    /// Returns `true` if the value is certainly above `9.999999999E99`.
     fn overflowed(&self) -> bool {
         let digits = self.mant.checked_ilog10().map_or(0, |l| l + 1);
         i64::from(digits) + i64::from(self.exp) >= 102
@@ -74,8 +92,10 @@ const LANCZOS: [f64; 9] = [
     1.505_632_735_149_311_6e-7,
 ];
 
-/// The gamma function for real `z`, in `f64`. Poles (zero and the negative integers)
-/// are the caller's concern; arguments above 200 return infinity.
+/// Returns the gamma function for real `z`, in `f64`.
+///
+/// Poles (zero and the negative integers) are the caller's concern; arguments above 200
+/// return infinity.
 pub(crate) fn gamma(z: f64) -> f64 {
     if z > 200.0 {
         return f64::INFINITY;
@@ -98,7 +118,7 @@ pub(crate) fn gamma(z: f64) -> f64 {
     (2.0 * PI).sqrt() * half * (-t).exp() * half * series
 }
 
-/// Γ(x + 1) for a `Real` argument `x`.
+/// Returns Γ(x + 1) for a `Real` argument `x`.
 ///
 /// `x + 1` is never rounded to a `Real`: for x between 9 and 10 it needs 11 digits, and
 /// rounding it would cost the last digit of the result. Where `x + 1` is at least 0.5 the
@@ -137,14 +157,42 @@ fn gamma_plus_one(x: Real) -> f64 {
     PI / (sign * (PI * d.to_f64()).sin() * gamma(-x.to_f64()))
 }
 
-/// `x!` for a non-negative integer, or Γ(x + 1) otherwise.
+/// Returns `x!` for a non-negative integer `x`, or Γ(x + 1) when `x` is not an integer.
 ///
-/// Integers up to 69 are computed exactly and rounded once: `69!` is
-/// `1.711224524E98`. `70!` and larger overflow.
+/// An integer from 0 to 69 is computed with 27 digits and rounded once to 10: `69!` is
+/// `1.711224524E98`. From `70!` up, and for an integer of 10 digits or more, the result
+/// clamps to `9.999999999E99` and sets `overflow`.
+///
+/// A number that is not an integer, negative or not, gives Γ(x + 1), computed in `f64`
+/// and rounded to 10 digits. The sum `x + 1` is not rounded to 10 digits first, and near
+/// a negative integer, where Γ has a pole, the distance to that integer is taken exactly,
+/// so the result keeps its digits. A result above the range clamps and sets `overflow`;
+/// one below `1E-99` becomes 0.
 ///
 /// # Errors
 ///
 /// Returns [`Error::ImproperMath`] if `x` is a negative integer.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::prob::factorial;
+/// use hp15c_core::{Error, Real};
+///
+/// assert_eq!(factorial(Real::from(5_u8))?.value, Real::from(120_u8));
+///
+/// // 70! is above the range.
+/// let too_big = factorial(Real::from(70_u8))?;
+/// assert!(too_big.overflow);
+/// assert_eq!(too_big.value, "9.999999999e99".parse()?);
+///
+/// // Γ(1.5) is √π / 2, and (−½)! is Γ(½) = √π.
+/// assert_eq!(factorial("0.5".parse()?)?.value.to_string(), "8.862269255E-1");
+/// assert_eq!(factorial("-0.5".parse()?)?.value.to_string(), "1.772453851E0");
+///
+/// assert_eq!(factorial(-Real::ONE), Err(Error::ImproperMath));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn factorial(x: Real) -> Result<Arith, Error> {
     if x.is_integer() {
         if x.is_negative() {
@@ -176,12 +224,29 @@ fn check_counts(y: Real, x: Real) -> Result<(), Error> {
     }
 }
 
-/// Permutations `Py,x = y! / (y − x)!`.
+/// Returns the number of permutations of `x` items out of `y`, `y! / (y − x)!`, rounded
+/// to 10 digits.
+///
+/// A result above the range clamps and sets `overflow`.
 ///
 /// # Errors
 ///
 /// Returns [`Error::ImproperMath`] unless `y` and `x` are non-negative integers below
-/// 10^10 with `x ≤ y`.
+/// 10¹⁰ with `x ≤ y`.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::prob::permutations;
+/// use hp15c_core::{Error, Real};
+///
+/// // The first three places of a race of ten runners: 10 × 9 × 8.
+/// let (y, x) = (Real::from(10_u8), Real::from(3_u8));
+/// assert_eq!(permutations(y, x)?.value, Real::from(720_u16));
+/// // `x` cannot exceed `y`.
+/// assert_eq!(permutations(x, y), Err(Error::ImproperMath));
+/// # Ok::<(), Error>(())
+/// ```
 pub fn permutations(y: Real, x: Real) -> Result<Arith, Error> {
     check_counts(y, x)?;
     let count = x.to_integer().or_invariant(0);
@@ -196,12 +261,28 @@ pub fn permutations(y: Real, x: Real) -> Result<Arith, Error> {
     Ok(product.into_arith())
 }
 
-/// Combinations `Cy,x = y! / (x! (y − x)!)`.
+/// Returns the number of combinations of `x` items out of `y`, `y! / (x! (y − x)!)`,
+/// rounded to 10 digits.
+///
+/// A result above the range clamps and sets `overflow`.
 ///
 /// # Errors
 ///
 /// Returns [`Error::ImproperMath`] unless `y` and `x` are non-negative integers below
-/// 10^10 with `x ≤ y`.
+/// 10¹⁰ with `x ≤ y`.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::math::prob::combinations;
+/// use hp15c_core::{Error, Real};
+///
+/// let (y, x) = (Real::from(1000_u16), Real::from(500_u16));
+/// // C(1000, 500) is about 2.7×10²⁹⁹.
+/// assert!(combinations(y, x)?.overflow);
+/// assert_eq!(combinations(x, -Real::ONE), Err(Error::ImproperMath));
+/// # Ok::<(), Error>(())
+/// ```
 pub fn combinations(y: Real, x: Real) -> Result<Arith, Error> {
     check_counts(y, x)?;
     // C(y, x) = C(y, y − x); the smaller count needs fewer steps.
@@ -245,14 +326,15 @@ impl Rng {
         self.current()
     }
 
-    /// The seed as a number in [0, 1), without advancing the generator.
+    /// Returns the seed as a number in [0, 1), without advancing the generator.
     pub fn current(&self) -> Real {
         Real::from_scaled(false, self.seed, -10)
     }
 
     /// Sets the seed to the first ten decimals of `|x|` when `|x| < 1`, so `0.05` gives
-    /// the seed 500000000 and `RCL RAN#` returns 0.05. Digits past the tenth decimal are
-    /// dropped. Zero gives seed 0.
+    /// the seed 500000000 and `RCL RAN#` returns 0.05.
+    ///
+    /// Digits past the tenth decimal are dropped. Zero gives seed 0.
     ///
     /// For `|x| >= 1` the seed is the 10 mantissa digits as a fraction and the exponent
     /// is ignored, so `12.5` gives the seed 1250000000 and `5E20` gives 5000000000. The
