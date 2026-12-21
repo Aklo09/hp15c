@@ -340,7 +340,7 @@ mod tests {
         assert!(parse("[{\"Digit\":1}]", 2).is_err());
         // Not programmable.
         assert!(parse("[\"Backspace\"]", 0).is_err());
-        assert!(parse("[{\"GotoLine\":5}]", 0).is_err());
+        assert!(parse("[{\"GtoLine\":5}]", 0).is_err());
         // Field out of range.
         assert!(parse("[{\"Digit\":12}]", 0).is_err());
         assert!(parse("[{\"Format\":[\"Fix\",{\"Number\":10}]}]", 0).is_err());

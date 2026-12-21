@@ -1078,7 +1078,7 @@ impl Calculator {
     /// calc.press_keys("STO + .")?;
     /// assert_eq!(
     ///     calc.pending(),
-    ///     Some(Pending::Store { arith: Some(ArithOp::Add), dot: true })
+    ///     Some(Pending::Sto { arith: Some(ArithOp::Add), dot: true })
     /// );
     /// // A register digit completes the instruction.
     /// calc.press_keys("3")?;
@@ -1832,7 +1832,7 @@ impl Calculator {
                 let digits = Digit::saturating(u8::try_from(signed).unwrap_or(0));
                 self.notation = Notation { kind, digits };
             }
-            Op::GotoLine(n) => {
+            Op::GtoLine(n) => {
                 self.program.go_to(usize::from(n.get()))?;
                 self.clear_returns();
             }
@@ -1979,7 +1979,7 @@ impl Calculator {
             }
             Op::SingleStep => self.program.step_forward(),
             Op::BackStep => self.program.step_back(),
-            Op::GotoLine(n) => {
+            Op::GtoLine(n) => {
                 self.program.go_to(usize::from(n.get()))?;
                 self.clear_returns();
             }
@@ -2593,102 +2593,102 @@ mod tests {
         let table: Vec<(&str, Pending)> = vec![
             (
                 "STO",
-                Pending::Store {
+                Pending::Sto {
                     arith: None,
                     dot: false,
                 },
             ),
             (
                 "STO .",
-                Pending::Store {
+                Pending::Sto {
                     arith: None,
                     dot: true,
                 },
             ),
             (
                 "STO +",
-                Pending::Store {
+                Pending::Sto {
                     arith: add,
                     dot: false,
                 },
             ),
             (
                 "STO + .",
-                Pending::Store {
+                Pending::Sto {
                     arith: add,
                     dot: true,
                 },
             ),
             (
                 "STO -",
-                Pending::Store {
+                Pending::Sto {
                     arith: Some(ArithOp::Sub),
                     dot: false,
                 },
             ),
             (
                 "STO *",
-                Pending::Store {
+                Pending::Sto {
                     arith: Some(ArithOp::Mul),
                     dot: false,
                 },
             ),
             (
                 "STO /",
-                Pending::Store {
+                Pending::Sto {
                     arith: Some(ArithOp::Div),
                     dot: false,
                 },
             ),
             (
                 "RCL",
-                Pending::Recall {
+                Pending::Rcl {
                     arith: None,
                     dot: false,
                 },
             ),
             (
                 "RCL .",
-                Pending::Recall {
+                Pending::Rcl {
                     arith: None,
                     dot: true,
                 },
             ),
             (
                 "RCL + .",
-                Pending::Recall {
+                Pending::Rcl {
                     arith: add,
                     dot: true,
                 },
             ),
-            ("STO g", Pending::StoreRowCol),
-            ("RCL g", Pending::RecallRowCol),
-            ("STO CHS", Pending::StoreMatrix),
-            ("RCL CHS", Pending::RecallMatrix),
+            ("STO g", Pending::StoRowCol),
+            ("RCL g", Pending::RclRowCol),
+            ("STO CHS", Pending::StoMatrix),
+            ("RCL CHS", Pending::RclMatrix),
             ("f SIN", Pending::Dim),
             // Checks 41 and 65: the key after the f of GTO is handled as if it followed an f.
             ("GTO f SIN", Pending::Dim),
             ("GTO f CHS", Pending::Matrix),
-            ("RCL SIN", Pending::RecallDim),
+            ("RCL SIN", Pending::RclDim),
             ("f CHS", Pending::Matrix),
-            ("f EEX", Pending::Result),
+            ("f EEX", Pending::SetResult),
             ("f GTO", Pending::Hyp),
             ("g GTO", Pending::HypInverse),
-            ("f 7", Pending::Notation(FormatKind::Fix)),
-            ("f 8", Pending::Notation(FormatKind::Sci)),
-            ("f 9", Pending::Notation(FormatKind::Eng)),
-            ("GTO", Pending::Goto { dot: false }),
-            ("GTO .", Pending::Goto { dot: true }),
-            ("GSB", Pending::Gosub { dot: false }),
-            ("GSB .", Pending::Gosub { dot: true }),
-            ("GTO CHS", Pending::GotoLine(PartialLine::new(&[]).unwrap())),
+            ("f 7", Pending::Format(FormatKind::Fix)),
+            ("f 8", Pending::Format(FormatKind::Sci)),
+            ("f 9", Pending::Format(FormatKind::Eng)),
+            ("GTO", Pending::Gto { dot: false }),
+            ("GTO .", Pending::Gto { dot: true }),
+            ("GSB", Pending::Gsb { dot: false }),
+            ("GSB .", Pending::Gsb { dot: true }),
+            ("GTO CHS", Pending::GtoLine(PartialLine::new(&[]).unwrap())),
             (
                 "GTO CHS 1",
-                Pending::GotoLine(PartialLine::new(&[Digit::D1]).unwrap()),
+                Pending::GtoLine(PartialLine::new(&[Digit::D1]).unwrap()),
             ),
             (
                 "GTO CHS 1 2",
-                Pending::GotoLine(PartialLine::new(&[Digit::D1, Digit::D2]).unwrap()),
+                Pending::GtoLine(PartialLine::new(&[Digit::D1, Digit::D2]).unwrap()),
             ),
             ("f SST", Pending::Label { dot: false }),
             ("f SST .", Pending::Label { dot: true }),
@@ -2699,7 +2699,7 @@ mod tests {
             ("g -", Pending::Test),
             ("g 4", Pending::SetFlag),
             ("g 5", Pending::ClearFlag),
-            ("g 6", Pending::IsFlagSet),
+            ("g 6", Pending::TestFlag),
             ("f 4", Pending::Exchange { dot: false }),
             ("f 4 .", Pending::Exchange { dot: true }),
             ("f 5", Pending::Dse { dot: false }),
@@ -2709,7 +2709,7 @@ mod tests {
             // The f after an instruction is not part of it.
             (
                 "STO f",
-                Pending::Store {
+                Pending::Sto {
                     arith: None,
                     dot: false,
                 },

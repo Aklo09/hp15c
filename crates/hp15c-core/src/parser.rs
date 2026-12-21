@@ -223,30 +223,30 @@ impl Parser {
     /// Returns the instruction waiting for its argument, in its public form.
     pub fn pending(&self) -> Option<PublicPending> {
         Some(match self.pending? {
-            Pending::Notation(kind) => PublicPending::Notation(kind),
+            Pending::Notation(kind) => PublicPending::Format(kind),
             Pending::Memory {
                 recall: false,
                 arith,
                 dot,
-            } => PublicPending::Store { arith, dot },
+            } => PublicPending::Sto { arith, dot },
             Pending::Memory {
                 recall: true,
                 arith,
                 dot,
-            } => PublicPending::Recall { arith, dot },
-            Pending::RowCol { recall: false } => PublicPending::StoreRowCol,
-            Pending::RowCol { recall: true } => PublicPending::RecallRowCol,
-            Pending::RclDim => PublicPending::RecallDim,
+            } => PublicPending::Rcl { arith, dot },
+            Pending::RowCol { recall: false } => PublicPending::StoRowCol,
+            Pending::RowCol { recall: true } => PublicPending::RclRowCol,
+            Pending::RclDim => PublicPending::RclDim,
             Pending::Dim => PublicPending::Dim,
-            Pending::MatrixOf { recall: false } => PublicPending::StoreMatrix,
-            Pending::MatrixOf { recall: true } => PublicPending::RecallMatrix,
+            Pending::MatrixOf { recall: false } => PublicPending::StoMatrix,
+            Pending::MatrixOf { recall: true } => PublicPending::RclMatrix,
             Pending::MatrixFn => PublicPending::Matrix,
-            Pending::Result => PublicPending::Result,
+            Pending::Result => PublicPending::SetResult,
             Pending::Hyp { inverse: false } => PublicPending::Hyp,
             Pending::Hyp { inverse: true } => PublicPending::HypInverse,
-            Pending::Target { gsb: false, dot } => PublicPending::Goto { dot },
-            Pending::Target { gsb: true, dot } => PublicPending::Gosub { dot },
-            Pending::Line(line) => PublicPending::GotoLine(
+            Pending::Target { gsb: false, dot } => PublicPending::Gto { dot },
+            Pending::Target { gsb: true, dot } => PublicPending::Gsb { dot },
+            Pending::Line(line) => PublicPending::GtoLine(
                 PartialLine::from_number(line.digits, line.value).or_invariant(PartialLine::EMPTY),
             ),
             Pending::Label { dot } => PublicPending::Label { dot },
@@ -255,7 +255,7 @@ impl Parser {
             Pending::Test => PublicPending::Test,
             Pending::Flag(FlagKind::Set) => PublicPending::SetFlag,
             Pending::Flag(FlagKind::Clear) => PublicPending::ClearFlag,
-            Pending::Flag(FlagKind::Test) => PublicPending::IsFlagSet,
+            Pending::Flag(FlagKind::Test) => PublicPending::TestFlag,
             Pending::Register {
                 kind: RegisterKind::Exchange,
                 dot,
@@ -510,7 +510,7 @@ impl Parser {
                     .checked_mul(10)?
                     .checked_add(u16::from(key.digit()?.get()))?;
                 if line.digits >= 2 {
-                    Some(Op::GotoLine(LineNumber::new(value)?))
+                    Some(Op::GtoLine(LineNumber::new(value)?))
                 } else {
                     self.pending = Some(Pending::Line(LineState {
                         digits: line.digits + 1,
@@ -1077,12 +1077,12 @@ mod tests {
     fn goto_line() {
         assert_eq!(
             run(&[Key::Gto, Key::Chs, Key::D0, Key::D1, Key::D2]),
-            vec![Op::GotoLine(LineNumber::new(12).unwrap())]
+            vec![Op::GtoLine(LineNumber::new(12).unwrap())]
         );
         assert_eq!(
             run(&[Key::Gto, Key::Chs, Key::D9, Key::D9, Key::D9, Key::D5]),
             vec![
-                Op::GotoLine(LineNumber::new(999).unwrap()),
+                Op::GtoLine(LineNumber::new(999).unwrap()),
                 Op::Digit(Digit::D5)
             ]
         );

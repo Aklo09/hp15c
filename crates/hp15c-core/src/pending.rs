@@ -41,7 +41,7 @@ use std::fmt;
 /// // The value keeps what was typed so far.
 /// calc.press_keys("STO + .")?;
 /// let pending = calc.pending();
-/// assert_eq!(pending, Some(Pending::Store { arith: Some(ArithOp::Add), dot: true }));
+/// assert_eq!(pending, Some(Pending::Sto { arith: Some(ArithOp::Add), dot: true }));
 /// assert_eq!(pending.map(|p| p.to_string()), Some("STO + .".to_string()));
 /// # Ok::<(), hp15c_core::ParseKeyError>(())
 /// ```
@@ -49,55 +49,55 @@ use std::fmt;
 #[non_exhaustive]
 pub enum Pending {
     /// `STO`, then an optional operator `+`, `-`, `*` or `/`, then an optional `.`.
-    Store {
+    Sto {
         /// The operator typed so far, if any.
         arith: Option<ArithOp>,
         /// Whether `.` was typed.
         dot: bool,
     },
     /// `RCL`, then an optional operator `+`, `-`, `*` or `/`, then an optional `.`.
-    Recall {
+    Rcl {
         /// The operator typed so far, if any.
         arith: Option<ArithOp>,
         /// Whether `.` was typed.
         dot: bool,
     },
     /// `STO g`: waits for `(i)` or a matrix letter.
-    StoreRowCol,
+    StoRowCol,
     /// `RCL g`: waits for `(i)` or a matrix letter.
-    RecallRowCol,
+    RclRowCol,
     /// `STO MATRIX` (`STO CHS`): waits for a matrix letter.
-    StoreMatrix,
+    StoMatrix,
     /// `RCL MATRIX` (`RCL CHS`): waits for a matrix letter.
-    RecallMatrix,
+    RclMatrix,
     /// `DIM` (`f SIN`): waits for `(i)`, I or a matrix letter.
     Dim,
     /// `RCL DIM` (`RCL SIN`): waits for `(i)`, I or a matrix letter.
-    RecallDim,
+    RclDim,
     /// `MATRIX` (`f CHS`): waits for its digit, 0 to 9.
     Matrix,
     /// `RESULT` (`f EEX`): waits for a matrix letter.
-    Result,
+    SetResult,
     /// `HYP` (`f GTO`): waits for SIN, COS or TAN.
     Hyp,
     /// `HYP⁻¹` (`g GTO`): waits for SIN, COS or TAN.
     HypInverse,
     /// `FIX`, `SCI` or `ENG` (`f 7`, `f 8`, `f 9`): waits for a digit or I.
-    Notation(FormatKind),
+    Format(FormatKind),
     /// `GTO`, then an optional `.`.
-    Goto {
+    Gto {
         /// Whether `.` was typed.
         dot: bool,
     },
     /// `GSB`, then an optional `.`.
-    Gosub {
+    Gsb {
         /// Whether `.` was typed.
         dot: bool,
     },
     /// `GTO CHS`: waits for the three digits of a program line; the third completes it.
     ///
     /// Holds the digits typed so far, 0 to 2 of them, as a [`PartialLine`].
-    GotoLine(PartialLine),
+    GtoLine(PartialLine),
     /// `LBL` (`f SST`), then an optional `.`.
     Label {
         /// Whether `.` was typed.
@@ -120,7 +120,7 @@ pub enum Pending {
     /// `CF` (`g 5`): waits for a flag number or I.
     ClearFlag,
     /// `F?` (`g 6`): waits for a flag number or I.
-    IsFlagSet,
+    TestFlag,
     /// `x⇄` (`f 4`), then an optional `.`.
     Exchange {
         /// Whether `.` was typed.
@@ -140,7 +140,7 @@ pub enum Pending {
 
 /// The digits of a program line typed so far after `GTO CHS`: none, one or two.
 ///
-/// It is the operand of [`Pending::GotoLine`]. The third digit completes the line, so a
+/// It is the operand of [`Pending::GtoLine`]. The third digit completes the line, so a
 /// partial line never holds three. The count is checked when a `PartialLine` is made.
 /// Two values are equal when they hold the same digits in the same order.
 ///
@@ -152,7 +152,7 @@ pub enum Pending {
 /// let mut calc = Calculator::new();
 /// calc.press_keys("GTO CHS 1 2")?;
 /// let typed = PartialLine::new(&[Digit::D1, Digit::D2]);
-/// assert_eq!(calc.pending(), typed.map(Pending::GotoLine));
+/// assert_eq!(calc.pending(), typed.map(Pending::GtoLine));
 /// assert_eq!(typed.as_ref().map(PartialLine::digits), Some(&[Digit::D1, Digit::D2][..]));
 /// assert_eq!(PartialLine::new(&[Digit::D1; 3]), None);
 /// # Ok::<(), hp15c_core::ParseKeyError>(())

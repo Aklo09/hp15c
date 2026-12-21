@@ -114,7 +114,7 @@ fn name(op: Op) -> String {
         Op::StoResult => "STO RESULT".into(),
         Op::RclResult => "RCL RESULT".into(),
         Op::Matrix(f) => format!("MATRIX {}", f.digit()),
-        Op::GotoLine(n) => format!("GTO CHS {n}"),
+        Op::GtoLine(n) => format!("GTO CHS {n}"),
         Op::ProgramMode => "P/R".into(),
         Op::SingleStep => "SST".into(),
         Op::BackStep => "BST".into(),
@@ -171,22 +171,22 @@ fn pending_name(p: Pending) -> String {
         }
     }
     match p {
-        Pending::Store { arith, dot } => memory("STO", arith, dot),
-        Pending::Recall { arith, dot } => memory("RCL", arith, dot),
-        Pending::StoreRowCol => "STO g".into(),
-        Pending::RecallRowCol => "RCL g".into(),
-        Pending::StoreMatrix => "STO MATRIX".into(),
-        Pending::RecallMatrix => "RCL MATRIX".into(),
+        Pending::Sto { arith, dot } => memory("STO", arith, dot),
+        Pending::Rcl { arith, dot } => memory("RCL", arith, dot),
+        Pending::StoRowCol => "STO g".into(),
+        Pending::RclRowCol => "RCL g".into(),
+        Pending::StoMatrix => "STO MATRIX".into(),
+        Pending::RclMatrix => "RCL MATRIX".into(),
         Pending::Dim => "DIM".into(),
-        Pending::RecallDim => "RCL DIM".into(),
+        Pending::RclDim => "RCL DIM".into(),
         Pending::Matrix => "MATRIX".into(),
-        Pending::Result => "RESULT".into(),
+        Pending::SetResult => "RESULT".into(),
         Pending::Hyp => "HYP".into(),
         Pending::HypInverse => "HYP⁻¹".into(),
-        Pending::Notation(kind) => kind.to_string(),
-        Pending::Goto { dot } => dotted("GTO", dot),
-        Pending::Gosub { dot } => dotted("GSB", dot),
-        Pending::GotoLine(line) => {
+        Pending::Format(kind) => kind.to_string(),
+        Pending::Gto { dot } => dotted("GTO", dot),
+        Pending::Gsb { dot } => dotted("GSB", dot),
+        Pending::GtoLine(line) => {
             let mut text = String::from("GTO CHS");
             if !line.digits().is_empty() {
                 text.push(' ');
@@ -202,7 +202,7 @@ fn pending_name(p: Pending) -> String {
         Pending::Test => "TEST".into(),
         Pending::SetFlag => "SF".into(),
         Pending::ClearFlag => "CF".into(),
-        Pending::IsFlagSet => "F?".into(),
+        Pending::TestFlag => "F?".into(),
         Pending::Exchange { dot } => dotted("x⇄", dot),
         Pending::Dse { dot } => dotted("DSE", dot),
         Pending::Isg { dot } => dotted("ISG", dot),
@@ -823,7 +823,7 @@ fn steps(op: Op) -> Vec<Step> {
         Op::StoResult => s.key(Key::Sto).named(Key::Eex, "RESULT"),
         Op::RclResult => s.key(Key::Rcl).named(Key::Eex, "RESULT"),
         Op::Matrix(f) => s.gold(Key::Chs).digit(MatrixFn::digit(f)),
-        Op::GotoLine(n) => {
+        Op::GtoLine(n) => {
             let [hundreds, tens, units] = n.digits();
             s.key(Key::Gto)
                 .key(Key::Chs)
@@ -1196,7 +1196,7 @@ mod tests {
     #[test]
     fn goto_line_keys_read_back_at_the_edges() {
         for n in [0, 5, 999] {
-            let op = Op::GotoLine(LineNumber::new(n).unwrap());
+            let op = Op::GtoLine(LineNumber::new(n).unwrap());
             let (read, clean) = read(&op.keys(), false);
             assert_eq!(read, [op], "line {n}");
             assert!(clean, "line {n}");
@@ -1287,7 +1287,7 @@ mod tests {
             &["RCL", "MATRIX", "B"],
         );
         check(
-            Op::GotoLine(LineNumber::new(1).unwrap()),
+            Op::GtoLine(LineNumber::new(1).unwrap()),
             "GTO CHS 001",
             &["GTO", "CHS", "0", "0", "1"],
         );
@@ -1307,7 +1307,7 @@ mod tests {
             [Key::Rcl, Key::Chs, Key::Ex]
         );
         assert_eq!(
-            Op::GotoLine(LineNumber::new(1).unwrap()).keys(),
+            Op::GtoLine(LineNumber::new(1).unwrap()).keys(),
             [Key::Gto, Key::Chs, Key::D0, Key::D0, Key::D1]
         );
     }

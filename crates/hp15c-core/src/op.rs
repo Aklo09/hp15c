@@ -822,7 +822,7 @@ pub enum Op {
     ///
     /// Not programmable. It is Error 4 if the program has no such line. The line is a
     /// [`LineNumber`], so it is always 000 to 999.
-    GotoLine(LineNumber),
+    GtoLine(LineNumber),
     /// `P/R` (g R/S): switch between run and program mode. Not programmable.
     ProgramMode,
     /// `SST`: in program mode, step forward one program line, wrapping to line 000 after
@@ -919,7 +919,7 @@ impl Op {
             Op::Stat(StatFn::Add | StatFn::Remove) => LiftEffect::Disable,
             Op::Format(..)
             | Op::SetAngle(_)
-            | Op::GotoLine(_)
+            | Op::GtoLine(_)
             | Op::BackStep
             | Op::SingleStep
             | Op::MemoryStatus
@@ -1148,10 +1148,10 @@ const MAX_LINE: u16 = 999;
 
 /// A program line number, 000 to 999.
 ///
-/// It is the operand of [`Op::GotoLine`]. The range is checked when a `LineNumber` is
+/// It is the operand of [`Op::GtoLine`]. The range is checked when a `LineNumber` is
 /// made, so code that receives one never checks it again, and a saved state that holds a
 /// number above 999 is rejected on load. The saved form is the plain number. A line
-/// number does not say that the program has such a line: running [`Op::GotoLine`] to a
+/// number does not say that the program has such a line: running [`Op::GtoLine`] to a
 /// line past the end of the program is Error 4.
 ///
 /// `Display` shows the three digits the calculator shows: `005`.
@@ -1648,7 +1648,7 @@ impl Op {
             self,
             Op::Backspace
                 | Op::ClearPrefix
-                | Op::GotoLine(_)
+                | Op::GtoLine(_)
                 | Op::ProgramMode
                 | Op::SingleStep
                 | Op::BackStep
@@ -1757,8 +1757,8 @@ mod tests {
     fn line_number_saved_as_a_plain_number() {
         assert_eq!(serde_json::to_string(&line(5)).unwrap(), "5");
         assert_eq!(
-            serde_json::to_string(&Op::GotoLine(line(5))).unwrap(),
-            "{\"GotoLine\":5}"
+            serde_json::to_string(&Op::GtoLine(line(5))).unwrap(),
+            "{\"GtoLine\":5}"
         );
         assert_eq!(
             serde_json::from_str::<LineNumber>("999").unwrap(),
@@ -1994,7 +1994,7 @@ mod tests {
         for op in [
             Op::Backspace,
             Op::ClearPrefix,
-            Op::GotoLine(line(5)),
+            Op::GtoLine(line(5)),
             Op::ProgramMode,
             Op::SingleStep,
             Op::BackStep,
@@ -2252,7 +2252,7 @@ mod tests {
             Op::Format(FormatKind::Eng, FormatArg::Number(Digit::D2)),
             Op::Format(FormatKind::Fix, FormatArg::Indirect),
             Op::SetAngle(AngleMode::Rad),
-            Op::GotoLine(line(5)),
+            Op::GtoLine(line(5)),
             Op::BackStep,
             Op::SingleStep,
             Op::MemoryStatus,
