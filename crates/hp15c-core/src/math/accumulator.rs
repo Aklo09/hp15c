@@ -220,7 +220,7 @@ mod tests {
     use crate::tests::Xorshift;
 
     fn e(mantissa: u64, exp10: i32) -> Real {
-        Real::from_scaled(false, mantissa, exp10)
+        Real::from_scaled(mantissa, exp10)
     }
 
     #[test]
@@ -378,7 +378,8 @@ mod tests {
     /// A `Real` drawn to hit the edges of range and rounding.
     fn operand(rng: &mut Xorshift) -> Real {
         let negative = rng.below(2) == 0;
-        Real::from_scaled(negative, mantissa(rng), exponent(rng) - 9)
+        let magnitude = Real::from_scaled(mantissa(rng), exponent(rng) - 9);
+        if negative { -magnitude } else { magnitude }
     }
 
     /// `Real::sum_of_products` and the `Accumulator` are two independent exact-sum

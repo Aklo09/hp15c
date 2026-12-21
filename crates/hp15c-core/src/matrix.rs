@@ -169,7 +169,7 @@ impl fmt::Display for MatrixName {
 /// A descriptor names one of the matrices A to E. It moves through ENTER, `x⇄y`, `R↓`,
 /// STO, RCL and the other stack operations like a number, but any operation that needs a
 /// number fails with Error 1 ([`Error::ImproperMatrixOperation`]) when it meets one
-/// (Owner's Handbook pp. 148, 175 and 206). [`Value::number`] makes that check.
+/// (Owner's Handbook pp. 148, 175 and 206). `Real::try_from` makes that check.
 ///
 /// With the `serde` feature a number is written as the number and a descriptor as the
 /// letter of the matrix, so that the saved form of a number does not change.
@@ -199,24 +199,6 @@ pub enum Value {
 }
 
 impl Value {
-    /// Returns the number, or `None` for a descriptor.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use hp15c_core::{MatrixName, Real, Value};
-    ///
-    /// let five = Real::from(5_u8);
-    /// assert_eq!(Value::Number(five).as_number(), Some(five));
-    /// assert_eq!(Value::Matrix(MatrixName::A).as_number(), None);
-    /// ```
-    pub fn as_number(self) -> Option<Real> {
-        match self {
-            Value::Number(x) => Some(x),
-            Value::Matrix(_) => None,
-        }
-    }
-
     /// Returns the matrix the descriptor names, or `None` for a number.
     ///
     /// # Examples
@@ -236,8 +218,12 @@ impl Value {
 
     /// Returns the number, or zero for a descriptor.
     pub(crate) fn number_or_zero(self) -> Real {
-        self.as_number().unwrap_or(Real::ZERO)
+        Real::try_from(self).unwrap_or(Real::ZERO)
     }
+}
+
+impl TryFrom<Value> for Real {
+    type Error = Error;
 
     /// Returns the number a function can work on.
     ///
@@ -251,14 +237,17 @@ impl Value {
     /// use hp15c_core::{Error, MatrixName, Real, Value};
     ///
     /// let five = Real::from(5_u8);
-    /// assert_eq!(Value::Number(five).number(), Ok(five));
+    /// assert_eq!(Real::try_from(Value::Number(five)), Ok(five));
     /// assert_eq!(
-    ///     Value::Matrix(MatrixName::A).number(),
+    ///     Real::try_from(Value::Matrix(MatrixName::A)),
     ///     Err(Error::ImproperMatrixOperation)
     /// );
     /// ```
-    pub fn number(self) -> Result<Real, Error> {
-        self.as_number().ok_or(Error::ImproperMatrixOperation)
+    fn try_from(value: Value) -> Result<Real, Error> {
+        match value {
+            Value::Number(x) => Ok(x),
+            Value::Matrix(_) => Err(Error::ImproperMatrixOperation),
+        }
     }
 }
 
@@ -723,10 +712,9 @@ mod tests {
         assert_eq!(MatrixName::C.to_string(), "C");
         let v = Value::from(MatrixName::D);
         assert_eq!(v.as_matrix(), Some(MatrixName::D));
-        assert_eq!(v.as_number(), None);
         assert_eq!(v.number_or_zero(), Real::ZERO);
-        assert_eq!(v.number(), Err(Error::ImproperMatrixOperation));
-        assert_eq!(Value::from(n(3)).number(), Ok(n(3)));
+        assert_eq!(Real::try_from(v), Err(Error::ImproperMatrixOperation));
+        assert_eq!(Real::try_from(Value::from(n(3))), Ok(n(3)));
     }
 
     #[test]

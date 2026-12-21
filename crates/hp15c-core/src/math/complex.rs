@@ -246,7 +246,7 @@ fn mul_c((a, b): (f64, f64), (c, d): (f64, f64)) -> (f64, f64) {
 
 /// Returns the bounds 0.5 and 1.5 of the range where `x − 1` is exact in `Real`.
 fn half_to_one_and_a_half() -> (Real, Real) {
-    (Real::HALF, Real::from_scaled(false, 15, -1))
+    (Real::HALF, Real::from_scaled(15, -1))
 }
 
 /// Returns `x − 1` for `x ≥ 0`.
@@ -446,7 +446,10 @@ pub fn square(z: Complex) -> Arith<Complex> {
     )
 }
 
-/// Returns the magnitude `|z|` as a complex number with imaginary part zero.
+/// Returns the magnitude `|z|`, a real number.
+///
+/// The magnitude overflows when it is above `9.999999999E99`, even though both parts of
+/// `z` are in range.
 ///
 /// # Examples
 ///
@@ -455,13 +458,16 @@ pub fn square(z: Complex) -> Arith<Complex> {
 /// use hp15c_core::Real;
 ///
 /// let z = Complex::new(Real::from(3_u8), Real::from(4_u8));
-/// assert_eq!(abs(z).value, Complex::real(Real::from(5_u8)));
+/// assert_eq!(abs(z).value, Real::from(5_u8));
+///
+/// let big = Complex::new(Real::MAX, Real::MAX);
+/// assert!(abs(big).overflow);
 /// ```
-pub fn abs(z: Complex) -> Arith<Complex> {
+pub fn abs(z: Complex) -> Arith {
     if z.is_real() {
-        return Arith::exact(Complex::real(z.re.abs()));
+        return Arith::exact(z.re.abs());
     }
-    rounded_pair(z.re.to_f64().hypot(z.im.to_f64()), 0.0)
+    sci::rounded(z.re.to_f64().hypot(z.im.to_f64()))
 }
 
 /// Returns `1 / z`, which is `x/|z|² − i·y/|z|²` for `z = x + iy`.
@@ -728,7 +734,7 @@ const LN_10_E27: u128 = 2_302_585_092_994_045_684_017_991_455;
 /// `f64`, which is accurate there (below 1) or as accurate as the angle can be (above 10⁸).
 fn sin_cos_ln10(y: Real) -> (f64, f64) {
     let a = y.abs();
-    let limit = Real::from_scaled(false, angle::RADIAN_REDUCTION_LIMIT, 0);
+    let limit = Real::from_scaled(angle::RADIAN_REDUCTION_LIMIT, 0);
     let (s, c) = if a < Real::ONE || a >= limit {
         (a.to_f64() * LN_10).sin_cos()
     } else {
@@ -801,7 +807,7 @@ pub fn power(y: Complex, x: Complex) -> ComplexResult {
         };
     }
     if x.is_real()
-        && let Some(n) = x.re.to_integer()
+        && let Some(n) = x.re.to_i64().map(i64::unsigned_abs)
         && n <= MAX_INTEGER_POWER
         && let Some((re, im)) = integer_power(y, n, x.re.is_negative())
     {
@@ -1260,7 +1266,7 @@ pub fn monadic(f: MonadicFn, z: Complex) -> Option<ComplexResult> {
         MonadicFn::Exp10 => Ok(exp10(z)),
         MonadicFn::Log10 => log10(z),
         MonadicFn::Reciprocal => reciprocal(z),
-        MonadicFn::Abs => Ok(abs(z)),
+        MonadicFn::Abs => Ok(abs(z).map(Complex::real)),
         MonadicFn::Sin => Ok(sin(z)),
         MonadicFn::Cos => Ok(cos(z)),
         MonadicFn::Tan => tan(z),
@@ -1309,11 +1315,11 @@ pub fn dyadic(f: DyadicFn, y: Complex, x: Complex) -> Option<ComplexResult> {
     }
 }
 
-/// Returns `r + iθ`, the polar form of `z = a + ib`, with θ in `mode` units in (−180°,
-/// 180°] before rounding. A point just below the negative real axis rounds to −180°.
+/// Returns the magnitude `r` and the angle θ of `z = a + ib`, with θ in `mode` units in
+/// (−180°, 180°] before rounding.
 ///
-/// The real part of the result is the magnitude `r` and the imaginary part is the angle
-/// θ.
+/// A point just below the negative real axis rounds to −180°. The result is the pair
+/// that [`conv::to_polar`] returns for `a` and `b`.
 ///
 /// # Examples
 ///
@@ -1322,12 +1328,13 @@ pub fn dyadic(f: DyadicFn, y: Complex, x: Complex) -> Option<ComplexResult> {
 /// use hp15c_core::AngleMode;
 ///
 /// let z = Complex::new("3".parse()?, "4".parse()?);
-/// let w = to_polar(z, AngleMode::Deg).value;
-/// assert_eq!(w, Complex::new("5".parse()?, "53.13010235".parse()?));
+/// let (r, theta) = to_polar(z, AngleMode::Deg).value;
+/// assert_eq!(r, "5".parse()?);
+/// assert_eq!(theta, "53.13010235".parse()?);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub fn to_polar(z: Complex, mode: AngleMode) -> Arith<Complex> {
-    from_pair(conv::to_polar(z.re, z.im, mode))
+pub fn to_polar(z: Complex, mode: AngleMode) -> Arith<(Real, Real)> {
+    conv::to_polar(z.re, z.im, mode)
 }
 
 /// Returns the rectangular form of the polar `z = r + iθ`, with θ in `mode` units:
@@ -1412,7 +1419,7 @@ mod tests {
             "exp" => Ok(exp(y)),
             "exp10" => Ok(exp10(y)),
             "inv" => reciprocal(y),
-            "abs" => Ok(abs(y)),
+            "abs" => Ok(abs(y).map(Complex::real)),
             "sin" => Ok(sin(y)),
             "cos" => Ok(cos(y)),
             "tan" => tan(y),
@@ -1727,8 +1734,8 @@ mod tests {
         assert_value(power(z("2", "0"), z("0.5", "0")), "1.414213562", "0");
         assert_value(sqrt(z("16", "0")), "4", "0");
         assert_value(Ok(square(z("1.5", "0"))), "2.25", "0");
-        assert_value(abs(z("-3", "0")), "3", "0");
-        assert_value(abs(z("3", "4")), "5", "0");
+        assert_value(abs(z("-3", "0")).map(Complex::real), "3", "0");
+        assert_value(abs(z("3", "4")).map(Complex::real), "5", "0");
         assert_value(log10(z("1000", "0")), "3", "0");
     }
 
@@ -1823,9 +1830,14 @@ mod tests {
     /// components were not scaled, or where the exact result is at the edge of the range.
     #[test]
     fn extreme_values() {
-        assert_value(abs(z("6e98", "8e98")), "1e99", "0");
-        assert_value(abs(z("3e-99", "4e-99")), "5e-99", "0");
-        assert_result(abs(z("6e99", "8e99")), "9.999999999e99", "0", true);
+        assert_value(abs(z("6e98", "8e98")).map(Complex::real), "1e99", "0");
+        assert_value(abs(z("3e-99", "4e-99")).map(Complex::real), "5e-99", "0");
+        assert_result(
+            abs(z("6e99", "8e99")).map(Complex::real),
+            "9.999999999e99",
+            "0",
+            true,
+        );
         assert_value(reciprocal(z("1e-99", "1e-99")), "5e98", "-5e98");
         assert_value(reciprocal(z("3e-60", "4e-60")), "1.2e59", "-1.6e59");
         assert_value(reciprocal(z("1e99", "1e99")), "0", "0");
@@ -1912,7 +1924,7 @@ mod tests {
     fn polar_and_rectangular_conversions() {
         let deg = AngleMode::Deg;
         // 3 + 4i is 5 at 53.13010235°.
-        let polar = to_polar(z("3", "4"), deg);
+        let polar = from_pair(to_polar(z("3", "4"), deg));
         assert_eq!(polar.value, z("5", "53.13010235"));
         // The angle is reduced exactly in its own unit: 180° gives exactly −r + 0i.
         assert_value(to_rect(z("2", "180"), deg), "-2", "0");
@@ -1925,10 +1937,18 @@ mod tests {
             "-2.051033808e-10",
             "1",
         );
-        assert_value(to_polar(z("-1", "0"), deg), "1", "180");
-        assert_value(to_polar(z("-1", "0"), AngleMode::Grad), "1", "200");
-        assert_value(to_polar(z("0", "-1"), deg), "1", "-90");
-        assert_value(to_polar(z("-1", "0"), AngleMode::Rad), "1", "3.141592654");
+        assert_value(from_pair(to_polar(z("-1", "0"), deg)), "1", "180");
+        assert_value(
+            from_pair(to_polar(z("-1", "0"), AngleMode::Grad)),
+            "1",
+            "200",
+        );
+        assert_value(from_pair(to_polar(z("0", "-1"), deg)), "1", "-90");
+        assert_value(
+            from_pair(to_polar(z("-1", "0"), AngleMode::Rad)),
+            "1",
+            "3.141592654",
+        );
     }
 
     #[test]

@@ -462,7 +462,7 @@ fn overflow_clamps_and_blinks() {
     assert!(calc.display().blinking);
     assert_eq!(
         reg(&calc, 1, false),
-        Real::from_scaled(false, 9_999_999_999, 90).to_f64()
+        Real::from_scaled(9_999_999_999, 90).to_f64()
     );
     calc.press_keys("ON").unwrap();
     assert!(!calc.display().blinking);

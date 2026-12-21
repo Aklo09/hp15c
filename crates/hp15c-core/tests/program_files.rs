@@ -492,12 +492,10 @@ fn each_error_kind_names_its_line() {
     // 42 11 would be GSB A, which is listed 32 11.
     let e = load_err("1\n2\n42 11\n");
     assert_eq!(e.line, 3);
-    assert_eq!(
-        e.kind,
-        Kind::ListingMismatch {
-            listed: "32 11".into()
-        }
-    );
+    let Kind::ListingMismatch { listed } = e.kind else {
+        panic!("another kind of error: {e}");
+    };
+    assert_eq!(listed.to_string(), "32 11");
     assert!(matches!(
         load_err("44 48 3\n").kind,
         Kind::ListingMismatch { .. }
@@ -525,7 +523,7 @@ fn each_error_kind_names_its_line() {
     assert!(matches!(
         load_err("99999999999999999999999-1\n").kind,
         Kind::WrongLineNumber {
-            found: u64::MAX,
+            found: usize::MAX,
             ..
         }
     ));

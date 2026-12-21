@@ -173,7 +173,7 @@ mod stack;
 pub(crate) mod test_util;
 
 pub use digit::Digit;
-pub use display::{Annunciators, Lcd, LcdCell, Notation, RadixMark};
+pub use display::{Annunciators, CellMark, Lcd, LcdCell, Notation, RadixMark};
 pub use driver::{Driver, Wake};
 pub use error::{Error, OutOfRange};
 pub use exec::RunState;
@@ -1703,7 +1703,7 @@ impl Calculator {
             }
             Op::StoArith(a, reg) => {
                 let place = self.resolve(reg)?;
-                let stored = self.read_place(place)?.number()?;
+                let stored = Real::try_from(self.read_place(place)?)?;
                 let result = self.arith(a, stored, self.stack.number_x()?)?;
                 self.write_place(place, result.into())?;
             }
@@ -1724,7 +1724,7 @@ impl Calculator {
                 // takes a number.
                 let value = match place {
                     Place::Slot(_) => self.stack.z_value(),
-                    Place::Element { .. } => Value::Number(self.stack.z_value().number()?),
+                    Place::Element { .. } => Value::Number(Real::try_from(self.stack.z_value())?),
                 };
                 self.write_place(place, value)?;
                 self.stack.drop_two();
@@ -1736,7 +1736,7 @@ impl Calculator {
             }
             Op::RclArith(a, reg) => {
                 let place = self.resolve(reg)?;
-                let recalled = self.read_place(place)?.number()?;
+                let recalled = Real::try_from(self.read_place(place)?)?;
                 let result = self.arith(a, self.stack.number_x()?, recalled)?;
                 // Recall arithmetic does not save X in LASTx (measured on an original
                 // HP-15C, issue 11).
@@ -1765,7 +1765,7 @@ impl Calculator {
                 let dd = if x.is_negative() || x.is_zero() {
                     1
                 } else {
-                    x.to_integer()
+                    x.to_i64()
                         .and_then(|n| u8::try_from(n).ok())
                         .ok_or(Error::InsufficientMemory)?
                 };
@@ -1817,14 +1817,14 @@ impl Calculator {
             // MATRIX 2 to 9 are in `matrix_ops`.
             Op::Matrix(f) => skip = self.matrix_function(f)?,
             Op::Format(kind, FormatArg::Indirect) => {
-                let i = self.memory.index_value().number()?.trunc();
+                let i = Real::try_from(self.memory.index_value())?.trunc();
                 // Below 0 the display shows 0 digits, but ∫ counts down to -6 (p. 247).
                 let signed = if i.is_negative() {
-                    (-i).to_integer()
+                    (-i).to_i64()
                         .and_then(|n| i8::try_from(n.min(6)).ok())
                         .map_or(MIN_DIGITS, |n| -n)
                 } else {
-                    i.to_integer()
+                    i.to_i64()
                         .and_then(|n| i8::try_from(n.min(9)).ok())
                         .unwrap_or(MAX_DIGITS)
                 };
@@ -1928,8 +1928,8 @@ impl Calculator {
             Op::ToPolar if self.flags.complex() => {
                 let z = math::complex::Complex::new(self.stack.number_x()?, self.imaginary_x());
                 let result = math::complex::to_polar(z, self.angle);
-                let z = self.checked(result);
-                self.stack.complex_unary_result(z.re, z.im);
+                let (r, theta) = self.checked(result);
+                self.stack.complex_unary_result(r, theta);
             }
             Op::ToRect if self.flags.complex() => {
                 let z = math::complex::Complex::new(self.stack.number_x()?, self.imaginary_x());
@@ -1949,7 +1949,7 @@ impl Calculator {
                 let (x, y) = self.checked(rect);
                 self.stack.pair_result(x, y);
             }
-            Op::Pi => self.stack.push(math::sci::pi()),
+            Op::Pi => self.stack.push(math::sci::PI),
             Op::Random => {
                 let value = self.rng.next_value();
                 self.stack.push(value);
@@ -2009,14 +2009,11 @@ impl Calculator {
 
     /// Returns the integer part of |I|, or `u64::MAX` for values of 11 or more digits.
     fn index_magnitude(&self) -> Result<u64, Error> {
-        Ok(self
-            .memory
-            .index_value()
-            .number()?
+        Ok(Real::try_from(self.memory.index_value())?
             .abs()
             .trunc()
-            .to_integer()
-            .unwrap_or(u64::MAX))
+            .to_i64()
+            .map_or(u64::MAX, i64::unsigned_abs))
     }
 
     /// Returns the matrix whose descriptor I holds.
@@ -2057,9 +2054,8 @@ impl Calculator {
     /// The row or column number an element index register holds: the absolute value of
     /// the integer part of the number, which is 0 when it is too large to be a position.
     fn element_number(value: Value) -> Result<usize, Error> {
-        let x = value.number()?.trunc().abs();
-        Ok(x.to_integer()
-            .map_or(0, |n| usize::try_from(n).unwrap_or(0)))
+        let x = Real::try_from(value)?.trunc().abs();
+        Ok(x.to_i64().map_or(0, |n| usize::try_from(n).unwrap_or(0)))
     }
 
     /// Returns the element of `matrix` at `row` and `column`, counted from 1.
@@ -2177,7 +2173,7 @@ impl Calculator {
             } => {
                 if self
                     .matrices
-                    .set_element(matrix, row, column, value.number()?)
+                    .set_element(matrix, row, column, Real::try_from(value)?)
                 {
                     Ok(())
                 } else {
@@ -2234,8 +2230,8 @@ impl Calculator {
         };
         let m = self.matrices.get(matrix);
         let (rows, cols) = (m.rows(), m.cols());
-        let row_register = self.memory.read(Slot::Number(0))?.number()?;
-        let column_register = self.memory.read(Slot::Number(1))?.number()?;
+        let row_register = Real::try_from(self.memory.read(Slot::Number(0))?)?;
+        let column_register = Real::try_from(self.memory.read(Slot::Number(1))?)?;
         let (next_row, next_column, wrapped) = if column < cols {
             (
                 row_register,
@@ -2303,20 +2299,21 @@ impl Calculator {
     /// descriptor or R0 or R1 does.
     fn loop_step(&mut self, reg: RegArg, increment: bool) -> Result<bool, Error> {
         let place = self.resolve(reg)?;
-        let control = self.read_place(place)?.number()?;
+        let control = Real::try_from(self.read_place(place)?)?;
         let counter = control.trunc();
         let fraction = control.abs().fract();
         // The first five digits after the point as an integer, from 0 to 99999. Later
         // digits are kept in the register but do not affect the limit or the step. The
-        // fraction is below 1 and the product is exact, so `to_integer` cannot fail.
+        // fraction is below 1 and the product is exact, so `to_i64` cannot fail.
         let digits = fraction
             .times(Real::from(100_000_u32))
             .value
             .trunc()
-            .to_integer()
+            .to_i64()
+            .map(i64::unsigned_abs)
             .ok_or(Error::ImproperMath)?;
-        let limit = Real::from_scaled(false, digits / 100, 0);
-        let step = Real::from_scaled(false, (digits % 100).max(1), 0);
+        let limit = Real::from_scaled(digits / 100, 0);
+        let step = Real::from_scaled((digits % 100).max(1), 0);
         let counter = if increment {
             counter.plus(step).value
         } else {
@@ -2425,12 +2422,16 @@ impl Calculator {
             }
             _ => {}
         }
-        let x = xv.number()?;
+        let x = Real::try_from(xv)?;
         let compares_y = matches!(
             test,
             Test::XLeY | Test::XEqY | Test::XNeY | Test::XGtY | Test::XLtY | Test::XGeY
         );
-        let y = if compares_y { yv.number()? } else { Real::ZERO };
+        let y = if compares_y {
+            Real::try_from(yv)?
+        } else {
+            Real::ZERO
+        };
         let Some(i) = self.stack.imaginary() else {
             return Ok(test.holds(x, y));
         };
@@ -2488,14 +2489,14 @@ enum Place {
 /// The row or column count a DIM takes from a number: the integer part of its absolute
 /// value, saturating at `usize::MAX` for 11 or more digits.
 fn dimension_count(x: Real) -> usize {
-    x.trunc()
-        .to_integer()
-        .map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX))
+    x.trunc().to_i64().map_or(usize::MAX, |n| {
+        usize::try_from(n.unsigned_abs()).unwrap_or(usize::MAX)
+    })
 }
 
 /// A row or column count as a number.
 fn count_to_real(n: usize) -> Real {
-    Real::from_scaled(false, u64::try_from(n).or_invariant(u64::MAX), 0)
+    Real::from_scaled(u64::try_from(n).or_invariant(u64::MAX), 0)
 }
 
 #[cfg(test)]
@@ -2763,7 +2764,7 @@ mod tests {
         let mut c = Calculator::new();
         // ISG: 0.00602 -> 2.00602 -> ... -> 8.00602 skips (8 > 6).
         c.memory
-            .set(Reg::numbered(Digit::D1), Real::from_scaled(false, 602, -5))
+            .set(Reg::numbered(Digit::D1), Real::from_scaled(602, -5))
             .unwrap();
         let skips: Vec<bool> = (0..4)
             .map(|_| c.loop_step(slot(1), true).unwrap())
@@ -2771,10 +2772,7 @@ mod tests {
         assert_eq!(skips, [false, false, false, true]);
         // DSE: 6.00002 -> 4 -> 2 -> 0 skips (0 <= 0).
         c.memory
-            .set(
-                Reg::numbered(Digit::D1),
-                Real::from_scaled(false, 600_002, -5),
-            )
+            .set(Reg::numbered(Digit::D1), Real::from_scaled(600_002, -5))
             .unwrap();
         let skips: Vec<bool> = (0..3)
             .map(|_| c.loop_step(slot(1), false).unwrap())
@@ -2782,15 +2780,12 @@ mod tests {
         assert_eq!(skips, [false, false, true]);
         // Digits beyond yy do not change the limit (10) or the step (2).
         c.memory
-            .set(
-                Reg::numbered(Digit::D1),
-                Real::from_scaled(false, 10_021, -6),
-            )
+            .set(Reg::numbered(Digit::D1), Real::from_scaled(10_021, -6))
             .unwrap();
         assert_eq!(c.loop_step(slot(1), true), Ok(false));
         assert_eq!(
             c.memory.get(Reg::numbered(Digit::D1)),
-            Ok(Real::from_scaled(false, 2_010_021, -6))
+            Ok(Real::from_scaled(2_010_021, -6))
         );
         // A missing register fails and changes nothing.
         c.memory.resize(1).unwrap();

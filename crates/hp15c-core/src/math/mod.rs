@@ -4,8 +4,8 @@
 //! [`Calculator`](crate::Calculator). Most functions take plain [`Real`] arguments (and
 //! an [`AngleMode`] or [`Notation`] where the result depends on one) and return the
 //! result with an overflow flag, so other code can reuse them freely. The exceptions are
-//! the functions of [`complex`], which take [`Complex`](complex::Complex) values, and
-//! [`sci::pi`], which returns a [`Real`].
+//! the functions of [`complex`], which take [`Complex`](complex::Complex) values.
+//! [`sci::PI`] is a [`Real`] constant.
 //!
 //! The functions are grouped by topic:
 //!

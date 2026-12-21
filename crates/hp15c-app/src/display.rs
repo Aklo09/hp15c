@@ -1,4 +1,4 @@
-//! The LCD: a sign cell and ten digit cells, the radix marks and the annunciator row.
+//! The LCD: a sign cell and ten digit cells, the marks and the annunciator row.
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
@@ -86,7 +86,7 @@ pub fn show(ui: &mut Ui, display: &Lcd, time: f64, scale: f32) {
                 painter.text(
                     cell_rect.right_bottom() + Vec2::new(0.0, -2.0 * scale),
                     Align2::CENTER_BOTTOM,
-                    mark,
+                    mark.char(),
                     mark_font.clone(),
                     LCD_INK,
                 );

@@ -12,7 +12,7 @@ const MAX: f64 = 9.999999999e99;
 /// The number `d.ddddddddd` with the given 10 digits (for example π as the calculator
 /// holds it), written as digits so that clippy does not mistake it for a constant.
 fn ten_digits(digits: u64) -> f64 {
-    Real::from_scaled(false, digits, -9).to_f64()
+    Real::from_scaled(digits, -9).to_f64()
 }
 
 #[test]

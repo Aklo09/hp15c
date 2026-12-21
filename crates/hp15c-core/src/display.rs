@@ -243,7 +243,11 @@ pub struct Annunciators {
     pub complex: bool,
     /// `true` while program mode is on.
     pub prgm: bool,
-    /// The low-battery star. This crate never lights it, so it is always `false`.
+    /// The low-battery star.
+    ///
+    /// The LCD of the real HP-15C has this annunciator, and the field mirrors it, as
+    /// [`Error::Service`](crate::Error::Service) mirrors Error 9. The emulator has no
+    /// battery, so it is always `false`.
     pub star: bool,
 }
 
@@ -278,21 +282,62 @@ pub struct Lcd {
     pub annunciators: Annunciators,
 }
 
-/// One character cell of the LCD: a character and the radix mark drawn at its lower
-/// right, if any.
+/// The mark drawn at the lower right of an LCD cell, as a glyph.
+///
+/// It is the glyph on the screen, not the radix convention: under
+/// [`RadixMark::Comma`] the mark that groups thousands is drawn as a
+/// [`CellMark::Point`].
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::CellMark;
+///
+/// assert_eq!(CellMark::Point.char(), '.');
+/// assert_eq!(CellMark::Comma.char(), ',');
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellMark {
+    /// A point, `.`.
+    Point,
+    /// A comma, `,`.
+    Comma,
+}
+
+impl CellMark {
+    /// Returns the mark for `c`, or `None` if `c` is neither `.` nor `,`.
+    fn from_char(c: char) -> Option<CellMark> {
+        match c {
+            '.' => Some(CellMark::Point),
+            ',' => Some(CellMark::Comma),
+            _ => None,
+        }
+    }
+
+    /// Returns the character that draws the mark, `.` or `,`.
+    pub fn char(self) -> char {
+        match self {
+            CellMark::Point => '.',
+            CellMark::Comma => ',',
+        }
+    }
+}
+
+/// One character cell of the LCD: a character and the mark drawn at its lower right, if
+/// any.
 ///
 /// [`Lcd::cells`] returns the cells of a display.
 ///
 /// # Examples
 ///
 /// ```
-/// use hp15c_core::{Calculator, LcdCell};
+/// use hp15c_core::{Calculator, CellMark, LcdCell};
 ///
 /// let mut calc = Calculator::new();
 /// calc.press_keys("1 . 5")?;
 /// let cells = calc.display().cells();
 /// // The point is drawn in the cell of the `1`, not in a cell of its own.
-/// assert_eq!(cells[1], LcdCell { ch: '1', mark: Some('.') });
+/// assert_eq!(cells[1], LcdCell { ch: '1', mark: Some(CellMark::Point) });
 /// assert_eq!(cells[2], LcdCell { ch: '5', mark: None });
 /// # Ok::<(), hp15c_core::ParseKeyError>(())
 /// ```
@@ -300,8 +345,8 @@ pub struct Lcd {
 pub struct LcdCell {
     /// The character in the cell, or a space for a blank cell.
     pub ch: char,
-    /// The `.` or `,` drawn at the lower right of this cell, or `None` if there is none.
-    pub mark: Option<char>,
+    /// The mark drawn at the lower right of this cell, or `None` if there is none.
+    pub mark: Option<CellMark>,
 }
 
 impl LcdCell {
@@ -360,12 +405,12 @@ impl Lcd {
         // Whether the last cell came from a character and can still take a mark.
         let mut open = false;
         for c in self.text.chars() {
-            if c == '.' || c == ',' {
+            if let Some(mark) = CellMark::from_char(c) {
                 match out.last_mut() {
-                    Some(cell) if open => cell.mark = Some(c),
+                    Some(cell) if open => cell.mark = Some(mark),
                     _ => out.push(LcdCell {
                         ch: ' ',
-                        mark: Some(c),
+                        mark: Some(mark),
                     }),
                 }
                 open = false;
@@ -503,7 +548,8 @@ pub(crate) fn round_to_notation(x: Real, notation: Notation) -> Real {
     let rounded = match notation.kind {
         FormatKind::Fix => match fix_scaled(x, n) {
             Some((decimals, scaled)) => u64::try_from(scaled).ok().map(|m| {
-                Real::from_scaled(x.is_negative(), m, -i32::try_from(decimals).or_invariant(0))
+                let magnitude = Real::from_scaled(m, -i32::try_from(decimals).or_invariant(0));
+                signed_like(x, magnitude)
             }),
             None => round_significant(x, n),
         },
@@ -517,7 +563,16 @@ fn round_significant(x: Real, n: Digit) -> Option<Real> {
     let sig = u32::from(n.get()) + 1;
     let (q, e) = x.round_sig(sig)?;
     let scale = e - i32::try_from(sig).ok()? + 1;
-    Some(Real::from_scaled(x.is_negative(), q, scale))
+    Some(signed_like(x, Real::from_scaled(q, scale)))
+}
+
+/// Returns `magnitude` with the sign of `x`.
+fn signed_like(x: Real, magnitude: Real) -> Real {
+    if x.is_negative() {
+        -magnitude
+    } else {
+        magnitude
+    }
 }
 
 /// Returns the digits of the mantissa as text, padded with zeros on the right to `width`.
@@ -678,7 +733,8 @@ mod tests {
             for mantissa in [1_000_000_000, 1_234_567_891, 9_999_999_999] {
                 for e in -99..=98 {
                     for negative in [false, true] {
-                        let x = Real::from_scaled(negative, mantissa, e - 9);
+                        let magnitude = Real::from_scaled(mantissa, e - 9);
+                        let x = if negative { -magnitude } else { magnitude };
                         let (_, shown_e) = x.round_sig(u32::from(n.get()) + 1).unwrap();
                         let exponent = exponent_text(3 * shown_e.div_euclid(3));
                         for radix in [RadixMark::Point, RadixMark::Comma] {
@@ -698,11 +754,11 @@ mod tests {
     /// Issue 51: RND keeps the digits that ENG has no room to show.
     #[test]
     fn rnd_in_eng_keeps_the_digits_the_display_cuts() {
-        let x = Real::from_scaled(false, 123_456_789, -9);
+        let x = Real::from_scaled(123_456_789, -9);
         assert_eq!(round_to_notation(x, Notation::eng(Digit::D9)), x);
         assert_eq!(
             round_to_notation(x, Notation::eng(Digit::D7)),
-            Real::from_scaled(false, 12_345_679, -8)
+            Real::from_scaled(12_345_679, -8)
         );
     }
 
@@ -715,7 +771,7 @@ mod tests {
 
     #[test]
     fn round_to_notation_rounds_as_rnd_does() {
-        let x = Real::from_scaled(false, 123456789, -4); // 12345.6789
+        let x = Real::from_scaled(123456789, -4); // 12345.6789
         assert_eq!(
             round_to_notation(x, Notation::fix(Digit::D2)).to_string(),
             "1.234568000E4"
@@ -909,7 +965,7 @@ mod tests {
         cells
             .iter()
             .map(|c| match c.mark {
-                Some(m) => format!("{}{m}", c.ch),
+                Some(m) => format!("{}{}", c.ch, m.char()),
                 None => c.ch.to_string(),
             })
             .collect::<Vec<_>>()
@@ -939,7 +995,7 @@ mod tests {
             c[9],
             LcdCell {
                 ch: ' ',
-                mark: Some('.')
+                mark: Some(CellMark::Point)
             }
         );
         assert_eq!(
@@ -998,7 +1054,7 @@ mod tests {
             all_cells(".5")[1],
             LcdCell {
                 ch: ' ',
-                mark: Some('.')
+                mark: Some(CellMark::Point)
             }
         );
         assert_eq!(all_cells("1..").len(), 3);

@@ -2,7 +2,8 @@
 
 use crate::Real;
 
-/// Returns the number `±mag × 10^exp10`, negative if `neg`, as [`Real::from_scaled`] does.
+/// Returns the number `±mag × 10^exp10`, negative if `neg`.
 pub(crate) fn r(neg: bool, mag: u64, exp10: i32) -> Real {
-    Real::from_scaled(neg, mag, exp10)
+    let magnitude = Real::from_scaled(mag, exp10);
+    if neg { -magnitude } else { magnitude }
 }

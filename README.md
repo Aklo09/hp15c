@@ -95,7 +95,7 @@ These show more than the real calculator can:
 | the program, with the name and the keys of each line | `Calculator::program_lines`, `Op::to_string`, `Op::key_labels` |
 | whether the emulator found an error in itself | `Calculator::internal_errors` |
 
-The stack and the registers hold a `Value`, which is a number or a matrix; `as_number()` is `None` for a matrix.
+The stack and the registers hold a `Value`, which is a number or a matrix; `Real::try_from(value)` fails for a matrix.
 
 The `serde` feature saves and restores the whole calculator.
 

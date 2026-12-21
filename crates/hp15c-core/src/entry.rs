@@ -211,7 +211,11 @@ impl Entry {
             let e = i32::from(exp.value);
             exp10 += if exp.negative { -e } else { e };
         }
-        Real::from_scaled_checked(self.negative, magnitude, exp10)
+        let Arith { value, overflow } = Real::overflowing_from_scaled(magnitude, exp10);
+        Arith {
+            value: if self.negative { -value } else { value },
+            overflow,
+        }
     }
 
     /// Returns the display text: sign, mantissa with comma grouping and the decimal point
@@ -308,7 +312,7 @@ mod tests {
         // not rounded, and stay in the number.
         let e = typed("1.234567891e~2");
         assert_eq!(e.text(), "1.234567-02");
-        assert_eq!(e.value(), Real::from_scaled(false, 1_234_567_891, -11));
+        assert_eq!(e.value(), Real::from_scaled(1_234_567_891, -11));
         // Before EEX every digit is shown.
         assert_eq!(typed("1.234567891").text(), "1.234567891");
         assert_eq!(typed("1.234567891e").text(), "1.234567 00");
@@ -340,7 +344,7 @@ mod tests {
         // Boundaries: seven digits before the point, and 0.000001, are accepted.
         assert_eq!(typed("1234567e").text(), "1,234,567 00");
         assert_eq!(typed(".000001e").text(), "0.000001 00");
-        assert_eq!(typed(".000001e").value(), Real::from_scaled(false, 1, -6));
+        assert_eq!(typed(".000001e").value(), Real::from_scaled(1, -6));
         // Leading zeros count towards the seven digits (*unverified*); a zero mantissa is
         // replaced by 1.
         assert_eq!(typed("00000001e").text(), "00,000,001");
@@ -460,8 +464,8 @@ mod tests {
     #[test]
     fn values() {
         assert_eq!(typed("1.5e3").value(), Real::from(1500_u16));
-        assert_eq!(typed("25e2~").value(), Real::from_scaled(false, 25, -2));
-        assert_eq!(typed("5~").value(), Real::from_scaled(true, 5, 0));
+        assert_eq!(typed("25e2~").value(), Real::from_scaled(25, -2));
+        assert_eq!(typed("5~").value(), -Real::from_scaled(5, 0));
         assert_eq!(typed("0~").value(), Real::ZERO);
     }
 }

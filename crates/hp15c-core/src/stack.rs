@@ -322,7 +322,7 @@ impl Stack {
     ///
     /// Returns [`Error::ImproperMatrixOperation`] if X holds a matrix descriptor.
     pub fn number_x(&self) -> Result<Real, Error> {
-        self.regs.x.number()
+        Real::try_from(self.regs.x)
     }
 
     /// Returns register Y for a function that needs a number.
@@ -331,7 +331,7 @@ impl Stack {
     ///
     /// Returns [`Error::ImproperMatrixOperation`] if Y holds a matrix descriptor.
     pub fn number_y(&self) -> Result<Real, Error> {
-        self.regs.y.number()
+        Real::try_from(self.regs.y)
     }
 
     /// Returns `true` if stack lift is enabled.
@@ -767,7 +767,7 @@ mod tests {
         let all = |s: &Stack| {
             let imaginary = s.imaginary().unwrap();
             [X, Y, Z, T, LastX].map(|r| {
-                let real = s.value(r).as_number().unwrap();
+                let real = Real::try_from(s.value(r)).unwrap();
                 (real.to_f64(), imaginary.regs.get(r).to_f64())
             })
         };

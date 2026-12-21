@@ -283,9 +283,9 @@ pub fn zero_pivot_replacement(column_max: Real) -> Real {
     // of ten is the one of largest magnitude in the column is *unverified*.
     let exponent = i32::from(column_max.abs().exponent()) - 10;
     if column_max.is_zero() || exponent < -99 {
-        Real::from_scaled(false, 1, -99)
+        Real::from_scaled(1, -99)
     } else {
-        Real::from_scaled(false, 1, exponent)
+        Real::from_scaled(1, exponent)
     }
 }
 
@@ -576,7 +576,7 @@ mod tests {
     }
 
     fn e(mantissa: u64, exp10: i32) -> Real {
-        Real::from_scaled(false, mantissa, exp10)
+        Real::from_scaled(mantissa, exp10)
     }
 
     fn values(x: &[Real]) -> Vec<f64> {

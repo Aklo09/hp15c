@@ -261,13 +261,10 @@ mod tests {
         let (a, b) = s.regression().unwrap().value;
         assert_eq!(
             (a, b),
-            (
-                Real::from_scaled(false, 22, -1),
-                Real::from_scaled(false, 6, -1)
-            )
+            (Real::from_scaled(22, -1), Real::from_scaled(6, -1))
         );
         let (yhat, r) = s.estimate(n(6)).unwrap().value;
-        assert_eq!(yhat, Real::from_scaled(false, 58, -1));
+        assert_eq!(yhat, Real::from_scaled(58, -1));
         assert_eq!(r.to_string(), "7.745966692E-1");
     }
 

@@ -418,6 +418,18 @@ impl Real {
         exponent: -1,
     };
 
+    /// Builds a number from a 10-digit mantissa and the exponent of its first digit.
+    ///
+    /// For constants only: nothing is checked, so the mantissa must be 0 or from
+    /// `1_000_000_000` to `9_999_999_999` and the exponent must be in range.
+    pub(crate) const fn from_parts(mantissa: u64, exponent: i16) -> Real {
+        Real {
+            negative: false,
+            mantissa,
+            exponent,
+        }
+    }
+
     /// The largest number, `9.999999999E99`.
     ///
     /// A result above the range clamps to this value, or to its negative (see
@@ -428,43 +440,44 @@ impl Real {
         exponent: EXPONENT_MAX,
     };
 
-    /// Creates the number `±magnitude × 10^exp10`, rounded to 10 digits.
+    /// Creates the number `magnitude × 10^exp10`, rounded to 10 digits.
     ///
-    /// A result above `9.999999999E99` in magnitude becomes `±9.999999999E99` without
-    /// notice. Use [`Real::from_scaled_checked`] to detect that. A result below `1E-99`
-    /// becomes zero.
+    /// A result above `9.999999999E99` becomes `9.999999999E99` without notice. Use
+    /// [`Real::overflowing_from_scaled`] to detect that. A result below `1E-99` becomes
+    /// zero. For a negative number, negate the result.
     ///
     /// # Examples
     ///
     /// ```
     /// use hp15c_core::Real;
     ///
-    /// assert_eq!(Real::from_scaled(true, 25, -2), "-0.25".parse()?);
+    /// assert_eq!(-Real::from_scaled(25, -2), "-0.25".parse()?);
     /// // The 11th digit is rounded away.
-    /// assert_eq!(Real::from_scaled(false, 12_345_678_905, 0), "12345678910".parse()?);
+    /// assert_eq!(Real::from_scaled(12_345_678_905, 0), "12345678910".parse()?);
     /// # Ok::<(), hp15c_core::ParseRealError>(())
     /// ```
-    pub fn from_scaled(negative: bool, magnitude: u64, exp10: i32) -> Real {
-        Real::from_scaled_checked(negative, magnitude, exp10).value
+    pub fn from_scaled(magnitude: u64, exp10: i32) -> Real {
+        Real::overflowing_from_scaled(magnitude, exp10).value
     }
 
-    /// Creates the number `±magnitude × 10^exp10` and reports whether it overflowed.
+    /// Creates the number `magnitude × 10^exp10` and reports whether it overflowed.
     ///
-    /// The value is the one that [`Real::from_scaled`] returns.
+    /// The value is the one that [`Real::from_scaled`] returns. For a negative number,
+    /// negate the value; the overflow flag is the same.
     ///
     /// # Examples
     ///
     /// ```
     /// use hp15c_core::Real;
     ///
-    /// assert!(!Real::from_scaled_checked(false, 1, 99).overflow);
-    /// assert!(Real::from_scaled_checked(false, 1, 100).overflow);
+    /// assert!(!Real::overflowing_from_scaled(1, 99).overflow);
+    /// assert!(Real::overflowing_from_scaled(1, 100).overflow);
     /// ```
-    pub fn from_scaled_checked(negative: bool, magnitude: u64, exp10: i32) -> Arith {
-        normalize(negative, u128::from(magnitude), exp10)
+    pub fn overflowing_from_scaled(magnitude: u64, exp10: i32) -> Arith {
+        normalize(false, u128::from(magnitude), exp10)
     }
 
-    /// Like [`Real::from_scaled_checked`] for a magnitude of up to 128 bits.
+    /// Like [`Real::overflowing_from_scaled`] for a magnitude of up to 128 bits.
     ///
     /// Intermediate results of exact integer algorithms (products, quotients) use this
     /// to round once at the end.
@@ -502,7 +515,7 @@ impl Real {
     /// use hp15c_core::{Error, Real};
     ///
     /// // The binary sum is 0.30000000000000004.
-    /// assert_eq!(Real::from_f64(0.1 + 0.2)?.value, Real::from_scaled(false, 3, -1));
+    /// assert_eq!(Real::from_f64(0.1 + 0.2)?.value, Real::from_scaled(3, -1));
     /// assert!(Real::from_f64(f64::INFINITY)?.overflow);
     /// assert_eq!(Real::from_f64(f64::NAN), Err(Error::ImproperMath));
     /// # Ok::<(), Error>(())
@@ -620,7 +633,8 @@ impl Real {
             return Real::ZERO;
         }
         let q = self.mantissa / 10u64.saturating_pow(u32::try_from(9 - e).or_invariant(0));
-        Real::from_scaled(self.negative, q, 0)
+        let magnitude = Real::from_scaled(q, 0);
+        if self.negative { -magnitude } else { magnitude }
     }
 
     /// Returns the fractional part, with the sign of the number.
@@ -637,23 +651,23 @@ impl Real {
         self.fract().is_zero()
     }
 
-    /// Returns the absolute value as an integer, or `None` if it is not one of up to 10
+    /// Returns the value as an `i64`, or `None` if it is not an integer of up to 10
     /// digits.
     ///
-    /// The sign is dropped, so check [`Real::is_negative`] if it matters. A number with a
-    /// fractional part gives `None`, and so does every number whose magnitude is `1E10`
-    /// or more, although it is an integer.
+    /// A number with a fractional part gives `None`, and so does every number whose
+    /// magnitude is `1E10` or more, although it is an integer. The result is in
+    /// `-9_999_999_999..=9_999_999_999`.
     ///
     /// # Examples
     ///
     /// ```
     /// use hp15c_core::Real;
     ///
-    /// assert_eq!((-Real::from(42_u8)).to_integer(), Some(42));
-    /// assert_eq!(Real::from_scaled(false, 5, -1).to_integer(), None);
-    /// assert_eq!(Real::from_scaled(false, 1, 10).to_integer(), None);
+    /// assert_eq!((-Real::from(42_u8)).to_i64(), Some(-42));
+    /// assert_eq!(Real::from_scaled(5, -1).to_i64(), None);
+    /// assert_eq!(Real::from_scaled(1, 10).to_i64(), None);
     /// ```
-    pub fn to_integer(self) -> Option<u64> {
+    pub fn to_i64(self) -> Option<i64> {
         if !self.is_integer() || self.exponent > 9 {
             return None;
         }
@@ -661,7 +675,8 @@ impl Real {
             return Some(0);
         }
         let shift = u32::try_from(9 - i32::from(self.exponent)).ok()?;
-        Some(self.mantissa / 10u64.saturating_pow(shift))
+        let magnitude = i64::try_from(self.mantissa / 10u64.saturating_pow(shift)).ok()?;
+        Some(if self.negative { -magnitude } else { magnitude })
     }
 
     /// Returns the smallest number greater than this one, or `None` if there is none.
@@ -1003,7 +1018,7 @@ impl From<u16> for Real {
 /// [`Real::from_scaled`] for it.
 impl From<u32> for Real {
     fn from(n: u32) -> Real {
-        Real::from_scaled(false, u64::from(n), 0)
+        Real::from_scaled(u64::from(n), 0)
     }
 }
 
@@ -1323,11 +1338,14 @@ mod tests {
         assert_eq!(r(true, 5, -1).trunc(), Real::ZERO);
         assert_eq!(r(false, 12, 20).trunc(), r(false, 12, 20));
         assert!(r(false, 4, 0).is_integer() && !x.is_integer());
-        assert_eq!(r(true, 42, 0).to_integer(), Some(42));
-        assert_eq!(r(false, 9_999_999_999, 0).to_integer(), Some(9_999_999_999));
-        assert_eq!(r(false, 1, 10).to_integer(), None);
-        assert_eq!(x.to_integer(), None);
-        assert_eq!(Real::ZERO.to_integer(), Some(0));
+        assert_eq!(r(true, 42, 0).to_i64(), Some(-42));
+        assert_eq!(r(false, 9_999_999_999, 0).to_i64(), Some(9_999_999_999));
+        assert_eq!(r(true, 9_999_999_999, 0).to_i64(), Some(-9_999_999_999));
+        assert_eq!(r(false, 1, 10).to_i64(), None);
+        assert_eq!(x.to_i64(), None);
+        assert_eq!(Real::ZERO.to_i64(), Some(0));
+        assert_eq!((-Real::ZERO), Real::ZERO);
+        assert_eq!(r(true, 0, 5), Real::ZERO);
         assert_eq!(x.abs(), r(false, 37, -1));
     }
 

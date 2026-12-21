@@ -125,7 +125,7 @@ fn scaled(x: Real, num: u32, den: u32) -> Arith {
 /// `overflow` is set if either overflows.
 fn hms_step(v: Real) -> Arith {
     v.fract()
-        .times(Real::from_scaled(false, 6, -1))
+        .times(Real::from_scaled(6, -1))
         .and_then(|scaled| v.trunc().plus(scaled))
 }
 
@@ -176,7 +176,7 @@ pub fn to_hms(x: Real) -> Arith {
     let second = minutes.and_then(hms_step);
     // Dividing by 100 only lowers the exponent by 2, exactly, so a product with 0.01
     // gives the same digits and cannot fail.
-    let quotient = second.and_then(|s| s.times(Real::from_scaled(false, 1, -2)));
+    let quotient = second.and_then(|s| s.times(Real::from_scaled(1, -2)));
     quotient.map(|q| if x.is_negative() { -q } else { q })
 }
 
@@ -252,7 +252,7 @@ pub fn to_radians(x: Real) -> Arith {
 ///
 /// assert_eq!(to_degrees(Real::ONE).value.to_string(), "5.729577951E1");
 /// // The held π is 4×10⁻¹⁰ too large, which rounding to 10 digits hides.
-/// let half_turn = to_degrees(hp15c_core::math::sci::pi()).value;
+/// let half_turn = to_degrees(hp15c_core::math::sci::PI).value;
 /// assert_eq!(half_turn, Real::from(180_u8));
 /// ```
 pub fn to_degrees(x: Real) -> Arith {

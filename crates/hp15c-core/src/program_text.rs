@@ -83,15 +83,15 @@ pub enum ProgramTextErrorKind {
     #[error("the keycodes read as an instruction listed as {listed}")]
     ListingMismatch {
         /// How the instruction that was read is listed.
-        listed: String,
+        listed: Listing,
     },
     /// The line number is not the number of the next line.
     #[error("the line number is {found}, but the next line is {expected}")]
     WrongLineNumber {
         /// The number of the next line.
         expected: usize,
-        /// The number in the text, saturated at `u64::MAX`.
-        found: u64,
+        /// The number in the text, saturated at `usize::MAX`.
+        found: usize,
     },
     /// The program up to this line does not fit in the shared register pool next to the
     /// data registers, the matrix elements and, in complex mode, the complex stack.
@@ -162,7 +162,8 @@ pub(crate) fn load(text: &str, pool: PoolUsage) -> Result<Vec<Op>, ProgramTextEr
                 continue;
             }
             let expected = ops.len() + 1;
-            if usize::try_from(found) != Ok(expected) {
+            let found = usize::try_from(found).unwrap_or(usize::MAX);
+            if found != expected {
                 return Err(fail(ProgramTextErrorKind::WrongLineNumber {
                     expected,
                     found,
@@ -267,9 +268,7 @@ fn decode(fields_text: &str, user: bool) -> Result<Op, ProgramTextErrorKind> {
         return Err(Kind::NotUserForm);
     }
     if listing != Listing::new(&fields) {
-        return Err(Kind::ListingMismatch {
-            listed: listing.to_string(),
-        });
+        return Err(Kind::ListingMismatch { listed: listing });
     }
     Ok(op)
 }

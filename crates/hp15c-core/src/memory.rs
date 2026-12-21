@@ -478,7 +478,7 @@ impl Memory {
     /// `dd` and with [`Error::ImproperMatrixOperation`] for a descriptor.
     #[cfg(test)]
     pub(crate) fn read_number(&self, slot: Slot) -> Result<Real, Error> {
-        self.read(slot)?.number()
+        Real::try_from(self.read(slot)?)
     }
 
     /// Writes a register by slot. Fails with [`Error::ImproperRegister`] above `dd`.
@@ -526,12 +526,12 @@ impl Memory {
     pub fn statistics(&self) -> Result<[Real; STAT_COUNT], Error> {
         match self.registers.get(2..8) {
             Some(&[r2, r3, r4, r5, r6, r7]) => Ok([
-                r2.number()?,
-                r3.number()?,
-                r4.number()?,
-                r5.number()?,
-                r6.number()?,
-                r7.number()?,
+                Real::try_from(r2)?,
+                Real::try_from(r3)?,
+                Real::try_from(r4)?,
+                Real::try_from(r5)?,
+                Real::try_from(r6)?,
+                Real::try_from(r7)?,
             ]),
             _ => Err(Error::ImproperRegister),
         }

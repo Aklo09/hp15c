@@ -33,7 +33,7 @@
 //!   Multiples of a right angle give exact results: `sin 180°` is 0 and `cos 90°` is 0.
 //! - In RAD, an angle from 1 up to (not including) 10⁸ is reduced by a multiple of π/2
 //!   held to 29 decimals. The results are right near multiples of π/2, even though the
-//!   calculator's own π, [`pi`], has only 10 digits.
+//!   calculator's own π, [`PI`], has only 10 digits.
 //! - A RAD angle of 10⁸ or more is converted to `f64` first, so the result is accurate
 //!   only to about `x × 10⁻¹⁶` (absolute), and its last digits can be wrong.
 //!
@@ -57,9 +57,9 @@ use crate::error::Error;
 use crate::invariant::Invariant;
 use crate::number::{Arith, Real};
 use crate::op::AngleMode;
-use std::f64::consts::PI;
+use std::f64::consts::PI as F64_PI;
 
-/// Returns π rounded to 10 digits, `3.141592654`, as the calculator holds it.
+/// The number π rounded to 10 digits, `3.141592654`, as the calculator holds it.
 ///
 /// This is about 4.1×10⁻¹⁰ above the true π. [`sin`] and [`cos`] take it as the number it
 /// is, and do not correct for the difference.
@@ -67,17 +67,15 @@ use std::f64::consts::PI;
 /// # Examples
 ///
 /// ```
-/// use hp15c_core::math::sci::{pi, sin};
+/// use hp15c_core::math::sci::{PI, sin};
 /// use hp15c_core::AngleMode;
 ///
-/// assert_eq!(pi().to_string(), "3.141592654E0");
+/// assert_eq!(PI.to_string(), "3.141592654E0");
 /// // The sine of π is not zero, because the held π is not quite π.
-/// let s = sin(pi(), AngleMode::Rad).value;
+/// let s = sin(PI, AngleMode::Rad).value;
 /// assert_eq!(s.to_string(), "-4.102067615E-10");
 /// ```
-pub fn pi() -> Real {
-    Real::from_scaled(false, 3_141_592_654, -9)
-}
+pub const PI: Real = Real::from_parts(3_141_592_654, 0);
 
 /// Returns `x²`, rounded to 10 digits.
 ///
@@ -260,7 +258,7 @@ pub fn log10(x: Real) -> Result<Arith, Error> {
 }
 
 fn is_odd_integer(x: Real) -> bool {
-    x.to_integer().is_some_and(|n| n % 2 == 1)
+    x.to_i64().is_some_and(|n| n % 2 != 0)
 }
 
 /// Returns `y` raised to the power `x`, rounded to 10 digits.
@@ -310,7 +308,7 @@ pub fn power(y: Real, x: Real) -> Result<Arith, Error> {
     let xf = x.to_f64();
     // Near 1 the offset `y − 1` is exact, which keeps ln(y) accurate for large `x`.
     let offset = base.minus(Real::ONE).value;
-    let magnitude = if offset.abs() < Real::from_scaled(false, 25, -2) {
+    let magnitude = if offset.abs() < Real::from_scaled(25, -2) {
         (xf * offset.to_f64().ln_1p()).exp()
     } else {
         base.to_f64().powf(xf)
@@ -419,7 +417,7 @@ fn reduce(x: Real, period: u64) -> Real {
             pow = pow * 10 % period;
         }
         let r = (m % period) * pow % period;
-        return Real::from_scaled(false, u64::try_from(r).or_invariant(0), 0);
+        return Real::from_scaled(u64::try_from(r).or_invariant(0), 0);
     }
     let decimals = 9 - e;
     if decimals >= 8 {
@@ -427,7 +425,7 @@ fn reduce(x: Real, period: u64) -> Real {
         return x;
     }
     let modulus = period * 10u128.pow(u32::try_from(decimals).or_invariant(0));
-    Real::from_scaled(false, u64::try_from(m % modulus).or_invariant(0), -decimals)
+    Real::from_scaled(u64::try_from(m % modulus).or_invariant(0), -decimals)
 }
 
 /// Returns the sine and cosine of `x` in the given angle mode, as `f64`.
@@ -456,8 +454,8 @@ pub(crate) fn sin_cos(x: Real, mode: AngleMode) -> (f64, f64) {
     // Above half a quadrant, work with the complement: `quarter − rem` is exact in
     // `Real`, and the f64 angle then never exceeds 45° (50 grad), where converting a
     // decimal angle to radians loses no digits that matter.
-    let step = Real::from_scaled(false, quarter, 0);
-    let flipped = rem > Real::from_scaled(false, quarter / 2, 0);
+    let step = Real::from_scaled(quarter, 0);
+    let flipped = rem > Real::from_scaled(quarter / 2, 0);
     let rem = if flipped { step.minus(rem).value } else { rem };
     let (s0, c0) = if rem.is_zero() {
         if flipped { (1.0, 0.0) } else { (0.0, 1.0) }
@@ -466,7 +464,7 @@ pub(crate) fn sin_cos(x: Real, mode: AngleMode) -> (f64, f64) {
         let radians = if period == 360 {
             units.to_radians()
         } else {
-            units * (PI / 200.0)
+            units * (F64_PI / 200.0)
         };
         let (s, c) = radians.sin_cos();
         if flipped { (c, s) } else { (s, c) }
@@ -482,7 +480,7 @@ pub(crate) fn sin_cos(x: Real, mode: AngleMode) -> (f64, f64) {
 /// digits of `x` that `f64` cannot hold are not lost near a multiple of π/2. Returns
 /// `None` for `x < 1` (no reduction needed) and for `x ≥ 10^8`.
 fn reduce_radians(x: Real) -> Option<(u128, f64)> {
-    if x < Real::ONE || x >= Real::from_scaled(false, angle::RADIAN_REDUCTION_LIMIT, 0) {
+    if x < Real::ONE || x >= Real::from_scaled(angle::RADIAN_REDUCTION_LIMIT, 0) {
         return None;
     }
     // x = mantissa × 10^(e − 9), so x × 10^29 = mantissa × 10^(e + 20), at most 10^37.
@@ -494,7 +492,7 @@ fn reduce_radians(x: Real) -> Option<(u128, f64)> {
 /// Splits `x` (not negative) into a quadrant number 0 to 3 and the remainder within it.
 fn fold(x: Real, period: u64, quarter: u64) -> (u128, Real) {
     let mut rem = reduce(x, period);
-    let step = Real::from_scaled(false, quarter, 0);
+    let step = Real::from_scaled(quarter, 0);
     let mut quadrant = 0;
     while quadrant < 3 && rem >= step {
         rem = rem.minus(step).value;
@@ -592,7 +590,7 @@ pub(crate) fn from_radians(radians: f64, mode: AngleMode) -> Arith {
     rounded(match mode {
         AngleMode::Rad => radians,
         AngleMode::Deg => radians.to_degrees(),
-        AngleMode::Grad => radians * (200.0 / PI),
+        AngleMode::Grad => radians * (200.0 / F64_PI),
     })
 }
 
@@ -691,7 +689,7 @@ pub fn acos(x: Real, mode: AngleMode) -> Result<Arith, Error> {
     let magnitude = acos_abs(x);
     Ok(from_radians(
         if x.is_negative() {
-            PI - magnitude
+            F64_PI - magnitude
         } else {
             magnitude
         },
@@ -927,7 +925,7 @@ mod tests {
 
     #[test]
     fn radians_are_not_special() {
-        let s = sin(pi(), AngleMode::Rad).value;
+        let s = sin(PI, AngleMode::Rad).value;
         assert_eq!(s.to_string(), "-4.102067615E-10");
     }
 

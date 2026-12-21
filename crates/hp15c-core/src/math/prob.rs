@@ -62,7 +62,7 @@ fn overflowed(w: Wide) -> bool {
 }
 
 fn int(n: u64) -> Real {
-    Real::from_scaled(false, n, 0)
+    Real::from_scaled(n, 0)
 }
 
 /// Coefficients of the Lanczos approximation with g = 7 and nine terms, accurate to
@@ -134,8 +134,8 @@ fn gamma_plus_one(x: Real) -> f64 {
         whole
     };
     let d = x.minus(nearest).value;
-    // sin(π(x + 1)) = −(−1)ⁿ sin(πd). `to_integer` gives |n|, which has the parity of n.
-    let sign = if nearest.to_integer().is_some_and(|n| n % 2 == 1) {
+    // sin(π(x + 1)) = −(−1)ⁿ sin(πd). `n % 2` is −1 for a negative odd `n`.
+    let sign = if nearest.to_i64().is_some_and(|n| n % 2 != 0) {
         1.0
     } else {
         -1.0
@@ -185,7 +185,7 @@ pub fn factorial(x: Real) -> Result<Arith, Error> {
         if x.is_negative() {
             return Err(Error::ImproperMath);
         }
-        let Some(n) = x.to_integer().filter(|&n| n < 70) else {
+        let Some(n) = x.to_i64().map(i64::unsigned_abs).filter(|&n| n < 70) else {
             return Ok(Real::from_wide(false, 1, 200));
         };
         let mut product = Wide::ONE;
@@ -199,8 +199,8 @@ pub fn factorial(x: Real) -> Result<Arith, Error> {
 
 /// Checks that `y` and `x` are non-negative integers below 10^10 with `x ≤ y`.
 fn check_counts(y: Real, x: Real) -> Result<(), Error> {
-    let valid = y.to_integer().is_some()
-        && x.to_integer().is_some()
+    let valid = y.to_i64().is_some()
+        && x.to_i64().is_some()
         && !y.is_negative()
         && !x.is_negative()
         && x <= y;
@@ -236,7 +236,7 @@ fn check_counts(y: Real, x: Real) -> Result<(), Error> {
 /// ```
 pub fn permutations(y: Real, x: Real) -> Result<Arith, Error> {
     check_counts(y, x)?;
-    let count = x.to_integer().or_invariant(0);
+    let count = x.to_i64().map(i64::unsigned_abs).or_invariant(0);
     let mut product = Wide::ONE;
     for i in 0..count {
         // Each factor is at least 1 because i < x ≤ y.
@@ -275,7 +275,7 @@ pub fn combinations(y: Real, x: Real) -> Result<Arith, Error> {
     // C(y, x) = C(y, y − x); the smaller count needs fewer steps.
     let other = y.minus(x).value;
     let smaller = if other < x { other } else { x };
-    let count = smaller.to_integer().or_invariant(0);
+    let count = smaller.to_i64().map(i64::unsigned_abs).or_invariant(0);
     let base = y.minus(smaller).value;
     let mut value = Wide::ONE;
     for k in 1..=count {
@@ -315,7 +315,7 @@ impl Rng {
 
     /// Returns the seed as a number in [0, 1), without advancing the generator.
     pub fn current(&self) -> Real {
-        Real::from_scaled(false, self.seed, -10)
+        Real::from_scaled(self.seed, -10)
     }
 
     /// Sets the seed to the first ten decimals of `|x|` when `|x| < 1`, so `0.05` gives
@@ -351,7 +351,7 @@ mod tests {
         // 28 digits times 10 digits is a 38-digit product: the cut to 27 digits must see
         // all of it, so the last digit is ...199 and not ...198.
         let w = Wide::from_parts(false, 9_957_437_902_483_926_006_179_772_736, -3);
-        let f = Real::from_scaled(false, 6_372_635_953, 0);
+        let f = Real::from_scaled(6_372_635_953, 0);
         assert_eq!(
             times(w, f),
             Wide::from_parts(false, 634_551_267_771_339_748_715_729_199, 8)
@@ -371,9 +371,9 @@ mod tests {
         assert_eq!(big.value.to_string(), "1.711224524E98");
         assert!(!big.overflow);
         assert!(factorial(n(70)).unwrap().overflow);
-        assert!(factorial(Real::from_scaled(false, 1, 20)).unwrap().overflow);
+        assert!(factorial(Real::from_scaled(1, 20)).unwrap().overflow);
         assert_eq!(
-            factorial(Real::from_scaled(true, 3, 0)),
+            factorial(-Real::from_scaled(3, 0)),
             Err(Error::ImproperMath)
         );
     }
@@ -399,7 +399,7 @@ mod tests {
         // and Γ(−x) = Γ(2 + 10⁻⁹) = 1 + 10⁻⁹·ψ(2) = 1 + 0.42278433509·10⁻⁹.
         // So x! = 10⁹ / 1.00000000042278 = 999 999 999.57722, which rounds to
         // 9.999999996E8.
-        let x = Real::from_scaled(true, 2_000_000_001, -9);
+        let x = -Real::from_scaled(2_000_000_001, -9);
         assert_eq!(factorial(x).unwrap().value.to_string(), "9.999999996E8");
     }
 
@@ -408,7 +408,7 @@ mod tests {
         // x = −3.000000001, so x + 1 = −2 − 10⁻⁹. Near −2, Γ(−2 + ε) = (1 + ε·ψ(3)) / (2ε),
         // with ε = −10⁻⁹ and ψ(3) = 1.5 − γ = 0.92278433509. So Γ = −5·10⁸ · (1 −
         // 0.92278433509·10⁻⁹) = −499 999 999.53861, which rounds to −4.999999995E8.
-        let x = Real::from_scaled(true, 3_000_000_001, -9);
+        let x = -Real::from_scaled(3_000_000_001, -9);
         assert_eq!(factorial(x).unwrap().value.to_string(), "-4.999999995E8");
     }
 
@@ -417,19 +417,19 @@ mod tests {
         // x + 1 = 10.999999999 has 11 digits. Γ(11 − 10⁻⁹) = 10! · (1 − 10⁻⁹·ψ(11)), with
         // ψ(11) = H₁₀ − γ = 2.9289682540 − 0.5772156649 = 2.3517525891. So
         // 3 628 800 · (1 − 2.3517525891·10⁻⁹) = 3 628 799.9914660.
-        let x = Real::from_scaled(false, 9_999_999_999, -9);
+        let x = Real::from_scaled(9_999_999_999, -9);
         assert_eq!(factorial(x).unwrap().value.to_string(), "3.628799991E6");
         // x = 9.876543219: Γ(10.876543219), from a 50-digit Stirling series, is
         // 2 716 353.37044.
-        let x = Real::from_scaled(false, 9_876_543_219, -9);
+        let x = Real::from_scaled(9_876_543_219, -9);
         assert_eq!(factorial(x).unwrap().value.to_string(), "2.716353370E6");
     }
 
     #[test]
     fn non_integer_factorial() {
-        let half = factorial(Real::from_scaled(false, 5, -1)).unwrap().value;
+        let half = factorial(Real::from_scaled(5, -1)).unwrap().value;
         assert_eq!(half.to_string(), "8.862269255E-1");
-        assert!(factorial(Real::from_scaled(false, 695, -1)).is_ok());
+        assert!(factorial(Real::from_scaled(695, -1)).is_ok());
     }
 
     #[test]
@@ -450,18 +450,18 @@ mod tests {
         assert!(combinations(n(1000), n(500)).unwrap().overflow);
         assert_eq!(permutations(n(3), n(5)), Err(Error::ImproperMath));
         assert_eq!(
-            combinations(Real::from_scaled(false, 25, -1), n(1)),
+            combinations(Real::from_scaled(25, -1), n(1)),
             Err(Error::ImproperMath)
         );
         // Arguments of 10^10 or more are not allowed.
-        let huge = Real::from_scaled(false, 1, 10);
+        let huge = Real::from_scaled(1, 10);
         assert_eq!(permutations(huge, n(2)), Err(Error::ImproperMath));
         assert_eq!(combinations(huge, n(2)), Err(Error::ImproperMath));
         assert_eq!(permutations(huge, huge), Err(Error::ImproperMath));
         assert_eq!(combinations(n(5), huge), Err(Error::ImproperMath));
         assert!(permutations(n(9_999_999_999), n(2)).is_ok());
         assert_eq!(
-            permutations(n(5), Real::from_scaled(true, 1, 0)),
+            permutations(n(5), -Real::from_scaled(1, 0)),
             Err(Error::ImproperMath)
         );
     }
@@ -473,7 +473,7 @@ mod tests {
         assert_eq!(rng.next_value().to_string(), "1.017980433E-1");
         // (1574352261 × 1017980433 + 1017980433) mod 10^10.
         assert_eq!(rng.next_value().to_string(), "7.365289446E-1");
-        rng.reseed(Real::from_scaled(true, 1_234_567_890, -9));
+        rng.reseed(-Real::from_scaled(1_234_567_890, -9));
         assert_eq!(rng.current().to_string(), "1.234567890E-1");
     }
 
@@ -481,22 +481,22 @@ mod tests {
     fn reseed_takes_the_first_ten_decimals() {
         let mut rng = Rng::default();
         // Measured on an original HP-15C (issue 5): .05 STO RAN# RCL RAN# gives 0.05.
-        rng.reseed(Real::from_scaled(false, 5, -2));
-        assert_eq!(rng.current(), Real::from_scaled(false, 5, -2));
-        rng.reseed(Real::from_scaled(false, 5, -1));
-        assert_eq!(rng.current(), Real::from_scaled(false, 5, -1));
+        rng.reseed(Real::from_scaled(5, -2));
+        assert_eq!(rng.current(), Real::from_scaled(5, -2));
+        rng.reseed(Real::from_scaled(5, -1));
+        assert_eq!(rng.current(), Real::from_scaled(5, -1));
         // A negative number seeds with its magnitude.
-        rng.reseed(Real::from_scaled(true, 5, -2));
-        assert_eq!(rng.current(), Real::from_scaled(false, 5, -2));
+        rng.reseed(-Real::from_scaled(5, -2));
+        assert_eq!(rng.current(), Real::from_scaled(5, -2));
         // 0.0123456789 keeps all ten decimals; digits past the tenth are dropped.
-        rng.reseed(Real::from_scaled(false, 1_234_567_891, -11));
-        assert_eq!(rng.current(), Real::from_scaled(false, 123_456_789, -10));
-        rng.reseed(Real::from_scaled(false, 9_999_999_999, -20));
+        rng.reseed(Real::from_scaled(1_234_567_891, -11));
+        assert_eq!(rng.current(), Real::from_scaled(123_456_789, -10));
+        rng.reseed(Real::from_scaled(9_999_999_999, -20));
         assert_eq!(rng.current(), Real::ZERO);
         rng.reseed(Real::ZERO);
         assert_eq!(rng.current(), Real::ZERO);
         // Measured on an original HP-15C (issue 5): 1 or more keeps the mantissa digits.
-        rng.reseed(Real::from_scaled(false, 1_234_567_890, -9));
+        rng.reseed(Real::from_scaled(1_234_567_890, -9));
         assert_eq!(rng.current().to_string(), "1.234567890E-1");
     }
 }

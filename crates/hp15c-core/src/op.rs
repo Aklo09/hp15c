@@ -2187,8 +2187,8 @@ mod tests {
 
     #[test]
     fn tests_hold() {
-        let r = |n: u64| Real::from_scaled(false, n, 0);
-        let neg = Real::from_scaled(true, 2, 0);
+        let r = |n: u64| Real::from_scaled(n, 0);
+        let neg = -Real::from_scaled(2, 0);
         let (one, two) = (r(1), r(2));
         let zero = Real::ZERO;
         assert!(Test::XLeY.holds(one, two) && Test::XLeY.holds(one, one));

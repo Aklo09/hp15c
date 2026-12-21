@@ -811,9 +811,9 @@ fn line_at(a: Point, b: Point, c: Real) -> Wide {
 /// the 7th significant digit further from zero, or 1E−7 for zero (p. 192).
 fn moved_estimate(x: Real) -> Real {
     if x.is_zero() {
-        return Real::from_scaled(false, 1, -7);
+        return Real::from_scaled(1, -7);
     }
-    let unit = Real::from_scaled(false, 1, i32::from(x.exponent()) - 6);
+    let unit = Real::from_scaled(1, i32::from(x.exponent()) - 6);
     let moved = if x.is_negative() {
         x.minus(unit).value
     } else {

@@ -923,7 +923,7 @@ mod tests {
 
     #[test]
     fn overflow_clamps_and_is_reported() {
-        let big = Real::from_scaled(false, 9_999_999_999, 90);
+        let big = Real::from_scaled(9_999_999_999, 90);
         let (integral, _, _) = integrate(|_| 9.9e99, 0.0, big.to_f64(), Digits::Fixed(4));
         assert!(integral.overflow);
         assert_eq!(integral.value.to_f64(), 9.999_999_999e99);
@@ -933,7 +933,7 @@ mod tests {
 
     /// The 10-digit number `mantissa × 10^exp10`.
     fn digits(mantissa: u64, exp10: i32) -> Real {
-        Real::from_scaled(false, mantissa, exp10)
+        Real::from_scaled(mantissa, exp10)
     }
 
     /// Integrates `f` over `a` to `b` with 10-digit arithmetic for the function, as the
@@ -1006,8 +1006,8 @@ mod tests {
     fn the_limits_are_added_with_the_firmware_add() {
         // f = 1 over -1.738599150E-41 to -3.958888631E-11 in FIX 1: b − a drops a, whose
         // leading digit is 30 places below b's, so Y = 1.979444321E-12, not …320.
-        let a = Real::from_scaled(true, 1_738_599_150, -50);
-        let b = Real::from_scaled(true, 3_958_888_631, -20);
+        let a = -Real::from_scaled(1_738_599_150, -50);
+        let b = -Real::from_scaled(3_958_888_631, -20);
         let (integral, _, integrator) = integrate_real(|_| Real::ONE, a, b, Digits::Fixed(1));
         assert_eq!(integrator.samples(), 7);
         assert_eq!(integral.uncertainty, digits(1_979_444_321, -21));

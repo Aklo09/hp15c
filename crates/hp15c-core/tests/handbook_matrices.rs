@@ -195,7 +195,7 @@ fn redimension_diagrams_with_distinct_values() {
         let mut state = serde_json::to_value(&calc).unwrap();
         let elements: Vec<_> = values
             .iter()
-            .map(|&v| serde_json::to_value(Real::from_scaled(false, v.into(), 0)).unwrap())
+            .map(|&v| serde_json::to_value(Real::from_scaled(v.into(), 0)).unwrap())
             .collect();
         state["matrices"]["matrices"][0]["elements"] = elements.into();
         serde_json::from_value(state).unwrap()
@@ -445,7 +445,10 @@ fn lstx_recalls_a_descriptor() {
     state["stack"]["regs"]["last_x"] = serde_json::json!("A");
     let mut calc: Calculator = serde_json::from_value(state).unwrap();
     assert_eq!(calc.stack(LastX), A);
-    assert_eq!(calc.stack(LastX).as_number(), None);
+    assert_eq!(
+        Real::try_from(calc.stack(LastX)),
+        Err(hp15c_core::Error::ImproperMatrixOperation)
+    );
     assert_display(&mut calc, "g ENTER", "A     2  2");
     assert_eq!(calc.stack(X), A);
     // LSTx lifts the stack like any recall, and a function on it is Error 1.
@@ -2896,7 +2899,7 @@ fn stack_and_lastx_effects() {
                     assert_eq!(calc.stack(LastX), re[0], "{context}");
                 }
                 Effect::Number => {
-                    assert!(after[0].as_number().is_some(), "{context}");
+                    assert!(Real::try_from(after[0]).is_ok(), "{context}");
                     assert_eq!(after[1..], re[1..], "{context}");
                     assert_eq!(calc.stack(LastX), re[0], "{context}");
                 }
