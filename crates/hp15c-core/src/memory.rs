@@ -27,7 +27,7 @@ pub const STAT_COUNT: usize = 6;
 /// assert_eq!(Reg::dotted(Digit::D3).to_string(), "R.3");
 /// assert_eq!(Reg::I.to_string(), "I");
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "RegRepr"))]
 pub struct Reg(u8);

@@ -86,7 +86,7 @@ impl ArithOp {
 /// assert_eq!(calc.angle_mode(), AngleMode::Rad);
 /// # Ok::<(), hp15c_core::ParseKeyError>(())
 /// ```
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum AngleMode {
     /// Degrees (`DEG`, g 7). This is the default.
@@ -96,6 +96,21 @@ pub enum AngleMode {
     Rad,
     /// Grads (`GRD`, g 9).
     Grad,
+}
+
+impl AngleMode {
+    /// All 3 variants, in declaration order.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::AngleMode;
+    ///
+    /// assert_eq!(AngleMode::ALL.len(), 3);
+    /// assert_eq!(AngleMode::ALL[0], AngleMode::Deg);
+    /// assert_eq!(AngleMode::ALL.last(), Some(&AngleMode::Grad));
+    /// ```
+    pub const ALL: [AngleMode; 3] = [AngleMode::Deg, AngleMode::Rad, AngleMode::Grad];
 }
 
 /// A function of the number in X alone.
@@ -122,7 +137,7 @@ pub enum AngleMode {
 /// assert_eq!(calc.display().text, " Error  0");
 /// # Ok::<(), hp15c_core::ParseKeyError>(())
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum MonadicFn {
     /// `√x`: the square root.
@@ -191,6 +206,50 @@ pub enum MonadicFn {
     ToDeg,
 }
 
+impl MonadicFn {
+    /// All 28 variants, in declaration order.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::MonadicFn;
+    ///
+    /// assert_eq!(MonadicFn::ALL.len(), 28);
+    /// assert_eq!(MonadicFn::ALL[0], MonadicFn::Sqrt);
+    /// assert_eq!(MonadicFn::ALL.last(), Some(&MonadicFn::ToDeg));
+    /// ```
+    pub const ALL: [MonadicFn; 28] = [
+        MonadicFn::Sqrt,
+        MonadicFn::Square,
+        MonadicFn::Exp,
+        MonadicFn::Ln,
+        MonadicFn::Exp10,
+        MonadicFn::Log10,
+        MonadicFn::Reciprocal,
+        MonadicFn::Abs,
+        MonadicFn::Int,
+        MonadicFn::Frac,
+        MonadicFn::Round,
+        MonadicFn::Sin,
+        MonadicFn::Cos,
+        MonadicFn::Tan,
+        MonadicFn::Asin,
+        MonadicFn::Acos,
+        MonadicFn::Atan,
+        MonadicFn::Sinh,
+        MonadicFn::Cosh,
+        MonadicFn::Tanh,
+        MonadicFn::Asinh,
+        MonadicFn::Acosh,
+        MonadicFn::Atanh,
+        MonadicFn::Factorial,
+        MonadicFn::ToHms,
+        MonadicFn::ToHours,
+        MonadicFn::ToRad,
+        MonadicFn::ToDeg,
+    ];
+}
+
 /// A function of Y and X that drops the stack like `+`, `−`, `×` and `÷`.
 ///
 /// The result replaces X, Y takes Z, Z takes T, T keeps its value, and LASTx takes the
@@ -212,7 +271,7 @@ pub enum MonadicFn {
 /// assert_eq!(calc.display().text, "10.0000");
 /// # Ok::<(), hp15c_core::ParseKeyError>(())
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum DyadicFn {
     /// `yˣ`: Y raised to the power X. It is Error 0 if Y is 0 and X is not positive, and,
@@ -236,6 +295,25 @@ pub enum DyadicFn {
     Combinations,
 }
 
+impl DyadicFn {
+    /// All 3 variants, in declaration order.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::DyadicFn;
+    ///
+    /// assert_eq!(DyadicFn::ALL.len(), 3);
+    /// assert_eq!(DyadicFn::ALL[0], DyadicFn::Power);
+    /// assert_eq!(DyadicFn::ALL.last(), Some(&DyadicFn::Combinations));
+    /// ```
+    pub const ALL: [DyadicFn; 3] = [
+        DyadicFn::Power,
+        DyadicFn::Permutations,
+        DyadicFn::Combinations,
+    ];
+}
+
 /// A statistics operation on the sums that `Σ+` keeps in R2 to R7.
 ///
 /// R2 to R7 hold, in this order, the count n, Σx, Σx², Σy, Σy² and Σxy. Every operation
@@ -257,7 +335,7 @@ pub enum DyadicFn {
 /// assert_eq!(calc.stack(StackRegister::Y), Value::Number(Real::from(6_u8)));
 /// # Ok::<(), hp15c_core::ParseKeyError>(())
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum StatFn {
     /// `Σ+`: add the pair (X, Y) to the sums.
@@ -302,6 +380,30 @@ pub enum StatFn {
     Recall,
 }
 
+impl StatFn {
+    /// All 8 variants, in declaration order.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::StatFn;
+    ///
+    /// assert_eq!(StatFn::ALL.len(), 8);
+    /// assert_eq!(StatFn::ALL[0], StatFn::Add);
+    /// assert_eq!(StatFn::ALL.last(), Some(&StatFn::Recall));
+    /// ```
+    pub const ALL: [StatFn; 8] = [
+        StatFn::Add,
+        StatFn::Remove,
+        StatFn::Clear,
+        StatFn::Mean,
+        StatFn::StdDev,
+        StatFn::LinearRegression,
+        StatFn::Estimate,
+        StatFn::Recall,
+    ];
+}
+
 /// The ten matrix functions of `f MATRIX n`, with `n` from 0 to 9.
 ///
 /// `MATRIX 0` and `MATRIX 1` set up the matrices and the row and column numbers.
@@ -333,7 +435,7 @@ pub enum StatFn {
 /// assert_eq!(calc.matrix(MatrixName::A).get(1, 1), Some(Real::from(5_u8)));
 /// # Ok::<(), hp15c_core::ParseKeyError>(())
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum MatrixFn {
     /// `MATRIX 0`: dimension all five matrices 0 × 0.
@@ -391,6 +493,32 @@ pub enum MatrixFn {
     /// redimensioned `n × n`, and LASTx takes the descriptor. A matrix that is already in
     /// LU form is used as it is and copied into the result matrix.
     Determinant,
+}
+
+impl MatrixFn {
+    /// All 10 variants, in declaration order.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::MatrixFn;
+    ///
+    /// assert_eq!(MatrixFn::ALL.len(), 10);
+    /// assert_eq!(MatrixFn::ALL[0], MatrixFn::ClearAll);
+    /// assert_eq!(MatrixFn::ALL.last(), Some(&MatrixFn::Determinant));
+    /// ```
+    pub const ALL: [MatrixFn; 10] = [
+        MatrixFn::ClearAll,
+        MatrixFn::ResetIndices,
+        MatrixFn::PartitionedToTilde,
+        MatrixFn::TildeToPartitioned,
+        MatrixFn::Transpose,
+        MatrixFn::TransposeMultiply,
+        MatrixFn::Residual,
+        MatrixFn::RowNorm,
+        MatrixFn::FrobeniusNorm,
+        MatrixFn::Determinant,
+    ];
 }
 
 impl MatrixFn {
@@ -459,16 +587,16 @@ impl MatrixFn {
 /// # Examples
 ///
 /// ```
-/// use hp15c_core::{ArithOp, Digit, Op, Reg, RegArg};
+/// use hp15c_core::{ArithOp, Digit, Op, Reg};
 ///
 /// // STO + 1 adds X to R1.
-/// let op = Op::StoArith(ArithOp::Add, RegArg::Direct(Reg::numbered(Digit::D1)));
+/// let op = Op::StoArith(ArithOp::Add, Reg::numbered(Digit::D1).into());
 /// assert_eq!(op.to_string(), "STO + 1");
 /// // It takes two bytes of program memory, and it can be a program line.
 /// assert_eq!(op.bytes(), 2);
 /// assert!(op.is_programmable());
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum Op {
@@ -1034,7 +1162,7 @@ impl Op {
 /// assert_eq!(r_dot3.to_string(), "STO .3");
 /// assert_eq!(a.to_string(), "STO A");
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum RegArg {
     /// A named register: R0 to R9, R.0 to R.9, or I.
@@ -1072,7 +1200,7 @@ pub enum RegArg {
 /// assert_eq!(RegArg::from(arg), RegArg::Matrix(MatrixName::B));
 /// assert_eq!(RegArg::from(ElementArg::Indirect), RegArg::Indirect);
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ElementArg {
     /// A matrix letter A to E.
@@ -1082,6 +1210,51 @@ pub enum ElementArg {
     /// With a number in I, it is the data register that number names, as for
     /// [`RegArg::Indirect`].
     Indirect,
+}
+
+impl From<Reg> for RegArg {
+    /// Wraps a register as the direct register operand [`RegArg::Direct`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Reg, RegArg};
+    ///
+    /// assert_eq!(RegArg::from(Reg::I), RegArg::Direct(Reg::I));
+    /// ```
+    fn from(value: Reg) -> RegArg {
+        RegArg::Direct(value)
+    }
+}
+
+impl From<MatrixName> for RegArg {
+    /// Wraps a matrix name as the matrix operand [`RegArg::Matrix`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{MatrixName, RegArg};
+    ///
+    /// assert_eq!(RegArg::from(MatrixName::A), RegArg::Matrix(MatrixName::A));
+    /// ```
+    fn from(value: MatrixName) -> RegArg {
+        RegArg::Matrix(value)
+    }
+}
+
+impl From<MatrixName> for ElementArg {
+    /// Wraps a matrix name as the matrix operand [`ElementArg::Matrix`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{ElementArg, MatrixName};
+    ///
+    /// assert_eq!(ElementArg::from(MatrixName::A), ElementArg::Matrix(MatrixName::A));
+    /// ```
+    fn from(value: MatrixName) -> ElementArg {
+        ElementArg::Matrix(value)
+    }
 }
 
 impl From<ElementArg> for RegArg {
@@ -1112,7 +1285,7 @@ impl From<ElementArg> for RegArg {
 /// assert_eq!(Label::A.index(), 20);
 /// assert_eq!(Label::dotted(Digit::D3).to_string(), ".3");
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "u8"))]
 pub struct Label(u8);
@@ -1353,6 +1526,66 @@ impl From<MatrixName> for Label {
     }
 }
 
+impl From<Label> for Target {
+    /// Wraps a label as the target [`Target::Label`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Label, Target};
+    ///
+    /// assert_eq!(Target::from(Label::A), Target::Label(Label::A));
+    /// ```
+    fn from(value: Label) -> Target {
+        Target::Label(value)
+    }
+}
+
+impl From<Digit> for FlagArg {
+    /// Wraps a digit as the flag number [`FlagArg::Number`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Digit, FlagArg};
+    ///
+    /// assert_eq!(FlagArg::from(Digit::D3), FlagArg::Number(Digit::D3));
+    /// ```
+    fn from(value: Digit) -> FlagArg {
+        FlagArg::Number(value)
+    }
+}
+
+impl From<Digit> for FormatArg {
+    /// Wraps a digit as the digit count [`FormatArg::Number`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Digit, FormatArg};
+    ///
+    /// assert_eq!(FormatArg::from(Digit::D4), FormatArg::Number(Digit::D4));
+    /// ```
+    fn from(value: Digit) -> FormatArg {
+        FormatArg::Number(value)
+    }
+}
+
+impl From<MatrixName> for DimArg {
+    /// Wraps a matrix name as the matrix operand [`DimArg::Matrix`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{DimArg, MatrixName};
+    ///
+    /// assert_eq!(DimArg::from(MatrixName::C), DimArg::Matrix(MatrixName::C));
+    /// ```
+    fn from(value: MatrixName) -> DimArg {
+        DimArg::Matrix(value)
+    }
+}
+
 /// The place that `GTO` and `GSB` go to: a label, or the one that register I names.
 ///
 /// # Examples
@@ -1364,7 +1597,7 @@ impl From<MatrixName> for Label {
 /// assert_eq!(gto_a.to_string(), "GTO A");
 /// assert_eq!(Op::Gsb(Target::Indirect).to_string(), "GSB I");
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Target {
     /// A named label.
@@ -1394,7 +1627,7 @@ pub enum Target {
 /// assert_eq!(Op::SetFlag(FlagArg::Number(Digit::D3)).to_string(), "SF 3");
 /// assert_eq!(Op::TestFlag(FlagArg::Indirect).to_string(), "F? I");
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum FlagArg {
     /// Flag 0 to 9.
@@ -1419,7 +1652,7 @@ pub enum FlagArg {
 /// assert_eq!(Op::Test(Test::XLeY).to_string(), "x≤y");
 /// assert_eq!(Op::Test(Test::XGtZero).to_string(), "TEST 1");
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Test {
     /// `x≤y` (g ÷): X is less than or equal to Y.
@@ -1446,6 +1679,34 @@ pub enum Test {
     XLtY,
     /// `x≥y` (TEST 9): X is greater than or equal to Y.
     XGeY,
+}
+
+impl Test {
+    /// All 12 variants, in declaration order.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::Test;
+    ///
+    /// assert_eq!(Test::ALL.len(), 12);
+    /// assert_eq!(Test::ALL[0], Test::XLeY);
+    /// assert_eq!(Test::ALL.last(), Some(&Test::XGeY));
+    /// ```
+    pub const ALL: [Test; 12] = [
+        Test::XLeY,
+        Test::XEqZero,
+        Test::XNeZero,
+        Test::XGtZero,
+        Test::XLtZero,
+        Test::XGeZero,
+        Test::XLeZero,
+        Test::XEqY,
+        Test::XNeY,
+        Test::XGtY,
+        Test::XLtY,
+        Test::XGeY,
+    ];
 }
 
 impl Test {
@@ -1541,6 +1802,21 @@ pub enum FormatKind {
 }
 
 impl FormatKind {
+    /// All 3 variants, in declaration order.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::FormatKind;
+    ///
+    /// assert_eq!(FormatKind::ALL.len(), 3);
+    /// assert_eq!(FormatKind::ALL[0], FormatKind::Fix);
+    /// assert_eq!(FormatKind::ALL.last(), Some(&FormatKind::Eng));
+    /// ```
+    pub const ALL: [FormatKind; 3] = [FormatKind::Fix, FormatKind::Sci, FormatKind::Eng];
+}
+
+impl FormatKind {
     /// Each notation with the digit key that selects it after `f`.
     const KEYS: [(FormatKind, Key); 3] = [
         (FormatKind::Fix, Key::D7),
@@ -1576,7 +1852,7 @@ impl FormatKind {
 /// assert_eq!(fix_i.to_string(), "FIX I");
 /// assert_eq!(FormatArg::Number(Digit::D2).to_string(), "2");
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum FormatArg {
     /// A digit count from 0 to 9.
@@ -1605,7 +1881,7 @@ pub enum FormatArg {
 /// assert_eq!(calc.stack(StackRegister::Y), Value::Number(3_u8.into()));
 /// # Ok::<(), hp15c_core::ParseKeyError>(())
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum DimArg {
     /// `(i)` (the COS key): the highest data register.
@@ -1731,6 +2007,7 @@ impl Op {
 mod tests {
     use super::*;
     use crate::Digit;
+    use crate::test_util::assert_all_is_every_variant;
 
     fn line(n: u16) -> LineNumber {
         LineNumber::new(n).unwrap()
@@ -2091,10 +2368,60 @@ mod tests {
     }
 
     #[test]
+    fn monadic_all_lists_every_variant_once() {
+        assert_all_is_every_variant!(
+            MonadicFn:
+            Sqrt, Square, Exp, Ln, Exp10, Log10, Reciprocal, Abs, Int, Frac, Round, Sin,
+            Cos, Tan, Asin, Acos, Atan, Sinh, Cosh, Tanh, Asinh, Acosh, Atanh, Factorial,
+            ToHms, ToHours, ToRad, ToDeg,
+        );
+    }
+
+    #[test]
+    fn dyadic_all_lists_every_variant_once() {
+        assert_all_is_every_variant!(DyadicFn: Power, Permutations, Combinations);
+    }
+
+    #[test]
+    fn stat_all_lists_every_variant_once() {
+        assert_all_is_every_variant!(
+            StatFn:
+            Add, Remove, Clear, Mean, StdDev, LinearRegression, Estimate, Recall,
+        );
+    }
+
+    #[test]
+    fn test_all_lists_every_variant_once() {
+        assert_all_is_every_variant!(
+            Test:
+            XLeY, XEqZero, XNeZero, XGtZero, XLtZero, XGeZero, XLeZero, XEqY, XNeY, XGtY,
+            XLtY, XGeY,
+        );
+    }
+
+    #[test]
+    fn matrix_fn_all_lists_every_variant_once() {
+        assert_all_is_every_variant!(
+            MatrixFn:
+            ClearAll, ResetIndices, PartitionedToTilde, TildeToPartitioned, Transpose,
+            TransposeMultiply, Residual, RowNorm, FrobeniusNorm, Determinant,
+        );
+    }
+
+    #[test]
+    fn angle_mode_all_lists_every_variant_once() {
+        assert_all_is_every_variant!(AngleMode: Deg, Rad, Grad);
+    }
+
+    #[test]
+    fn format_kind_all_lists_every_variant_once() {
+        assert_all_is_every_variant!(FormatKind: Fix, Sci, Eng);
+    }
+
+    #[test]
     fn matrix_function_digits() {
         let mut seen = Vec::new();
-        for n in 0..=9 {
-            let d = Digit::new(n).unwrap();
+        for d in Digit::ALL {
             let f = MatrixFn::from_digit(d);
             assert_eq!(f.digit(), d);
             assert!(!seen.contains(&f), "{f:?} has two digits");
@@ -2104,22 +2431,8 @@ mod tests {
 
     #[test]
     fn test_digits_are_a_bijection() {
-        let tests = [
-            Test::XLeY,
-            Test::XEqZero,
-            Test::XNeZero,
-            Test::XGtZero,
-            Test::XLtZero,
-            Test::XGeZero,
-            Test::XLeZero,
-            Test::XEqY,
-            Test::XNeY,
-            Test::XGtY,
-            Test::XLtY,
-            Test::XGeY,
-        ];
         let mut with_digit = 0;
-        for t in tests {
+        for t in Test::ALL {
             if let Some(d) = t.digit() {
                 assert_eq!(Test::from_digit(d), t);
                 with_digit += 1;
@@ -2128,8 +2441,7 @@ mod tests {
         assert_eq!(with_digit, 10);
         assert_eq!(Test::XLeY.digit(), None);
         assert_eq!(Test::XEqZero.digit(), None);
-        for n in 0..=9 {
-            let d = Digit::new(n).unwrap();
+        for d in Digit::ALL {
             assert_eq!(Test::from_digit(d).digit(), Some(d));
         }
     }
@@ -2151,15 +2463,14 @@ mod tests {
 
     #[test]
     fn format_keys_are_a_bijection() {
-        let kinds = [FormatKind::Fix, FormatKind::Sci, FormatKind::Eng];
-        for kind in kinds {
+        for kind in FormatKind::ALL {
             assert_eq!(FormatKind::from_key(kind.key()), Some(kind));
         }
         let typed: Vec<FormatKind> = Key::ALL
             .into_iter()
             .filter_map(FormatKind::from_key)
             .collect();
-        assert_eq!(typed.len(), kinds.len());
+        assert_eq!(typed.len(), FormatKind::ALL.len());
         for key in Key::ALL {
             if let Some(kind) = FormatKind::from_key(key) {
                 assert_eq!(kind.key(), key);

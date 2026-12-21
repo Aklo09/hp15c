@@ -46,6 +46,29 @@ impl Digit {
     /// The digit 9.
     pub const D9: Digit = Digit(9);
 
+    /// The ten digits, 0 to 9 in order.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::Digit;
+    ///
+    /// assert_eq!(Digit::ALL.len(), 10);
+    /// assert_eq!(Digit::ALL.map(Digit::get), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    /// ```
+    pub const ALL: [Digit; 10] = [
+        Digit::D0,
+        Digit::D1,
+        Digit::D2,
+        Digit::D3,
+        Digit::D4,
+        Digit::D5,
+        Digit::D6,
+        Digit::D7,
+        Digit::D8,
+        Digit::D9,
+    ];
+
     /// Returns the digit `n`, or `None` if `n` is above 9.
     ///
     /// [`Digit::try_from`] gives a `Result` instead.
@@ -127,6 +150,13 @@ mod tests {
         }
         for n in 10..=255 {
             assert_eq!(Digit::new(n), None);
+        }
+    }
+
+    #[test]
+    fn all_lists_the_digits_in_order() {
+        for (i, d) in Digit::ALL.into_iter().enumerate() {
+            assert_eq!(usize::from(d.get()), i);
         }
     }
 

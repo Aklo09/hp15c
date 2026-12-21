@@ -30,12 +30,12 @@ impl fmt::Display for Op {
     /// # Examples
     ///
     /// ```
-    /// use hp15c_core::{ArithOp, Digit, Label, MonadicFn, Op, Reg, RegArg};
+    /// use hp15c_core::{ArithOp, Digit, Label, MonadicFn, Op, Reg};
     ///
     /// let lbl = Op::Label(Label::dotted(Digit::D2));
     /// assert_eq!(lbl.to_string(), "LBL .2");
     ///
-    /// let sto_plus = Op::StoArith(ArithOp::Add, RegArg::Direct(Reg::numbered(Digit::D1)));
+    /// let sto_plus = Op::StoArith(ArithOp::Add, Reg::numbered(Digit::D1).into());
     /// assert_eq!(sto_plus.to_string(), "STO + 1");
     ///
     /// assert_eq!(Op::Monadic(MonadicFn::Square).to_string(), "x²");

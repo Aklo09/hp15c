@@ -3,8 +3,6 @@
 use crate::exec::RunState;
 use crate::{Calculator, Key};
 
-/// Instructions run by one [`Driver::tick`] while a program runs.
-const OPS_PER_TICK: usize = 500;
 /// How long X stays shown after a `PSE`, in seconds.
 const PAUSE_SECS: f64 = 1.0;
 /// How long a key is held before [`Calculator::hold_timeout`] is called, in seconds. An
@@ -49,8 +47,8 @@ pub enum Wake {
 /// creates one driver per calculator and calls [`Driver::reset`] when it replaces the
 /// calculator.
 ///
-/// A program runs up to 500 instructions per [`Driver::tick`]. After a `PSE` it stays
-/// paused until a second has passed. A key held for 3 seconds calls
+/// A program runs up to [`Driver::OPS_PER_TICK`] instructions per [`Driver::tick`]. After
+/// a `PSE` it stays paused until a second has passed. A key held for 3 seconds calls
 /// [`Calculator::hold_timeout`] once.
 ///
 /// # Examples
@@ -86,6 +84,32 @@ pub struct Driver {
 }
 
 impl Driver {
+    /// The most instructions that one [`Driver::tick`] runs while a program runs.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::Driver;
+    ///
+    /// assert_eq!(Driver::OPS_PER_TICK, 500);
+    /// ```
+    pub const OPS_PER_TICK: usize = 500;
+
+    /// Creates a driver with no pause and no key held, the same as [`Driver::default`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Calculator, Driver, Wake};
+    ///
+    /// let mut calc = Calculator::new();
+    /// let mut driver = Driver::new();
+    /// assert_eq!(driver.tick(&mut calc, 0.0), Wake::Idle);
+    /// ```
+    pub fn new() -> Driver {
+        Driver::default()
+    }
+
     /// Presses `key` as a whole keystroke, such as a typed character.
     ///
     /// It ends any key that is held, and stops a running or paused program. See
@@ -189,9 +213,9 @@ impl Driver {
     /// First, if the calculator no longer holds the key that [`Driver::hold`] put down
     /// (see [`Calculator::is_held`]), it forgets that hold. Otherwise, if the key has
     /// been down for 3 seconds, it calls [`Calculator::hold_timeout`] once for that
-    /// hold. Then, while a program runs, it executes up to 500 instructions. On a `PSE`
-    /// it leaves the program alone until one second after the pause began, then continues
-    /// it. It does nothing to a calculator that is idle.
+    /// hold. Then, while a program runs, it executes up to [`Driver::OPS_PER_TICK`]
+    /// instructions. On a `PSE` it leaves the program alone until one second after the pause
+    /// began, then continues it. It does nothing to a calculator that is idle.
     ///
     /// Returns when to call again: [`Wake::NextFrame`] while a program runs, otherwise
     /// the earlier of the pause end and the hold's 3-second deadline as [`Wake::At`],
@@ -251,7 +275,7 @@ impl Driver {
         }
         if state != RunState::Stopped {
             self.resume_at = None;
-            state = calc.step(OPS_PER_TICK);
+            state = calc.step(Driver::OPS_PER_TICK);
         }
         match state {
             RunState::Stopped => {

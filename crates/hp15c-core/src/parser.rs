@@ -1435,8 +1435,7 @@ mod tests {
         assert_eq!(run(&[Key::Rcl, Key::Eex]), vec![Op::RclResult]);
         assert_eq!(run(&[Key::Rcl, Key::F, Key::Eex]), vec![Op::RclResult]);
         // MATRIX 0 to 9, and nothing else after it. An `f` cancels it, as it does HYP.
-        for n in 0..=9 {
-            let d = Digit::new(n).unwrap();
+        for d in Digit::ALL {
             let key = Key::from_digit(d);
             let f = MatrixFn::from_digit(d);
             assert_eq!(run(&[Key::F, Key::Chs, key]), vec![Op::Matrix(f)]);

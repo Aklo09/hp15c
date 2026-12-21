@@ -17,7 +17,7 @@ use thiserror::Error;
 /// assert_eq!(Error::ImproperMath.number(), 0);
 /// assert_eq!(Error::NoRoot.to_string(), "Error 8: SOLVE found no root");
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Error)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Error {
     /// Error 0: an operation received an argument outside its domain, such as a division

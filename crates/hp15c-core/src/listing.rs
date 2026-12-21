@@ -3,7 +3,7 @@
 use std::fmt;
 
 /// One 2-character field of a listing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Field {
     /// A keycode or digit, right-aligned in two characters.
     Code(u8),
@@ -44,7 +44,7 @@ impl fmt::Display for Field {
 /// assert_eq!(listing(Op::ProgramMode), None);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Listing {
     fields: [Field; 3],
     len: usize,

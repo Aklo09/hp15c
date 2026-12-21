@@ -1,6 +1,7 @@
 //! The 39 physical keys of the HP-15C and their text mnemonics.
 
 use crate::digit::Digit;
+use std::fmt;
 use std::str::FromStr;
 use thiserror::Error;
 
@@ -57,6 +58,30 @@ macro_rules! define_keys {
             /// ```
             pub fn keycode(self) -> u8 {
                 match self { $( Key::$name => $code, )* }
+            }
+
+            /// Returns the key with HP keycode `code`, or `None` if no key has that code.
+            ///
+            /// This is the inverse of [`Key::keycode`]. The keycodes are not contiguous:
+            /// there is no key with code 17, for example.
+            ///
+            /// # Examples
+            ///
+            /// ```
+            /// use hp15c_core::Key;
+            ///
+            /// assert_eq!(Key::from_keycode(36), Some(Key::Enter));
+            /// assert_eq!(Key::from_keycode(10), Some(Key::Divide));
+            /// assert_eq!(Key::from_keycode(17), None);
+            /// for key in Key::ALL {
+            ///     assert_eq!(Key::from_keycode(key.keycode()), Some(key));
+            /// }
+            /// ```
+            pub fn from_keycode(code: u8) -> Option<Key> {
+                match code {
+                    $( $code => Some(Key::$name), )*
+                    _ => None,
+                }
             }
 
             /// Returns the text mnemonic of the key, for example `"R/S"` or `"x<>y"`.
@@ -245,7 +270,7 @@ impl KeyLabels {
 /// let position = Key::Sqrt.position();
 /// assert_eq!((position.row, position.col, position.height), (0, 0, 1));
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct KeyPosition {
     /// The row of the key's top edge, from 0 at the top to 3.
     pub row: usize,
@@ -411,6 +436,28 @@ impl Key {
     }
 }
 
+impl fmt::Display for Key {
+    /// Writes the mnemonic of the key, as [`Key::mnemonic`] returns it.
+    ///
+    /// The text is what [`Key::from_str`] and
+    /// [`Calculator::press_keys`](crate::Calculator::press_keys) read, so
+    /// `key.to_string().parse()` gives back `key`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::Key;
+    ///
+    /// assert_eq!(Key::SwapXY.to_string(), "x<>y");
+    /// for key in Key::ALL {
+    ///     assert_eq!(key.to_string().parse(), Ok(key));
+    /// }
+    /// ```
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(self.mnemonic())
+    }
+}
+
 impl FromStr for Key {
     type Err = ParseKeyError;
 
@@ -480,8 +527,7 @@ mod tests {
 
     #[test]
     fn from_digit_inverts_digit() {
-        for n in 0..=9 {
-            let d = Digit::new(n).unwrap();
+        for d in Digit::ALL {
             assert_eq!(Key::from_digit(d).digit(), Some(d));
         }
         for k in Key::ALL {
@@ -500,6 +546,29 @@ mod tests {
         );
         assert!("".parse::<Key>().is_err());
         assert!(" f".parse::<Key>().is_err());
+    }
+
+    #[test]
+    fn display_is_the_mnemonic_and_parses_back() {
+        for k in Key::ALL {
+            assert_eq!(k.to_string(), k.mnemonic());
+            assert_eq!(k.to_string().parse::<Key>(), Ok(k));
+        }
+        assert_eq!(format!("{:>5}", Key::Enter), "ENTER");
+        assert_eq!(format!("{:>6}", Key::F), "     f");
+    }
+
+    #[test]
+    fn from_keycode_inverts_keycode() {
+        for k in Key::ALL {
+            assert_eq!(Key::from_keycode(k.keycode()), Some(k));
+        }
+        let matching = (0..=u8::MAX)
+            .filter(|&c| Key::from_keycode(c).is_some())
+            .count();
+        assert_eq!(matching, Key::ALL.len());
+        assert_eq!(Key::from_keycode(17), None);
+        assert_eq!(Key::from_keycode(255), None);
     }
 
     #[test]

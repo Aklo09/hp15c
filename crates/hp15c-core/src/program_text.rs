@@ -232,10 +232,7 @@ fn decode(fields_text: &str, user: bool) -> Result<Op, ProgramTextErrorKind> {
                 return Err(unknown());
             }
             let code: u8 = token.parse().map_err(|_| unknown())?;
-            let key = Key::ALL
-                .into_iter()
-                .find(|k| k.keycode() == code)
-                .ok_or_else(unknown)?;
+            let key = Key::from_keycode(code).ok_or_else(unknown)?;
             keys.push(key);
             fields.push(Field::Code(code));
         }

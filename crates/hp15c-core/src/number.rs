@@ -16,9 +16,9 @@ const EXPONENT_MIN: i16 = -99;
 /// A decimal number of 10 significant digits, as held in an HP-15C register.
 ///
 /// A number is zero or `±d.ddddddddd × 10^e`, where the first digit is not 0 and the
-/// exponent `e` lies in `-99..=99`. There is one zero, which is positive, and there are
-/// no infinities or NaN. Each number has a single representation, so `==` compares
-/// numeric values.
+/// exponent `e` lies in `-99..=99`. There is one zero, which is positive and is the
+/// default, and there are no infinities or NaN. Each number has a single representation,
+/// so `==` compares numeric values.
 ///
 /// # Creating a value
 ///
@@ -52,7 +52,7 @@ const EXPONENT_MIN: i16 = -99;
 /// assert_eq!(two_thirds.times(three).value, two);
 /// # Ok::<(), hp15c_core::Error>(())
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "RealRepr"))]
 pub struct Real {
@@ -394,6 +394,13 @@ fn normalize(negative: bool, mag: u128, exp10: i32) -> Arith {
         mantissa: u64::try_from(q).or_invariant(MANTISSA_MAX),
         exponent: i16::try_from(e).or_invariant(0),
     })
+}
+
+impl Default for Real {
+    /// Returns [`Real::ZERO`].
+    fn default() -> Real {
+        Real::ZERO
+    }
 }
 
 impl Real {

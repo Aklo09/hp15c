@@ -171,6 +171,8 @@ impl fmt::Display for MatrixName {
 /// number fails with Error 1 ([`Error::ImproperMatrixOperation`]) when it meets one
 /// (Owner's Handbook pp. 148, 175 and 206). `Real::try_from` makes that check.
 ///
+/// The default is the number zero, `Value::Number(Real::ZERO)`.
+///
 /// With the `serde` feature a number is written as the number and a descriptor as the
 /// letter of the matrix, so that the saved form of a number does not change.
 ///
@@ -188,7 +190,7 @@ impl fmt::Display for MatrixName {
 /// assert_eq!(calc.stack(StackRegister::X), Value::Matrix(MatrixName::A));
 /// # Ok::<(), hp15c_core::ParseKeyError>(())
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(untagged))]
 pub enum Value {
@@ -196,6 +198,13 @@ pub enum Value {
     Number(Real),
     /// The descriptor of a matrix.
     Matrix(MatrixName),
+}
+
+impl Default for Value {
+    /// Returns the number zero, `Value::Number(Real::ZERO)`.
+    fn default() -> Value {
+        Value::Number(Real::ZERO)
+    }
 }
 
 impl Value {

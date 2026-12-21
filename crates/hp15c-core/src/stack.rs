@@ -40,6 +40,27 @@ pub enum StackRegister {
     LastX,
 }
 
+impl StackRegister {
+    /// All 5 variants, in declaration order.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::StackRegister;
+    ///
+    /// assert_eq!(StackRegister::ALL.len(), 5);
+    /// assert_eq!(StackRegister::ALL[0], StackRegister::X);
+    /// assert_eq!(StackRegister::ALL.last(), Some(&StackRegister::LastX));
+    /// ```
+    pub const ALL: [StackRegister; 5] = [
+        StackRegister::X,
+        StackRegister::Y,
+        StackRegister::Z,
+        StackRegister::T,
+        StackRegister::LastX,
+    ];
+}
+
 impl fmt::Display for StackRegister {
     /// Formats as `X`, `Y`, `Z`, `T` or `LASTx`, as the calculator names them.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -139,17 +160,11 @@ impl<T: Copy> Registers<T> {
     }
 }
 
-impl Default for Registers<Value> {
-    /// Creates registers that all hold the number zero.
+impl<T: Default + Copy> Default for Registers<T> {
+    /// Creates registers that all hold the default value of `T`, which is the number
+    /// zero for [`Real`] and [`Value`].
     fn default() -> Self {
-        Registers::filled(Value::Number(Real::ZERO))
-    }
-}
-
-impl Default for Registers<Real> {
-    /// Creates registers that all hold zero.
-    fn default() -> Self {
-        Registers::filled(Real::ZERO)
+        Registers::filled(T::default())
     }
 }
 
@@ -674,6 +689,7 @@ impl Stack {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::assert_all_is_every_variant;
 
     fn n(v: u32) -> Real {
         Real::from(v)
@@ -688,6 +704,20 @@ mod tests {
         assert_eq!(im.get(StackRegister::Z), n(13));
         assert_eq!(im.get(StackRegister::T), n(14));
         assert_eq!(im.get(StackRegister::LastX), n(15));
+    }
+
+    #[test]
+    fn stack_register_all_lists_every_variant_once() {
+        assert_all_is_every_variant!(StackRegister: X, Y, Z, T, LastX);
+    }
+
+    #[test]
+    fn registers_default_to_zero() {
+        let values = Registers::<Value>::default();
+        assert_eq!(values.x, Value::Number(Real::ZERO));
+        assert_eq!(values.last_x, Value::Number(Real::ZERO));
+        let reals = Registers::<Real>::default();
+        assert_eq!(reals.t, Real::ZERO);
     }
 
     fn filled() -> Stack {

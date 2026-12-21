@@ -139,12 +139,12 @@ fn matrix_instructions() -> Vec<(Op, String, String, u8)> {
     }
     all.push((Op::StoResult, "44 26".into(), "STO RESULT".into(), 1));
     all.push((Op::RclResult, "45 26".into(), "RCL RESULT".into(), 1));
-    for n in 0..=9 {
-        let f = MatrixFn::from_digit(Digit::new(n).unwrap());
+    for d in Digit::ALL {
+        let f = MatrixFn::from_digit(d);
         all.push((
             Op::Matrix(f),
-            format!("42,16, {n}"),
-            format!("MATRIX {n}"),
+            format!("42,16, {d}"),
+            format!("MATRIX {d}"),
             2,
         ));
     }
