@@ -1,13 +1,14 @@
 //! The key parser: turns key presses into complete [`Op`]s.
 
 use crate::digit::Digit;
+use crate::direct::direct_op;
 use crate::invariant::Invariant;
 use crate::keys::Key;
 use crate::matrix::MatrixName;
 use crate::memory::Reg;
 use crate::op::{
-    AngleMode, ArithOp, DimArg, DyadicFn, ElementArg, FlagArg, FormatArg, FormatKind, Label,
-    LineNumber, MatrixFn, MonadicFn, Op, RegArg, StatFn, Target, Test,
+    ArithOp, DimArg, DyadicFn, ElementArg, FlagArg, FormatArg, FormatKind, Label, LineNumber,
+    MatrixFn, MonadicFn, Op, RegArg, StatFn, Target, Test,
 };
 use crate::pending::{PartialLine, Pending as PublicPending};
 
@@ -586,10 +587,6 @@ impl Parser {
             return Some(Op::Digit(d));
         }
         match key {
-            Key::Dot => Some(Op::DecimalPoint),
-            Key::Eex => Some(Op::Eex),
-            Key::Chs => Some(Op::Chs),
-            Key::Enter => Some(Op::Enter),
             Key::Add | Key::Subtract | Key::Multiply | Key::Divide => {
                 ArithOp::from_key(key).map(Op::Arith)
             }
@@ -600,15 +597,6 @@ impl Parser {
                     label_function(key)
                 }
             }
-            Key::Sin => Some(Op::Monadic(MonadicFn::Sin)),
-            Key::Cos => Some(Op::Monadic(MonadicFn::Cos)),
-            Key::Tan => Some(Op::Monadic(MonadicFn::Tan)),
-            Key::SigmaPlus => Some(Op::Stat(StatFn::Add)),
-            Key::SwapXY => Some(Op::SwapXY),
-            Key::RollDown => Some(Op::RollDown),
-            Key::Backspace => Some(Op::Backspace),
-            Key::RunStop => Some(Op::RunStop),
-            Key::Sst => Some(Op::SingleStep),
             Key::Gto | Key::Gsb => {
                 self.pending = Some(Pending::Target {
                     gsb: key == Key::Gsb,
@@ -624,7 +612,7 @@ impl Parser {
                 });
                 None
             }
-            _ => None,
+            _ => direct_op(Prefix::None, key),
         }
     }
 
@@ -639,9 +627,6 @@ impl Parser {
             Key::Sin => Pending::Dim,
             Key::Chs => Pending::MatrixFn,
             Key::Eex => Pending::Result,
-            Key::Tan => return Some(Op::MakeComplex),
-            Key::Cos => return Some(Op::ShowImaginary),
-            Key::Subtract => return Some(Op::SwapReIm),
             Key::Divide => Pending::Solve { dot: false },
             Key::Multiply => Pending::Integrate { dot: false },
             Key::D4 => Pending::Register {
@@ -656,21 +641,6 @@ impl Parser {
                 kind: RegisterKind::Isg,
                 dot: false,
             },
-            Key::Backspace => return Some(Op::ClearPrefix),
-            Key::SwapXY => return Some(Op::ClearReg),
-            Key::D0 => return Some(Op::Monadic(MonadicFn::Factorial)),
-            Key::D1 => return Some(Op::ToRect),
-            Key::D2 => return Some(Op::Monadic(MonadicFn::ToHms)),
-            Key::D3 => return Some(Op::Monadic(MonadicFn::ToRad)),
-            Key::Add => return Some(Op::Dyadic(DyadicFn::Permutations)),
-            Key::Enter => return Some(Op::Random),
-            Key::Sto => return Some(Op::Monadic(MonadicFn::Frac)),
-            Key::Gsb => return Some(Op::Stat(StatFn::Clear)),
-            Key::SigmaPlus => return Some(Op::Stat(StatFn::LinearRegression)),
-            Key::Dot => return Some(Op::Stat(StatFn::Estimate)),
-            Key::RunStop => return Some(Op::Pause),
-            Key::RollDown => return Some(Op::ClearProgram),
-            Key::Rcl => return Some(Op::UserMode),
             Key::Sqrt | Key::Ex | Key::TenX | Key::Yx | Key::Reciprocal => {
                 return if self.user {
                     label_function(key)
@@ -678,7 +648,7 @@ impl Parser {
                     label_call(key)
                 };
             }
-            _ => return None,
+            _ => return direct_op(Prefix::F, key),
         };
         self.pending = Some(pending);
         None
@@ -691,47 +661,10 @@ impl Parser {
             Key::D4 => Pending::Flag(FlagKind::Set),
             Key::D5 => Pending::Flag(FlagKind::Clear),
             Key::D6 => Pending::Flag(FlagKind::Test),
-            _ => return blue(key),
+            _ => return direct_op(Prefix::G, key),
         };
         self.pending = Some(pending);
         None
-    }
-}
-
-fn blue(key: Key) -> Option<Op> {
-    match key {
-        Key::Sqrt => Some(Op::Monadic(MonadicFn::Square)),
-        Key::Ex => Some(Op::Monadic(MonadicFn::Ln)),
-        Key::TenX => Some(Op::Monadic(MonadicFn::Log10)),
-        Key::Yx => Some(Op::Percent),
-        Key::Reciprocal => Some(Op::DeltaPercent),
-        Key::Chs => Some(Op::Monadic(MonadicFn::Abs)),
-        Key::Sto => Some(Op::Monadic(MonadicFn::Int)),
-        Key::SwapXY => Some(Op::Monadic(MonadicFn::Round)),
-        Key::Sin => Some(Op::Monadic(MonadicFn::Asin)),
-        Key::Cos => Some(Op::Monadic(MonadicFn::Acos)),
-        Key::Tan => Some(Op::Monadic(MonadicFn::Atan)),
-        Key::Eex => Some(Op::Pi),
-        Key::D0 => Some(Op::Stat(StatFn::Mean)),
-        Key::Dot => Some(Op::Stat(StatFn::StdDev)),
-        Key::SigmaPlus => Some(Op::Stat(StatFn::Remove)),
-        Key::D1 => Some(Op::ToPolar),
-        Key::D2 => Some(Op::Monadic(MonadicFn::ToHours)),
-        Key::D3 => Some(Op::Monadic(MonadicFn::ToDeg)),
-        Key::Add => Some(Op::Dyadic(DyadicFn::Combinations)),
-        Key::D7 => Some(Op::SetAngle(AngleMode::Deg)),
-        Key::D8 => Some(Op::SetAngle(AngleMode::Rad)),
-        Key::D9 => Some(Op::SetAngle(AngleMode::Grad)),
-        Key::RollDown => Some(Op::RollUp),
-        Key::Backspace => Some(Op::ClearX),
-        Key::Enter => Some(Op::LastX),
-        Key::Gsb => Some(Op::Rtn),
-        Key::Divide => Some(Op::Test(Test::XLeY)),
-        Key::Multiply => Some(Op::Test(Test::XEqZero)),
-        Key::RunStop => Some(Op::ProgramMode),
-        Key::Sst => Some(Op::BackStep),
-        Key::Rcl => Some(Op::MemoryStatus),
-        _ => None,
     }
 }
 
@@ -808,7 +741,7 @@ fn memory_op(recall: bool, arith: Option<ArithOp>, reg: RegArg, user: bool) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Digit;
+    use crate::{AngleMode, Digit};
 
     type FlagOp = fn(FlagArg) -> Op;
     type RegOp = fn(RegArg) -> Op;

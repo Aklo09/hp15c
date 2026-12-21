@@ -5,6 +5,7 @@
 //! symbols.
 
 use crate::digit::Digit;
+use crate::direct::{direct_keys, direct_monadic_pattern, direct_op_pattern};
 use crate::invariant::Invariant;
 use crate::keys::Key;
 use crate::listing::{Field, Listing};
@@ -14,6 +15,7 @@ use crate::op::{
     AngleMode, ArithOp, DimArg, DyadicFn, ElementArg, FlagArg, FormatArg, FormatKind, Label,
     MatrixFn, MonadicFn, Op, RegArg, StatFn, Target, Test,
 };
+use crate::parser::Prefix;
 use crate::pending::Pending;
 use std::fmt;
 
@@ -750,18 +752,9 @@ impl Steps {
 fn steps(op: Op) -> Vec<Step> {
     let s = Steps::new();
     let s = match op {
+        direct_op_pattern!() => direct_steps(s, op),
         Op::Digit(d) => s.digit(d),
-        Op::DecimalPoint => s.key(Key::Dot),
-        Op::Eex => s.key(Key::Eex),
-        Op::Chs => s.key(Key::Chs),
-        Op::Backspace => s.key(Key::Backspace),
-        Op::Enter => s.key(Key::Enter),
         Op::Arith(a) => s.arith(a),
-        Op::SwapXY => s.key(Key::SwapXY),
-        Op::RollDown => s.key(Key::RollDown),
-        Op::RollUp => s.blue(Key::RollDown),
-        Op::ClearX => s.blue(Key::Backspace),
-        Op::LastX => s.blue(Key::Enter),
         Op::Sto(r) => s.key(Key::Sto).reg(r),
         Op::StoArith(a, r) => s.key(Key::Sto).arith(a).reg(r),
         Op::Rcl(r) => s.key(Key::Rcl).reg(r),
@@ -771,44 +764,22 @@ fn steps(op: Op) -> Vec<Step> {
         Op::StoRowCol(e) => s.key(Key::Sto).key(Key::G).element(e),
         Op::RclRowCol(e) => s.key(Key::Rcl).key(Key::G).element(e),
         Op::Monadic(f) => monadic_steps(s, f),
+        // yˣ is keyed by USER mode, so it is not in the table.
         Op::Dyadic(DyadicFn::Power) => s.key(Key::Yx),
-        Op::Dyadic(DyadicFn::Permutations) => s.gold(Key::Add),
-        Op::Dyadic(DyadicFn::Combinations) => s.blue(Key::Add),
-        Op::Percent => s.blue(Key::Yx),
-        Op::DeltaPercent => s.blue(Key::Reciprocal),
-        Op::ToPolar => s.blue(Key::D1),
-        Op::ToRect => s.gold(Key::D1),
-        Op::Pi => s.blue(Key::Eex),
-        Op::Random => s.gold(Key::Enter),
         Op::StoRandom => s.key(Key::Sto).named(Key::Enter, "RAN#"),
         Op::RclRandom => s.key(Key::Rcl).named(Key::Enter, "RAN#"),
-        Op::Stat(StatFn::Add) => s.key(Key::SigmaPlus),
-        Op::Stat(StatFn::Remove) => s.blue(Key::SigmaPlus),
-        Op::Stat(StatFn::Clear) => s.gold(Key::Gsb),
-        Op::Stat(StatFn::Mean) => s.blue(Key::D0),
-        Op::Stat(StatFn::StdDev) => s.blue(Key::Dot),
-        Op::Stat(StatFn::LinearRegression) => s.gold(Key::SigmaPlus),
-        Op::Stat(StatFn::Estimate) => s.gold(Key::Dot),
         Op::Stat(StatFn::Recall) => s.key(Key::Rcl).key(Key::SigmaPlus),
-        Op::ClearReg => s.gold(Key::SwapXY),
-        Op::ClearPrefix => s.gold(Key::Backspace),
         Op::Format(kind, arg) => s.gold(kind.key()).format_arg(arg),
-        Op::SetAngle(AngleMode::Deg) => s.blue(Key::D7),
-        Op::SetAngle(AngleMode::Rad) => s.blue(Key::D8),
-        Op::SetAngle(AngleMode::Grad) => s.blue(Key::D9),
         Op::Label(l) => s.gold(Key::Sst).label(l),
         Op::Gto(t) => s.key(Key::Gto).target(t),
         Op::Gsb(t) => s.key(Key::Gsb).target(t),
         Op::Solve(l) => s.gold(Key::Divide).label(l),
         Op::Integrate(l) => s.gold(Key::Multiply).label(l),
-        Op::Rtn => s.blue(Key::Gsb),
-        Op::RunStop => s.key(Key::RunStop),
-        Op::Pause => s.gold(Key::RunStop),
-        Op::Test(t) => match t.digit() {
-            Some(d) => s.blue(Key::Subtract).digit(d),
-            None if t == Test::XLeY => s.blue(Key::Divide),
-            None => s.blue(Key::Multiply),
-        },
+        // x≤y and x=0 are in the table of one-key instructions, so every test here has a
+        // digit.
+        Op::Test(t) => s
+            .blue(Key::Subtract)
+            .digit(t.digit().or_invariant(Digit::D0)),
         Op::SetFlag(f) => s.blue(Key::D4).flag(f),
         Op::ClearFlag(f) => s.blue(Key::D5).flag(f),
         Op::TestFlag(f) => s.blue(Key::D6).flag(f),
@@ -831,50 +802,35 @@ fn steps(op: Op) -> Vec<Step> {
                 .digit(tens)
                 .digit(units)
         }
-        Op::ProgramMode => s.blue(Key::RunStop),
-        Op::SingleStep => s.key(Key::Sst),
-        Op::BackStep => s.blue(Key::Sst),
-        Op::MemoryStatus => s.blue(Key::Rcl),
-        Op::ClearProgram => s.gold(Key::RollDown),
-        Op::UserMode => s.gold(Key::Rcl),
-        Op::MakeComplex => s.gold(Key::Tan),
-        Op::SwapReIm => s.gold(Key::Subtract),
-        Op::ShowImaginary => s.gold(Key::Cos),
     };
     s.0
+}
+
+/// Adds the keys of an instruction in the table of one-key instructions.
+fn direct_steps(s: Steps, op: Op) -> Steps {
+    // `direct_op_pattern!` matches only ops of the table, so the key is always found.
+    match direct_keys(op).or_invariant((Prefix::None, Key::Enter)) {
+        (Prefix::None, key) => s.key(key),
+        (Prefix::F, key) => s.gold(key),
+        (Prefix::G, key) => s.blue(key),
+    }
 }
 
 /// Adds the keys of a function of X.
 fn monadic_steps(s: Steps, f: MonadicFn) -> Steps {
     match f {
-        MonadicFn::Sqrt => s.key(Key::Sqrt),
-        MonadicFn::Square => s.blue(Key::Sqrt),
-        MonadicFn::Exp => s.key(Key::Ex),
-        MonadicFn::Ln => s.blue(Key::Ex),
-        MonadicFn::Exp10 => s.key(Key::TenX),
-        MonadicFn::Log10 => s.blue(Key::TenX),
-        MonadicFn::Reciprocal => s.key(Key::Reciprocal),
-        MonadicFn::Abs => s.blue(Key::Chs),
-        MonadicFn::Int => s.blue(Key::Sto),
-        MonadicFn::Frac => s.gold(Key::Sto),
-        MonadicFn::Round => s.blue(Key::SwapXY),
-        MonadicFn::Sin => s.key(Key::Sin),
-        MonadicFn::Cos => s.key(Key::Cos),
-        MonadicFn::Tan => s.key(Key::Tan),
-        MonadicFn::Asin => s.blue(Key::Sin),
-        MonadicFn::Acos => s.blue(Key::Cos),
-        MonadicFn::Atan => s.blue(Key::Tan),
         MonadicFn::Sinh => s.gold(Key::Gto).key(Key::Sin),
         MonadicFn::Cosh => s.gold(Key::Gto).key(Key::Cos),
         MonadicFn::Tanh => s.gold(Key::Gto).key(Key::Tan),
         MonadicFn::Asinh => s.blue(Key::Gto).key(Key::Sin),
         MonadicFn::Acosh => s.blue(Key::Gto).key(Key::Cos),
         MonadicFn::Atanh => s.blue(Key::Gto).key(Key::Tan),
-        MonadicFn::Factorial => s.gold(Key::D0),
-        MonadicFn::ToHms => s.gold(Key::D2),
-        MonadicFn::ToHours => s.blue(Key::D2),
-        MonadicFn::ToRad => s.gold(Key::D3),
-        MonadicFn::ToDeg => s.blue(Key::D3),
+        // These four are keyed by USER mode, so they are not in the table.
+        MonadicFn::Sqrt => s.key(Key::Sqrt),
+        MonadicFn::Exp => s.key(Key::Ex),
+        MonadicFn::Exp10 => s.key(Key::TenX),
+        MonadicFn::Reciprocal => s.key(Key::Reciprocal),
+        direct_monadic_pattern!() => direct_steps(s, Op::Monadic(f)),
     }
 }
 

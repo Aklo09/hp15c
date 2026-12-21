@@ -149,6 +149,7 @@
 
 mod apply;
 mod digit;
+mod direct;
 mod display;
 mod driver;
 mod entry;

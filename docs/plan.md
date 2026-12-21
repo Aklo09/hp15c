@@ -134,6 +134,7 @@ crates/hp15c-core/src/
   digit.rs      Digit: a value from 0 to 9 (digit keys, FIX/SCI/ENG, flags, registers, labels, MATRIX n)
   op.rs         Op: one decoded instruction, a plain Copy value
   parser.rs     Key presses → Op (f/g prefixes, pending STO/RCL/HYP arguments)
+  direct.rs     the one table of instructions one key completes, after an optional f or g, used both ways
   pending.rs    Pending: the waiting instruction as Calculator::pending() reports it
   entry.rs      digit entry (digits, ., EEX, CHS, ←)
   stack.rs      X Y Z T, LASTx (StackRegister) of the real and the imaginary stack, stack lift
