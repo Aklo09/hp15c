@@ -267,10 +267,10 @@ pub struct Annunciators {
 /// # Ok::<(), hp15c_core::ParseKeyError>(())
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Display {
+pub struct Lcd {
     /// The characters as shown, for example `-1,234.5678`, `1.2346   05` or ` Error  0`.
     ///
-    /// [`Display::cells`] splits it into the cells of the LCD.
+    /// [`Lcd::cells`] splits it into the cells of the LCD.
     pub text: String,
     /// `true` while the overflow flag (flag 9) is set, which makes the display flash.
     pub blinking: bool,
@@ -281,45 +281,45 @@ pub struct Display {
 /// One character cell of the LCD: a character and the radix mark drawn at its lower
 /// right, if any.
 ///
-/// [`Display::cells`] returns the cells of a display.
+/// [`Lcd::cells`] returns the cells of a display.
 ///
 /// # Examples
 ///
 /// ```
-/// use hp15c_core::{Calculator, DisplayCell};
+/// use hp15c_core::{Calculator, LcdCell};
 ///
 /// let mut calc = Calculator::new();
 /// calc.press_keys("1 . 5")?;
 /// let cells = calc.display().cells();
 /// // The point is drawn in the cell of the `1`, not in a cell of its own.
-/// assert_eq!(cells[1], DisplayCell { ch: '1', mark: Some('.') });
-/// assert_eq!(cells[2], DisplayCell { ch: '5', mark: None });
+/// assert_eq!(cells[1], LcdCell { ch: '1', mark: Some('.') });
+/// assert_eq!(cells[2], LcdCell { ch: '5', mark: None });
 /// # Ok::<(), hp15c_core::ParseKeyError>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DisplayCell {
+pub struct LcdCell {
     /// The character in the cell, or a space for a blank cell.
     pub ch: char,
     /// The `.` or `,` drawn at the lower right of this cell, or `None` if there is none.
     pub mark: Option<char>,
 }
 
-impl DisplayCell {
+impl LcdCell {
     /// A cell with no character and no mark.
-    const BLANK: DisplayCell = DisplayCell {
+    const BLANK: LcdCell = LcdCell {
         ch: ' ',
         mark: None,
     };
 }
 
-impl Display {
+impl Lcd {
     /// The number of character cells the LCD has: a sign cell and ten digit cells.
     pub const CELLS: usize = 11;
 
-    /// Returns the LCD cells to draw for [`Display::text`].
+    /// Returns the LCD cells to draw for [`Lcd::text`].
     ///
     /// The result is the sign cell, then the ten digit cells, with blank cells on the
-    /// right to make [`Display::CELLS`].
+    /// right to make [`Lcd::CELLS`].
     ///
     /// Every character of the text other than `.` and `,` is one cell. A `.` or `,`
     /// belongs to the cell before it, which may be a blank, as in `001-  44 .3`. A mark
@@ -334,28 +334,28 @@ impl Display {
     /// # Examples
     ///
     /// ```
-    /// use hp15c_core::{Calculator, DisplayCell};
+    /// use hp15c_core::{Calculator, LcdCell};
     ///
     /// let mut calc = Calculator::new();
     /// calc.press_keys("1 2 CHS")?;
     /// let cells = calc.display().cells();
-    /// assert_eq!(cells[0], DisplayCell { ch: '-', mark: None });
-    /// assert_eq!(cells[1], DisplayCell { ch: '1', mark: None });
-    /// assert_eq!(cells[2], DisplayCell { ch: '2', mark: None });
-    /// assert_eq!(cells[10], DisplayCell { ch: ' ', mark: None });
+    /// assert_eq!(cells[0], LcdCell { ch: '-', mark: None });
+    /// assert_eq!(cells[1], LcdCell { ch: '1', mark: None });
+    /// assert_eq!(cells[2], LcdCell { ch: '2', mark: None });
+    /// assert_eq!(cells[10], LcdCell { ch: ' ', mark: None });
     /// # Ok::<(), hp15c_core::ParseKeyError>(())
     /// ```
-    pub fn cells(&self) -> [DisplayCell; Display::CELLS] {
+    pub fn cells(&self) -> [LcdCell; Lcd::CELLS] {
         let all = self.all_cells();
-        std::array::from_fn(|i| all.get(i).copied().unwrap_or(DisplayCell::BLANK))
+        std::array::from_fn(|i| all.get(i).copied().unwrap_or(LcdCell::BLANK))
     }
 
     /// Returns all the cells of the text, with the sign cell in front, even past
-    /// [`Display::CELLS`].
-    fn all_cells(&self) -> Vec<DisplayCell> {
+    /// [`Lcd::CELLS`].
+    fn all_cells(&self) -> Vec<LcdCell> {
         let mut out = Vec::new();
         if !self.text.starts_with('-') {
-            out.push(DisplayCell::BLANK);
+            out.push(LcdCell::BLANK);
         }
         // Whether the last cell came from a character and can still take a mark.
         let mut open = false;
@@ -363,14 +363,14 @@ impl Display {
             if c == '.' || c == ',' {
                 match out.last_mut() {
                     Some(cell) if open => cell.mark = Some(c),
-                    _ => out.push(DisplayCell {
+                    _ => out.push(LcdCell {
                         ch: ' ',
                         mark: Some(c),
                     }),
                 }
                 open = false;
             } else {
-                out.push(DisplayCell { ch: c, mark: None });
+                out.push(LcdCell { ch: c, mark: None });
                 open = true;
             }
         }
@@ -905,7 +905,7 @@ mod tests {
     }
 
     /// The characters of `cells` as a string, with each mark shown after its cell.
-    fn render(cells: &[DisplayCell]) -> String {
+    fn render(cells: &[LcdCell]) -> String {
         cells
             .iter()
             .map(|c| match c.mark {
@@ -917,10 +917,10 @@ mod tests {
     }
 
     /// The untruncated cells for `text`.
-    fn all_cells(text: &str) -> Vec<DisplayCell> {
-        Display {
+    fn all_cells(text: &str) -> Vec<LcdCell> {
+        Lcd {
             text: text.to_owned(),
-            ..Display::default()
+            ..Lcd::default()
         }
         .all_cells()
     }
@@ -937,14 +937,14 @@ mod tests {
         assert_eq!(c.len(), 11);
         assert_eq!(
             c[9],
-            DisplayCell {
+            LcdCell {
                 ch: ' ',
                 mark: Some('.')
             }
         );
         assert_eq!(
             c[10],
-            DisplayCell {
+            LcdCell {
                 ch: '3',
                 mark: None
             }
@@ -972,9 +972,9 @@ mod tests {
     #[test]
     fn sign_cell_is_reserved() {
         let cells_of = |text: &str| {
-            Display {
+            Lcd {
                 text: text.to_owned(),
-                ..Display::default()
+                ..Lcd::default()
             }
             .cells()
         };
@@ -996,7 +996,7 @@ mod tests {
         assert_eq!(all_cells(".5").len(), 3);
         assert_eq!(
             all_cells(".5")[1],
-            DisplayCell {
+            LcdCell {
                 ch: ' ',
                 mark: Some('.')
             }
@@ -1007,23 +1007,23 @@ mod tests {
 
     #[test]
     fn cells_are_padded_and_cut_to_eleven() {
-        let short = Display {
+        let short = Lcd {
             text: "-1".to_owned(),
-            ..Display::default()
+            ..Lcd::default()
         }
         .cells();
         assert_eq!(short[0].ch, '-');
         assert_eq!(short[1].ch, '1');
-        assert!(short[2..].iter().all(|c| *c == DisplayCell::BLANK));
-        let long = Display {
+        assert!(short[2..].iter().all(|c| *c == LcdCell::BLANK));
+        let long = Lcd {
             text: "0123456789ABCDEF".to_owned(),
-            ..Display::default()
+            ..Lcd::default()
         }
         .cells();
-        assert_eq!(long.len(), Display::CELLS);
-        assert_eq!(long[0], DisplayCell::BLANK);
+        assert_eq!(long.len(), Lcd::CELLS);
+        assert_eq!(long[0], LcdCell::BLANK);
         assert_eq!(long[10].ch, '9');
-        assert_eq!(Display::default().cells(), [DisplayCell::BLANK; 11]);
+        assert_eq!(Lcd::default().cells(), [LcdCell::BLANK; 11]);
     }
 
     /// Checks that the display fits in the cells and records its text in `seen`.
@@ -1031,7 +1031,7 @@ mod tests {
         let display = calc.display();
         let n = display.all_cells().len();
         assert!(
-            n <= Display::CELLS,
+            n <= Lcd::CELLS,
             "{context}: {:?} needs {n} cells",
             display.text
         );

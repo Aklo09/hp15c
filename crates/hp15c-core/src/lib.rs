@@ -21,7 +21,7 @@
 //!   the real calculator hides, such as the whole stack, the registers and the program.
 //! - [`Key`] is a key of the keyboard, with the labels and the position needed to draw
 //!   it.
-//! - [`Display`] is what the display shows: the digits and the annunciators.
+//! - [`Lcd`] is what the display shows: the digits and the annunciators.
 //! - [`Driver`] does the timing for a front end: it runs programs a frame at a time and
 //!   notices when a key is held.
 //! - [`Op`] is one complete instruction, such as `STO 3`, which can take several keys. A
@@ -173,7 +173,7 @@ mod stack;
 pub(crate) mod test_util;
 
 pub use digit::Digit;
-pub use display::{Annunciators, Display, DisplayCell, Notation, RadixMark};
+pub use display::{Annunciators, Lcd, LcdCell, Notation, RadixMark};
 pub use driver::{Driver, Wake};
 pub use error::{Error, OutOfRange};
 pub use exec::RunState;
@@ -949,7 +949,7 @@ impl Calculator {
     /// assert_eq!(display.text, "0.0000");
     /// assert!(display.annunciators.f);
     /// ```
-    pub fn display(&self) -> Display {
+    pub fn display(&self) -> Lcd {
         self.counting(|c| c.display_impl())
     }
 
@@ -999,7 +999,7 @@ impl Calculator {
         }
     }
 
-    fn display_impl(&self) -> Display {
+    fn display_impl(&self) -> Lcd {
         let mark = self.radix_mark;
         let text = if let Some(e) = self.error {
             format!(" Error {:>2}", e.number())
@@ -1055,7 +1055,7 @@ impl Calculator {
                 ..Annunciators::default()
             }
         };
-        Display {
+        Lcd {
             text,
             blinking: self.flags.overflow(),
             annunciators,
@@ -1173,7 +1173,7 @@ impl Calculator {
     ///
     /// Flags 0 to 7 are free for programs, which set them with `SF`, clear them with `CF`
     /// and test them with `F?`. Flag 8 is complex mode ([`Calculator::is_complex_mode`]).
-    /// Flag 9 is set by an overflow and makes the display blink ([`Display::blinking`]).
+    /// Flag 9 is set by an overflow and makes the display blink ([`Lcd::blinking`]).
     ///
     /// # Examples
     ///
@@ -1273,7 +1273,7 @@ impl Calculator {
 
     /// Returns `true` if USER mode is on.
     ///
-    /// It is on exactly when the USER annunciator is lit ([`Display::annunciators`]).
+    /// It is on exactly when the USER annunciator is lit ([`Lcd::annunciators`]).
     /// `f USER` toggles it. While it is on, the unshifted A to E keys call the labels
     /// A to E and `f` gives their functions.
     ///

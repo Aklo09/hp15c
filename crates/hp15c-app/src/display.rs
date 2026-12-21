@@ -3,7 +3,7 @@
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
-use hp15c_core::{Annunciators, Display};
+use hp15c_core::{Annunciators, Lcd};
 
 /// Whether blinking digits are lit at `time` (seconds): they toggle every 0.25 s, so
 /// they blink at 2 Hz. Steady digits are always lit.
@@ -45,14 +45,14 @@ pub fn to_f32(n: usize) -> f32 {
 /// Size of the LCD in points, at scale 1.
 pub fn size() -> Vec2 {
     Vec2::new(
-        CELL_SIZE.x * to_f32(Display::CELLS) + 2.0 * SIDE_MARGIN,
+        CELL_SIZE.x * to_f32(Lcd::CELLS) + 2.0 * SIDE_MARGIN,
         TOP_MARGIN + CELL_SIZE.y + ANNUNCIATOR_ROW + BOTTOM_MARGIN,
     )
 }
 
 /// Draws the LCD for `display`, `scale` times its normal size, using `time` (egui's clock,
 /// in seconds) for blinking. While the display blinks it asks `ui` for repaints.
-pub fn show(ui: &mut Ui, display: &Display, time: f64, scale: f32) {
+pub fn show(ui: &mut Ui, display: &Lcd, time: f64, scale: f32) {
     let (rect, _) = ui.allocate_exact_size(size() * scale, Sense::hover());
     let painter = ui.painter_at(rect);
     let cell_size = CELL_SIZE * scale;

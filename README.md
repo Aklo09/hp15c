@@ -79,7 +79,7 @@ These help to draw the calculator:
 
 | For | Use |
 |---|---|
-| the 11 cells of the display | `Display::cells` |
+| the 11 cells of the display | `Lcd::cells` |
 | the labels and the place of a key | `Key::labels`, `Key::position` |
 | a key that is held down, as for `f CLEAR PREFIX` | `Driver::hold`, `Driver::release` |
 

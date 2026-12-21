@@ -152,7 +152,7 @@ crates/hp15c-app/src/         the prototype front end (eframe/egui; Milestone 8)
   main.rs       the entry point: the desktop window, or web.rs in a browser
   web.rs        starts the app on the page's canvas (browser only)
   app.rs        App: the Calculator and its Driver, which key is held by what, saved state, the window and the panel's buttons
-  display.rs    draws the LCD: Display::cells, the annunciators, blinking
+  display.rs    draws the LCD: Lcd::cells, the annunciators, blinking
   layout.rs     the scale of the calculator and the place of the panel, from the window size
   keyboard.rs   draws the 39 keys from Key::ALL, Key::labels and Key::position; the PC key map
   panel.rs      the side panel: stack, registers, pending instruction, program listing

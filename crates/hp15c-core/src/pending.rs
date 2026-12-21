@@ -9,7 +9,7 @@ use std::fmt;
 ///
 /// [`Calculator::pending`](crate::Calculator::pending) returns it. The real HP-15C shows
 /// none of this: no annunciator lights for HYP, STO, GTO and the rest, and
-/// [`Display`](crate::Display) and [`Annunciators`](crate::Annunciators) are unaffected.
+/// [`Lcd`](crate::Lcd) and [`Annunciators`](crate::Annunciators) are unaffected.
 /// A front end may use it as an optional extra, for example to highlight the key it
 /// expects next.
 ///
