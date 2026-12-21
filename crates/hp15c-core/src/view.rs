@@ -3,7 +3,7 @@
 
 use crate::display;
 use crate::invariant::Invariant;
-use crate::keyboard::{Deferred, Overlay};
+use crate::keyboard::{Cancel, Held, Overlay, Shown};
 use crate::parser::Prefix;
 use crate::program;
 use crate::{
@@ -81,21 +81,45 @@ impl Calculator {
     }
 
     pub(crate) fn display_impl(&self) -> Lcd {
-        let held = self.held.as_ref();
-        let deferred = held.and_then(|h| h.deferred.as_ref());
-        let shows_line = held.is_some_and(|h| h.shows_line);
+        let timed_out = matches!(
+            self.held,
+            Some(Held::Deferred {
+                cancel: Cancel::Cancelled,
+                ..
+            })
+        );
         Lcd {
-            text: self.display_text(deferred, shows_line),
+            text: self.display_text(self.held),
             blinking: self.flags.overflow(),
-            annunciators: self.annunciators(deferred.is_some_and(|d| d.cancelled)),
+            annunciators: self.annunciators(timed_out),
         }
     }
 
+    /// Returns the text of a deferred operation's display, written with the radix mark
+    /// of the calculator.
+    ///
+    /// A program line's keycodes and an element are made with `.` as the mark and `,` as
+    /// the separator, and the mark swaps them if it is `,`. A matrix descriptor has no
+    /// `.` or `,`.
+    fn shown_text(&self, shows: Shown) -> String {
+        let text = match shows {
+            Shown::Line(line) => display::program_line_text(line, self.program.line(line)),
+            Shown::Element {
+                matrix,
+                row,
+                column,
+            } => format!("{}{row:>3},{column}", matrix.display_letter()),
+            Shown::Descriptor(name) => self.format_impl(Value::Matrix(name)),
+        };
+        self.radix_mark.apply(text)
+    }
+
     /// Returns the text of the display. The first of these that applies decides it: an
-    /// error, a running program, the operation of a held key (`deferred`), the current
-    /// line of a held key that `shows_line`, the MEM, imaginary X and mantissa overlays,
-    /// the current line in program mode, the number being keyed in, and X.
-    fn display_text(&self, deferred: Option<&Deferred>, shows_line: bool) -> String {
+    /// error, a running program, the operation of a held key (`Held::Deferred`), the
+    /// current line while a key is held as `Held::ShowsLine`, the MEM, imaginary X and
+    /// mantissa overlays, the current line in program mode, the number being keyed in,
+    /// and X.
+    fn display_text(&self, held: Option<Held>) -> String {
         let mark = self.radix_mark;
         let program_line = || {
             let line = self.program.current();
@@ -105,14 +129,13 @@ impl Calculator {
             format!(" Error {:>2}", e.number())
         } else if self.run_state() == RunState::Running {
             "running".to_string()
-        } else if let Some(d) = deferred {
-            if d.cancelled {
+        } else if let Some(Held::Deferred { shows, cancel, .. }) = held {
+            if cancel == Cancel::Cancelled {
                 "null".to_string()
             } else {
-                // A matrix descriptor has no `.` or `,`, so the mark leaves it alone.
-                mark.apply(d.text.clone())
+                self.shown_text(shows)
             }
-        } else if shows_line {
+        } else if held == Some(Held::ShowsLine) {
             program_line()
         } else if self.overlay == Overlay::Memory {
             self.memory_status_impl().to_string()

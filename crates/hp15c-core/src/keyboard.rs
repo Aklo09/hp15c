@@ -1,10 +1,11 @@
 //! Key presses, holds and releases: `Calculator::press` and its helpers.
 
-use crate::display;
 use crate::exec::Run;
 use crate::keys;
 use crate::storage::Place;
-use crate::{Calculator, ElementArg, Key, MatrixFn, MonadicFn, Op, ParseKeyError, RegArg, Value};
+use crate::{
+    Calculator, ElementArg, Key, MatrixFn, MatrixName, MonadicFn, Op, ParseKeyError, RegArg,
+};
 
 /// What the display shows in place of its usual content until the next key press.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -22,26 +23,51 @@ pub(crate) enum Overlay {
 }
 
 /// A key held down by [`Calculator::hold`] and not yet released.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Held {
-    /// The operation that waits for the release, with what the display shows meanwhile.
-    pub(crate) deferred: Option<Deferred>,
-    /// Whether the display shows the current program line until the release, as for a
-    /// BST held in Run mode.
-    pub(crate) shows_line: bool,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Held {
+    /// A key that defers nothing and shows the usual display.
+    Plain,
+    /// A BST held in Run mode: the display shows the current program line until the
+    /// release.
+    ShowsLine,
+    /// An operation that happens when its key comes up instead of when it goes down.
+    Deferred {
+        /// The operation that runs on the release, unless `cancel` is [`Cancel::Cancelled`].
+        op: Op,
+        /// What the display shows until the release.
+        shows: Shown,
+        /// How [`Calculator::hold_timeout`] treats the operation, and whether it has
+        /// already cancelled it.
+        cancel: Cancel,
+    },
 }
 
-/// An operation that happens when its key comes up instead of when it goes down.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Deferred {
-    op: Op,
-    /// What the display shows while the key is held, written with `.` as the radix mark
-    /// and `,` as the separator. The display swaps them if the current radix mark is `,`.
-    pub(crate) text: String,
-    /// Whether [`Calculator::hold_timeout`] cancels the operation.
-    cancellable: bool,
-    /// Whether the hold timed out: the display shows `null` and the release does nothing.
-    pub(crate) cancelled: bool,
+/// What the display shows while a deferred operation waits for the release.
+///
+/// The text is made when the display is read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shown {
+    /// SST: the program line it holds, with its instruction.
+    Line(usize),
+    /// A matrix element, shown as `A  1,1`.
+    Element {
+        matrix: MatrixName,
+        row: usize,
+        column: usize,
+    },
+    /// The descriptor of a matrix, the result matrix of the operation.
+    Descriptor(MatrixName),
+}
+
+/// How [`Calculator::hold_timeout`] treats a deferred operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Cancel {
+    /// The timeout does not cancel the operation.
+    Never,
+    /// The timeout cancels the operation, and has not come yet.
+    Armed,
+    /// The hold timed out: the display shows `null` and the release does nothing.
+    Cancelled,
 }
 
 impl Calculator {
@@ -202,12 +228,10 @@ impl Calculator {
     pub fn hold_timeout(&mut self) {
         // Measured for the element of a USER-mode STO (check 86 in
         // `docs/checks-round4.md`); the other cases are inferred.
-        if let Some(Held {
-            deferred: Some(d), ..
-        }) = &mut self.held
-            && d.cancellable
+        if let Some(Held::Deferred { cancel, .. }) = &mut self.held
+            && *cancel == Cancel::Armed
         {
-            d.cancelled = true;
+            *cancel = Cancel::Cancelled;
         }
     }
 
@@ -221,9 +245,9 @@ impl Calculator {
             return;
         };
         self.overlay = Overlay::None;
-        if let Some(d) = held.deferred
-            && !d.cancelled
-            && let Err(e) = self.press_op(d.op)
+        if let Held::Deferred { op, cancel, .. } = held
+            && cancel != Cancel::Cancelled
+            && let Err(e) = self.press_op(op)
         {
             self.error = Some(e);
         }
@@ -239,10 +263,7 @@ impl Calculator {
             return;
         }
         if hold {
-            self.held = Some(Held {
-                deferred: None,
-                shows_line: false,
-            });
+            self.held = Some(Held::Plain);
         }
         self.overlay = Overlay::None;
         if key == Key::On {
@@ -263,11 +284,8 @@ impl Calculator {
         let Some(op) = self.parser.feed(key) else {
             return;
         };
-        if hold && let Some(deferred) = self.defer(op) {
-            self.held = Some(Held {
-                deferred: Some(deferred),
-                shows_line: false,
-            });
+        if hold && let Some((shows, cancel)) = self.defer(op) {
+            self.held = Some(Held::Deferred { op, shows, cancel });
             return;
         }
         if let Err(e) = self.press_op(op) {
@@ -276,52 +294,45 @@ impl Calculator {
             && !self.program_mode
             && let Some(held) = &mut self.held
         {
-            held.shows_line = true;
+            *held = Held::ShowsLine;
         }
     }
 
-    /// Returns what a held key shows and does on release, or `None` if `op` acts at once.
+    /// Returns what a held key shows and whether a timeout cancels it, or `None` if `op`
+    /// acts at once.
     ///
     /// The operations that act on release are `SST`, the element of a matrix STO or RCL,
     /// and a matrix operation that stores into the result matrix.
-    fn defer(&self, op: Op) -> Option<Deferred> {
+    fn defer(&self, op: Op) -> Option<(Shown, Cancel)> {
         if self.program_mode {
             return None;
         }
-        let (text, cancellable) = match op {
+        match op {
             Op::SingleStep => {
                 let line = self.program.current().max(1);
-                let shown = self.program.line(line)?;
-                let text = display::program_line_text(line, Some(shown));
-                (text, false)
+                // SST defers nothing on a line that does not exist.
+                self.program
+                    .line(line)
+                    .is_some()
+                    .then_some((Shown::Line(line), Cancel::Never))
             }
             Op::Sto(reg @ RegArg::Matrix(_))
             | Op::Rcl(reg @ RegArg::Matrix(_))
             | Op::StoArith(_, reg @ RegArg::Matrix(_))
-            | Op::RclArith(_, reg @ RegArg::Matrix(_)) => (self.element_text(reg)?, true),
+            | Op::RclArith(_, reg @ RegArg::Matrix(_)) => self.shown_element(reg),
             Op::StoUser(arg) | Op::RclUser(arg) if matches!(arg, ElementArg::Matrix(_)) => {
-                (self.element_text(arg.into())?, true)
+                self.shown_element(arg.into())
             }
-            op if self.writes_result_matrix(op) => (
-                self.format_impl(Value::Matrix(self.matrices.result())),
-                true,
-            ),
-            _ => return None,
-        };
-        Some(Deferred {
-            op,
-            text,
-            cancellable,
-            cancelled: false,
-        })
+            op if self.writes_result_matrix(op) => {
+                Some((Shown::Descriptor(self.matrices.result()), Cancel::Armed))
+            }
+            _ => None,
+        }
     }
 
-    /// Returns the display text of the element `reg` names at R0 and R1, such as
-    /// `A  1,1`.
-    ///
-    /// It is the matrix name, the row right-aligned in 3 cells, a comma and the column.
-    /// `None` if the element cannot be resolved.
-    fn element_text(&self, reg: RegArg) -> Option<String> {
+    /// Returns the display of the element `reg` names at R0 and R1, which a timeout
+    /// cancels, or `None` if the element cannot be resolved.
+    fn shown_element(&self, reg: RegArg) -> Option<(Shown, Cancel)> {
         let Ok(Place::Element {
             matrix,
             row,
@@ -330,7 +341,14 @@ impl Calculator {
         else {
             return None;
         };
-        Some(format!("{}{row:>3},{column}", matrix.display_letter()))
+        Some((
+            Shown::Element {
+                matrix,
+                row,
+                column,
+            },
+            Cancel::Armed,
+        ))
     }
 
     /// Returns `true` if `op`, with the stack as it is, stores into the result matrix.
