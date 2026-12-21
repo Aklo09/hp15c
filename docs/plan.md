@@ -94,7 +94,7 @@ Milestone 4 steps (done; Owner's Handbook Section 11, pp. 120–137; Advanced Fu
 Milestone 3 steps (done):
 1. **1a, instruction set:** every programming instruction as an `Op`, its parsing, keycode listing and size in bytes. Done.
 2. **Stack lift fix:** `Op::lift_effect()` gives each instruction's effect from Appendix B; STO enables lift, CLEAR REG and CLEAR Σ are neutral. Done.
-3. **1b, registers:** R20–R65, DIM (i), (i) indirection, flags, x⇄, ISG/DSE, FIX/SCI/ENG I. Done. The skip results of ISG, DSE and F? are computed by `loop_step` and `flag_is_set` in `lib.rs` and are acted on in step 3.
+3. **1b, registers:** R20–R65, DIM (i), (i) indirection, flags, x⇄, ISG/DSE, FIX/SCI/ENG I. Done. The skip results of ISG, DSE and F? are computed by `loop_step` and `flag_is_set` in `storage.rs` and are acted on in step 3.
 4. **2, program memory:** P/R mode, line editing, the memory pool and Error 4/10, MEM. Done. `Program` in `program.rs` gives the executor `len`, `line(n)`, `current` and `go_to`.
 5. **3, execution:** labels, GTO/GSB/RTN, R/S, PSE, tests, SST in Run mode, USER mode, `step(max_ops)`, the automatic RTN at the end of memory, and acting on the skip results of ISG, DSE and F?. Done; the executor is in `exec.rs`.
 6. **4, end to end:** Owner's Handbook programs as integration tests. Done: every program and answered problem in Sections 6–10 (pp. 66–117), in `tests/handbook_programs.rs` and `tests/handbook_registers_and_programming.rs`.
@@ -123,7 +123,12 @@ The public API is what `lib.rs` re-exports at the crate root, plus the functions
 ```
 Cargo.toml                    workspace; members = ["crates/hp15c-core", "crates/hp15c-app"]
 crates/hp15c-core/src/
-  lib.rs        Calculator: press(), press_keys(), display(), the executor
+  lib.rs        Calculator: the struct, new() and the internal-error count; declares the modules below
+  keyboard.rs   Calculator::press(), press_keys(), hold() and release(), with the held-key and overlay types
+  view.rs       Calculator::display(), format(), pending(), swap_digit_separators() and the read-only getters
+  apply.rs      Calculator::execute() and apply(): the instruction executor and its helpers
+  storage.rs    register, matrix-element and flag addressing for STO, RCL, ISG, DSE and the rest
+  persist.rs    the serde form of a Calculator and its checks, save_program() and load_program()
   number.rs     Real: 10-digit decimal (u64 mantissa, exponent −99..=99)
   keys.rs       Key (39 keys, HP keycodes), key mnemonics, printed labels (KeyLabels) and positions
   digit.rs      Digit: a value from 0 to 9 (digit keys, FIX/SCI/ENG, flags, registers, labels, MATRIX n)
