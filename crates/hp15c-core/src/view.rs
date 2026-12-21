@@ -303,7 +303,7 @@ impl Calculator {
     /// # Ok::<(), hp15c_core::ParseKeyError>(())
     /// ```
     pub fn flag(&self, n: Digit) -> bool {
-        self.counting(|c| c.flags.get(n.get()).or_invariant(false))
+        self.counting(|c| c.flags.get(n))
     }
 
     /// Returns the imaginary parts of the stack and LASTx, or `None` outside complex

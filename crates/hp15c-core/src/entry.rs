@@ -6,7 +6,7 @@ use crate::invariant::Invariant;
 use crate::number::{Arith, Real};
 
 /// Most mantissa digits that can be keyed in; further digits are ignored.
-pub const MAX_DIGITS: usize = 10;
+pub const MAX_MANTISSA_DIGITS: usize = 10;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -18,14 +18,15 @@ struct ExponentEntry {
 
 /// A number being keyed in, kept as typed so that it can be shown and edited.
 ///
-/// The mantissa holds up to [`MAX_DIGITS`] digits and at most one decimal point. After
-/// EEX a two-digit exponent is typed; a third digit shifts the first one out.
+/// The mantissa holds up to [`MAX_MANTISSA_DIGITS`] digits and at most one decimal
+/// point. After EEX a two-digit exponent is typed; a third digit shifts the first one
+/// out.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "EntryRepr"))]
 pub(crate) struct Entry {
     negative: bool,
-    digits: Vec<u8>,
+    digits: Vec<Digit>,
     /// Number of digits before the decimal point, once a point has been typed.
     point: Option<usize>,
     exponent: Option<ExponentEntry>,
@@ -39,7 +40,7 @@ pub(crate) struct Entry {
 #[derive(serde::Deserialize)]
 struct EntryRepr {
     negative: bool,
-    digits: Vec<u8>,
+    digits: Vec<Digit>,
     point: Option<usize>,
     exponent: Option<ExponentEntry>,
     from_program: bool,
@@ -50,8 +51,7 @@ impl TryFrom<EntryRepr> for Entry {
     type Error = String;
 
     fn try_from(r: EntryRepr) -> Result<Self, String> {
-        let valid = r.digits.len() <= MAX_DIGITS
-            && r.digits.iter().all(|&d| d <= 9)
+        let valid = r.digits.len() <= MAX_MANTISSA_DIGITS
             && r.point.is_none_or(|p| p <= r.digits.len())
             && r.exponent.is_none_or(|e| e.value <= 99);
         if valid {
@@ -63,7 +63,7 @@ impl TryFrom<EntryRepr> for Entry {
                 from_program: r.from_program,
             })
         } else {
-            Err("invalid Entry: at most 10 digits (0-9) and a 2-digit exponent".to_owned())
+            Err("invalid Entry: at most 10 digits and a 2-digit exponent".to_owned())
         }
     }
 }
@@ -87,10 +87,9 @@ impl Entry {
     /// Measured on an original HP-15C (2026-12-13, checks 69, 82, 88 and 89 in
     /// `docs/checks-round4.md`).
     pub fn digit(&mut self, d: Digit) {
-        let d = d.get();
         if let Some(exp) = &mut self.exponent {
-            exp.value = (exp.value % 10) * 10 + d;
-        } else if self.digits.len() < MAX_DIGITS {
+            exp.value = (exp.value % 10) * 10 + d.get();
+        } else if self.digits.len() < MAX_MANTISSA_DIGITS {
             self.digits.push(d);
         }
     }
@@ -103,7 +102,7 @@ impl Entry {
             return;
         }
         if self.digits.is_empty() {
-            self.digits.push(0);
+            self.digits.push(Digit::D0);
         }
         self.point = Some(self.digits.len());
     }
@@ -131,13 +130,13 @@ impl Entry {
             return;
         }
         // Position of the first nonzero digit; its place value is 10^(int_len - 1 - k).
-        if let Some(k) = self.digits.iter().position(|&d| d != 0)
+        if let Some(k) = self.digits.iter().position(|&d| d != Digit::D0)
             && k > int_len + 5
         {
             return;
         }
-        if self.digits.iter().all(|&d| d == 0) {
-            self.digits = vec![1];
+        if self.digits.iter().all(|&d| d == Digit::D0) {
+            self.digits = vec![Digit::D1];
             self.point = None;
         }
         self.exponent = Some(ExponentEntry::default());
@@ -157,7 +156,7 @@ impl Entry {
     }
 
     fn mantissa_is_zero(&self) -> bool {
-        self.digits.iter().all(|&d| d == 0)
+        self.digits.iter().all(|&d| d == Digit::D0)
     }
 
     /// Deletes the last character typed (`←`).
@@ -201,7 +200,7 @@ impl Entry {
         let magnitude = self
             .digits
             .iter()
-            .fold(0u64, |acc, &d| acc * 10 + u64::from(d));
+            .fold(0u64, |acc, &d| acc * 10 + u64::from(d.get()));
         let fraction = self
             .digits
             .len()
@@ -239,8 +238,9 @@ impl Entry {
     /// `0.000001 00` (check 35 in `docs/checks-round3.md`, 2026-12-12).
     pub fn text(&self) -> String {
         let int_len = self.point.unwrap_or(self.digits.len());
-        let as_text =
-            |digits: &[u8]| -> String { digits.iter().map(|d| char::from(b'0' + d)).collect() };
+        let as_text = |digits: &[Digit]| -> String {
+            digits.iter().map(|d| char::from(b'0' + d.get())).collect()
+        };
         let (int_digits, frac_digits) = self.digits.split_at(int_len.min(self.digits.len()));
         let mut int_text = as_text(int_digits);
         if int_text.is_empty() {

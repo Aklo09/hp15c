@@ -4,7 +4,9 @@
 use crate::invariant::Invariant;
 use crate::math::stats::Sums;
 use crate::memory::{self, Slot};
-use crate::{Calculator, ElementArg, Error, FlagArg, MatrixName, Real, RegArg, StatFn, Value};
+use crate::{
+    Calculator, Digit, ElementArg, Error, FlagArg, MatrixName, Real, RegArg, StatFn, Value,
+};
 
 /// Where `STO`, `RCL`, `x⇄`, `ISG` and `DSE` read and write: a register or a matrix
 /// element whose row and column are known to be inside the matrix.
@@ -287,12 +289,12 @@ impl Calculator {
     ///
     /// Fails with [`Error::ImproperFlag`] if |I| is above 9, and with
     /// [`Error::ImproperMatrixOperation`] if I holds a matrix descriptor.
-    pub(crate) fn flag_number(&self, arg: FlagArg) -> Result<u8, Error> {
+    pub(crate) fn flag_number(&self, arg: FlagArg) -> Result<Digit, Error> {
         match arg {
-            FlagArg::Number(n) => Ok(n.get()),
+            FlagArg::Number(n) => Ok(n),
             FlagArg::Indirect => u8::try_from(self.index_magnitude()?)
                 .ok()
-                .filter(|&n| n <= 9)
+                .and_then(Digit::new)
                 .ok_or(Error::ImproperFlag),
         }
     }
@@ -305,7 +307,7 @@ impl Calculator {
     /// Fails with [`Error::ImproperFlag`] if `I` holds a flag number above 9, and with
     /// [`Error::ImproperMatrixOperation`] if it holds a matrix descriptor.
     pub(crate) fn flag_is_set(&self, arg: FlagArg) -> Result<bool, Error> {
-        self.flags.get(self.flag_number(arg)?)
+        Ok(self.flags.get(self.flag_number(arg)?))
     }
 
     /// Runs ISG (`increment`) or DSE on the control number in a register and returns the

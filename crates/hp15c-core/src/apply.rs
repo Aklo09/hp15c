@@ -72,7 +72,7 @@ impl Calculator {
             ..self.pool()
         }
         .check()?;
-        self.flags.put(flags::COMPLEX, true)?;
+        self.flags.put(flags::COMPLEX, true);
         self.stack.create_imaginary();
         Ok(())
     }
@@ -111,15 +111,16 @@ impl Calculator {
 
     /// Sets or clears flag `n`. Flag 8 also turns complex mode on or off; see
     /// [`Calculator::enter_complex`], whose error this returns.
-    fn put_flag(&mut self, n: u8, value: bool) -> Result<(), Error> {
+    fn put_flag(&mut self, n: Digit, value: bool) -> Result<(), Error> {
         match (n == flags::COMPLEX, value) {
-            (true, true) => self.enter_complex(),
+            (true, true) => self.enter_complex()?,
             (true, false) => {
                 self.stack.discard_imaginary();
-                self.flags.put(n, false)
+                self.flags.put(n, false);
             }
             (false, _) => self.flags.put(n, value),
         }
+        Ok(())
     }
 
     /// Ends the number being keyed in, setting flag 9 if it overflowed.
@@ -214,11 +215,10 @@ impl Calculator {
             Op::Digit(d) => self.edit_entry(|e| e.digit(d)),
             Op::DecimalPoint => self.edit_entry(Entry::point),
             Op::Eex => self.edit_entry(Entry::eex),
-            Op::Chs => match self.entry.take() {
-                Some(mut entry) => {
+            Op::Chs => match &mut self.entry {
+                Some(entry) => {
                     entry.change_sign();
                     self.stack.set_x(entry.value());
-                    self.entry = Some(entry);
                 }
                 None => match self.stack.x_value() {
                     Value::Number(x) => self.stack.set_x(-x),
@@ -701,11 +701,7 @@ impl Calculator {
             _ => {}
         }
         let x = Real::try_from(xv)?;
-        let compares_y = matches!(
-            test,
-            Test::XLeY | Test::XEqY | Test::XNeY | Test::XGtY | Test::XLtY | Test::XGeY
-        );
-        let y = if compares_y {
+        let y = if test.compares_y() {
             Real::try_from(yv)?
         } else {
             Real::ZERO

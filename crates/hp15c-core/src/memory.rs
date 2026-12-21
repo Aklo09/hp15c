@@ -553,12 +553,6 @@ impl Memory {
         Ok(())
     }
 
-    /// Returns the index register I as a number, or zero if it holds a matrix descriptor
-    /// (see [`Memory::index_value`]).
-    pub fn index_register(&self) -> Real {
-        self.index.number_or_zero()
-    }
-
     /// Returns the index register I, which holds a number or a matrix descriptor.
     pub fn index_value(&self) -> Value {
         self.index
@@ -634,7 +628,7 @@ mod tests {
         m.set(reg, v).unwrap();
         assert_eq!(m.get(reg).unwrap(), v);
         m.set(Reg::I, v).unwrap();
-        assert_eq!(m.index_register(), v);
+        assert_eq!(m.index_value(), Value::Number(v));
         let mut stats = [Real::ZERO; STAT_COUNT];
         stats[0] = v;
         stats[5] = v;
@@ -643,7 +637,7 @@ mod tests {
         assert_eq!(m.get(Reg::numbered(Digit::D7)).unwrap(), v);
         assert_eq!(m.statistics(), Ok(stats));
         m.clear();
-        assert_eq!(m.index_register(), Real::ZERO);
+        assert_eq!(m.index_value(), Value::Number(Real::ZERO));
         assert_eq!(m.get(reg).unwrap(), Real::ZERO);
     }
 
@@ -666,7 +660,6 @@ mod tests {
         assert_eq!(m.statistics(), Err(Error::ImproperMatrixOperation));
         m.set_value(Reg::I, a).unwrap();
         assert_eq!(m.index_value(), a);
-        assert_eq!(m.index_register(), Real::ZERO);
         // A number replaces the descriptor; CLEAR REG sets descriptors to zero.
         m.set(reg, Real::ONE).unwrap();
         assert_eq!(m.get(reg), Ok(Real::ONE));

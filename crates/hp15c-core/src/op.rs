@@ -1740,6 +1740,15 @@ impl Test {
             .find_map(|&(t, digit)| (t == self).then_some(digit))
     }
 
+    /// Returns `true` if the test reads Y: the six that compare X with Y, and not the
+    /// tests against zero.
+    pub(crate) fn compares_y(self) -> bool {
+        matches!(
+            self,
+            Test::XLeY | Test::XEqY | Test::XNeY | Test::XGtY | Test::XLtY | Test::XGeY
+        )
+    }
+
     /// Returns `true` if the test holds for the numbers `x` and `y`, which stand for X
     /// and Y.
     ///

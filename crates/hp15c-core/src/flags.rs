@@ -1,21 +1,18 @@
 //! Status flags 0 to 9.
 
-use crate::error::Error;
+use crate::Digit;
 
 /// Number of flags (0 to 9).
 const FLAG_COUNT: usize = 10;
 
+// One flag per digit, so indexing `bits` by a `Digit` cannot go out of range.
+const _: () = assert!(FLAG_COUNT == Digit::ALL.len());
+
 /// Index of the complex-mode flag.
-pub const COMPLEX: u8 = 8;
+pub const COMPLEX: Digit = Digit::D8;
 
 /// Index of the overflow flag.
-pub const OVERFLOW: u8 = 9;
-
-/// Position of the complex-mode flag in `Flags::bits`.
-const COMPLEX_BIT: usize = COMPLEX as usize;
-
-/// Position of the overflow flag in `Flags::bits`.
-const OVERFLOW_BIT: usize = OVERFLOW as usize;
+pub const OVERFLOW: Digit = Digit::D9;
 
 /// Flags 0 to 9.
 ///
@@ -32,44 +29,28 @@ pub(crate) struct Flags {
 
 impl Flags {
     /// Returns `true` if flag `n` is set.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::ImproperFlag`] if `n` is above 9.
-    pub fn get(&self, n: u8) -> Result<bool, Error> {
-        self.bits
-            .get(usize::from(n))
-            .copied()
-            .ok_or(Error::ImproperFlag)
+    pub fn get(&self, n: Digit) -> bool {
+        self.bits[usize::from(n.get())]
     }
 
     /// Sets or clears flag `n`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::ImproperFlag`] if `n` is above 9.
-    pub fn put(&mut self, n: u8, value: bool) -> Result<(), Error> {
-        let bit = self
-            .bits
-            .get_mut(usize::from(n))
-            .ok_or(Error::ImproperFlag)?;
-        *bit = value;
-        Ok(())
+    pub fn put(&mut self, n: Digit, value: bool) {
+        self.bits[usize::from(n.get())] = value;
     }
 
     /// Returns `true` if the complex-mode flag (flag 8) is set.
     pub fn complex(&self) -> bool {
-        self.bits[COMPLEX_BIT]
+        self.get(COMPLEX)
     }
 
     /// Returns `true` if the overflow flag (flag 9) is set.
     pub fn overflow(&self) -> bool {
-        self.bits[OVERFLOW_BIT]
+        self.get(OVERFLOW)
     }
 
     /// Sets or clears the overflow flag (flag 9).
     pub fn set_overflow(&mut self, value: bool) {
-        self.bits[OVERFLOW_BIT] = value;
+        self.put(OVERFLOW, value);
     }
 }
 
@@ -78,16 +59,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn flags_store_and_range_check() {
+    fn flags_store() {
         let mut f = Flags::default();
-        assert_eq!(f.get(3), Ok(false));
-        f.put(3, true).unwrap();
-        assert_eq!(f.get(3), Ok(true));
-        assert_eq!(f.get(10), Err(Error::ImproperFlag));
-        assert_eq!(f.put(10, true), Err(Error::ImproperFlag));
+        assert!(!f.get(Digit::D3));
+        f.put(Digit::D3, true);
+        assert!(f.get(Digit::D3));
         f.set_overflow(true);
         assert!(f.overflow());
+        assert!(f.get(Digit::D9));
         f.set_overflow(false);
         assert!(!f.overflow());
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn saved_as_ten_booleans() {
+        let mut f = Flags::default();
+        f.put(Digit::D1, true);
+        f.put(Digit::D8, true);
+        let json = serde_json::to_string(&f).unwrap();
+        assert_eq!(
+            json,
+            r#"{"bits":[false,true,false,false,false,false,false,false,true,false]}"#
+        );
+        assert_eq!(serde_json::from_str::<Flags>(&json).unwrap(), f);
     }
 }

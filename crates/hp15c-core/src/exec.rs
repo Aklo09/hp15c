@@ -531,9 +531,9 @@ impl Calculator {
             // counts (Owner's Handbook p. 174).
             Target::Indirect => match self.memory.index_value() {
                 Value::Matrix(name) => Label::from(name),
-                Value::Number(_) => {
+                Value::Number(i) => {
                     let index = self.index_magnitude()?;
-                    if self.memory.index_register().is_negative() {
+                    if i.is_negative() {
                         return usize::try_from(index)
                             .ok()
                             .filter(|&line| line <= self.program.len())

@@ -301,7 +301,9 @@ impl InternalErrors {
             return;
         }
         // Several threads can run `&self` methods of one calculator at once, so this
-        // must be an atomic read-modify-write.
+        // must be an atomic read-modify-write. `fetch_update` would be shorter, but it is
+        // now deprecated for `try_update`, which arrived in Rust 1.95, after our minimum
+        // version, 1.88.
         let mut current = self.0.load(Ordering::Relaxed);
         while let Err(seen) = self.0.compare_exchange_weak(
             current,
@@ -694,7 +696,7 @@ mod tests {
     fn flag_test_reports_flag() {
         let mut c = Calculator::new();
         assert_eq!(c.flag_is_set(FlagArg::Number(Digit::D3)), Ok(false));
-        c.flags.put(3, true).unwrap();
+        c.flags.put(Digit::D3, true);
         assert_eq!(c.flag_is_set(FlagArg::Number(Digit::D3)), Ok(true));
         c.memory.set(Reg::I, real(3)).unwrap();
         assert_eq!(c.flag_is_set(FlagArg::Indirect), Ok(true));
