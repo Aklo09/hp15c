@@ -3,7 +3,7 @@
 
 use crate::display;
 use crate::invariant::Invariant;
-use crate::keyboard::Overlay;
+use crate::keyboard::{Deferred, Overlay};
 use crate::parser::Prefix;
 use crate::program;
 use crate::{
@@ -81,21 +81,39 @@ impl Calculator {
     }
 
     pub(crate) fn display_impl(&self) -> Lcd {
+        let held = self.held.as_ref();
+        let deferred = held.and_then(|h| h.deferred.as_ref());
+        let shows_line = held.is_some_and(|h| h.shows_line);
+        Lcd {
+            text: self.display_text(deferred, shows_line),
+            blinking: self.flags.overflow(),
+            annunciators: self.annunciators(deferred.is_some_and(|d| d.cancelled)),
+        }
+    }
+
+    /// Returns the text of the display. The first of these that applies decides it: an
+    /// error, a running program, the operation of a held key (`deferred`), the current
+    /// line of a held key that `shows_line`, the MEM, imaginary X and mantissa overlays,
+    /// the current line in program mode, the number being keyed in, and X.
+    fn display_text(&self, deferred: Option<&Deferred>, shows_line: bool) -> String {
         let mark = self.radix_mark;
-        let text = if let Some(e) = self.error {
+        let program_line = || {
+            let line = self.program.current();
+            mark.apply(display::program_line_text(line, self.program.current_op()))
+        };
+        if let Some(e) = self.error {
             format!(" Error {:>2}", e.number())
         } else if self.run_state() == RunState::Running {
             "running".to_string()
-        } else if let Some(d) = self.held.as_ref().and_then(|h| h.deferred.as_ref()) {
+        } else if let Some(d) = deferred {
             if d.cancelled {
                 "null".to_string()
             } else {
                 // A matrix descriptor has no `.` or `,`, so the mark leaves it alone.
                 mark.apply(d.text.clone())
             }
-        } else if self.held.as_ref().is_some_and(|h| h.shows_line) {
-            let line = self.program.current();
-            mark.apply(display::program_line_text(line, self.program.current_op()))
+        } else if shows_line {
+            program_line()
         } else if self.overlay == Overlay::Memory {
             self.memory_status_impl().to_string()
         } else if let Some(i) = self
@@ -107,22 +125,21 @@ impl Calculator {
         } else if self.overlay == Overlay::Mantissa {
             self.mantissa_digits_impl()
         } else if self.program_mode {
-            let line = self.program.current();
-            mark.apply(display::program_line_text(line, self.program.current_op()))
+            program_line()
         } else if let Some(entry) = &self.entry {
             mark.apply(entry.text())
         } else {
             self.format_impl(self.stack.x_value())
-        };
+        }
+    }
+
+    /// Returns the annunciators. `timed_out` is whether `hold_timeout` cancelled the
+    /// waiting operation of a held key.
+    fn annunciators(&self, timed_out: bool) -> Annunciators {
         let prefix = self.parser.prefix();
-        let timed_out = self
-            .held
-            .as_ref()
-            .and_then(|h| h.deferred.as_ref())
-            .is_some_and(|d| d.cancelled);
         // The firmware lights no annunciator while it shows `null` (measured on the HP-15C
         // ROM in a simulator, 2026-12-14, with USER, RAD, GRAD and complex mode on).
-        let annunciators = if self.error.is_none() && timed_out {
+        if self.error.is_none() && timed_out {
             Annunciators::default()
         } else {
             Annunciators {
@@ -135,11 +152,6 @@ impl Calculator {
                 prgm: self.program_mode,
                 ..Annunciators::default()
             }
-        };
-        Lcd {
-            text,
-            blinking: self.flags.overflow(),
-            annunciators,
         }
     }
 
