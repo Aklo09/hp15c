@@ -4,9 +4,8 @@
 //! [`Calculator`](crate::Calculator). Most functions take plain [`Real`] arguments (and
 //! an [`AngleMode`] or [`Notation`] where the result depends on one) and return the
 //! result with an overflow flag, so other code can reuse them freely. The exceptions are
-//! the functions of [`complex`], which take [`Complex`](complex::Complex) values, those
-//! of [`linalg`], which take slices of numbers and some of which return a `Vec<Real>` or
-//! a [`Real`] with no flag, and [`sci::pi`], which returns a [`Real`].
+//! the functions of [`complex`], which take [`Complex`](complex::Complex) values, and
+//! [`sci::pi`], which returns a [`Real`].
 //!
 //! The functions are grouped by topic:
 //!
@@ -16,7 +15,6 @@
 //! - [`conv`]: rectangular and polar coordinates, hours and `H.MMSSss`, degrees and
 //!   radians.
 //! - [`prob`]: factorial, permutations and combinations.
-//! - [`linalg`]: matrix arithmetic that matches the calculator digit for digit.
 //!
 //! To pick a function by an operation code at run time, use [`monadic`] for one-number
 //! functions, [`dyadic`] for two-number functions and [`arith`] for the four operations.
@@ -34,11 +32,13 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+#[cfg(test)]
+mod accumulator;
 mod angle;
 pub mod complex;
 pub mod conv;
 pub(crate) mod integrate;
-pub mod linalg;
+pub(crate) mod linalg;
 pub mod prob;
 pub mod sci;
 pub(crate) mod solve;

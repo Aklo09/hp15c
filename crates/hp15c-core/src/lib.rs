@@ -3130,10 +3130,10 @@ mod tests {
     }
 
     /// A fixed-seed xorshift generator, so that a failing walk can be replayed.
-    struct Xorshift(u64);
+    pub(crate) struct Xorshift(pub(crate) u64);
 
     impl Xorshift {
-        fn next(&mut self) -> u64 {
+        pub(crate) fn next(&mut self) -> u64 {
             self.0 ^= self.0 << 13;
             self.0 ^= self.0 >> 7;
             self.0 ^= self.0 << 17;
@@ -3141,7 +3141,7 @@ mod tests {
         }
 
         /// A number below `n`.
-        fn below(&mut self, n: usize) -> usize {
+        pub(crate) fn below(&mut self, n: usize) -> usize {
             usize::try_from(self.next() % u64::try_from(n).unwrap()).unwrap()
         }
     }

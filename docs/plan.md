@@ -144,8 +144,10 @@ crates/hp15c-core/src/
   driver.rs     Driver: program frames, the PSE pause and the 3-second key hold, for front ends
   error.rs      HP errors 0–11, and OutOfRange for a number that does not fit a type
   math/         sci.rs, conv.rs, prob.rs: pure functions of Real (public);
-                complex.rs: the complex functions; linalg.rs: matrix arithmetic (public);
-                stats.rs, solve.rs (the SOLVE search), integrate.rs (the ∫ method): private
+                complex.rs: the complex functions (public);
+                linalg.rs (the matrix arithmetic behind matrix_ops.rs), stats.rs, solve.rs (the
+                SOLVE search), integrate.rs (the ∫ method): private;
+                accumulator.rs: a test-only exact sum
 crates/hp15c-app/src/         the prototype front end (eframe/egui; Milestone 8)
   main.rs       the entry point: the desktop window, or web.rs in a browser
   web.rs        starts the app on the page's canvas (browser only)
