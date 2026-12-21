@@ -330,6 +330,10 @@ impl PartialEq for InternalErrors {
     }
 }
 
+// Fails to compile if `Calculator` stops being `Send` or `Sync`, which front ends rely on
+// to share it or move it across threads. Rust derives both from the fields, so a `Cell` or
+// `Rc` added anywhere inside would drop them silently; `InternalErrors` is atomic for this
+// reason. The closure is only type-checked, never run.
 const _: fn() = || {
     fn check<T: Send + Sync>() {}
     check::<Calculator>();
