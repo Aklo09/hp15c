@@ -1,7 +1,9 @@
 //! The side panel: stack, machine state, registers, flags and the program listing.
 
 use eframe::egui::{self, Align, Color32, RichText, ScrollArea, Ui};
-use hp15c_core::{Calculator, Digit, Op, Pending, Real, Reg, RunState, StackRegister, Value};
+use hp15c_core::{
+    Calculator, Digit, Op, Pending, Real, RunState, StackRegister, StorageRegister, Value,
+};
 
 /// State the panel keeps between frames.
 #[derive(Debug, Default)]
@@ -27,17 +29,14 @@ pub fn stack_rows(calc: &Calculator) -> Vec<(String, String)> {
         StackRegister::X,
         StackRegister::LastX,
     ];
-    let imaginary = calc
-        .imaginary_stack()
-        .map(|im| [im.t(), im.z(), im.y(), im.x(), im.last_x()]);
+    let imaginary = calc.imaginary_stack();
     reals
         .into_iter()
-        .enumerate()
-        .map(|(i, register)| {
+        .map(|register| {
             let mut text = calc.format(calc.stack(register));
             if let Some(im) = imaginary {
                 text.push_str("   i ");
-                text.push_str(&format_real(calc, im[i]));
+                text.push_str(&format_real(calc, im.get(register)));
             }
             (register.to_string(), text)
         })
@@ -47,19 +46,16 @@ pub fn stack_rows(calc: &Calculator) -> Vec<(String, String)> {
 /// The data registers up to the highest allocated one, then I, as `(name, text)` rows.
 /// A register that cannot be read is shown as `?`.
 pub fn register_rows(calc: &Calculator) -> Vec<(String, String)> {
-    let mut rows: Vec<(String, String)> = (0..=calc.highest_register())
-        .map(|n| {
+    (0..=calc.highest_register())
+        .filter_map(StorageRegister::new)
+        .chain([StorageRegister::I])
+        .map(|register| {
             let text = calc
-                .register_by_number(n)
+                .register(register)
                 .map_or_else(|_| "?".to_owned(), |v| calc.format(v));
-            (Reg::indirect_name(n), text)
+            (register.to_string(), text)
         })
-        .collect();
-    let index = calc
-        .register(Reg::I)
-        .map_or_else(|_| "?".to_owned(), |v| calc.format(v));
-    rows.push((Reg::I.to_string(), index));
-    rows
+        .collect()
 }
 
 /// Flags 0 to 9 in order, each with whether it is set.

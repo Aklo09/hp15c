@@ -3,7 +3,7 @@
 //! elements and the state of a SOLVE or ∫ in progress, and the MEM status.
 
 use crate::digit::Digit;
-use crate::error::Error;
+use crate::error::{Error, OutOfRange};
 use crate::invariant::Invariant;
 use crate::matrix::Value;
 use crate::number::Real;
@@ -16,8 +16,7 @@ pub const STAT_COUNT: usize = 6;
 ///
 /// A `Reg` cannot name `R20` and above, which only an indirect address reaches. Build one
 /// with [`Reg::numbered`], [`Reg::dotted`] or [`Reg::I`]. Its `Display` text is `R3`,
-/// `R.3` or `I`. To label a register by its indirect number, which can go up to 65, use
-/// [`Reg::indirect_name`].
+/// `R.3` or `I`. To name any storage register, up to R65, use [`StorageRegister`].
 ///
 /// # Examples
 ///
@@ -70,29 +69,6 @@ impl Reg {
     /// The index register I.
     pub const I: Reg = Reg(INDEX_ID);
 
-    /// Returns the name of data register `n` in indirect numbering, as the calculator
-    /// writes it.
-    ///
-    /// The names are `R0` to `R9`, `R.0` to `R.9` for 10 to 19, and `R20` and up for the
-    /// registers a `DIM` adds. Use it to label what
-    /// [`Calculator::register_by_number`](crate::Calculator::register_by_number) reads.
-    ///
-    /// It is an associated function because a `Reg` cannot hold R20 and up. A `Reg`'s own
-    /// text comes from its [`Display`](std::fmt::Display) implementation.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use hp15c_core::Reg;
-    ///
-    /// assert_eq!(Reg::indirect_name(3), "R3");
-    /// assert_eq!(Reg::indirect_name(13), "R.3");
-    /// assert_eq!(Reg::indirect_name(20), "R20");
-    /// ```
-    pub fn indirect_name(n: u8) -> String {
-        Slot::Number(n).to_string()
-    }
-
     /// Returns the internal number: `n` for `Rn` and `10 + n` for `R.n`, the same as in
     /// indirect numbering, and 20 for I. In indirect numbering 20 is R20, so convert to a
     /// [`Slot`] to address a register.
@@ -128,7 +104,7 @@ impl fmt::Display for Reg {
 /// Where a register operand points: the index register I, or a data register by its
 /// number in indirect numbering (0 to 9 are R0 to R9, 10 to 19 are R.0 to R.9, 20 to 65
 /// are R20 to R65).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Slot {
     /// The index register I.
     Index,
@@ -155,6 +131,105 @@ impl From<Reg> for Slot {
             RegKind::Numbered(n) => Slot::Number(n.get()),
             RegKind::Dotted(n) => Slot::Number(n.get() + 10),
         }
+    }
+}
+
+/// Any storage register of the calculator: R0 to R65 or the index register I.
+///
+/// A [`Reg`] is what an instruction names directly, so it stops at R.9 and I. A
+/// `StorageRegister` is a register as `(i)` reaches it, so it also covers R20 to R65. It
+/// only says that the register exists on the calculator: whether it is allocated depends
+/// on `DIM` (see [`Calculator::register`](crate::Calculator::register)).
+///
+/// Numbers are the indirect numbers: 0 to 9 are R0 to R9, 10 to 19 are R.0 to R.9 and 20
+/// to 65 are R20 to R65. Its `Display` text is the name the calculator writes: `R3`,
+/// `R.3`, `R20` or `I`.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::{Digit, Reg, StorageRegister};
+///
+/// assert_eq!(StorageRegister::new(13).map(|r| r.to_string()), Some("R.3".to_owned()));
+/// assert_eq!(StorageRegister::new(20).map(|r| r.to_string()), Some("R20".to_owned()));
+/// assert_eq!(StorageRegister::I.to_string(), "I");
+/// // There is no R66.
+/// assert_eq!(StorageRegister::new(66), None);
+/// // Every `Reg` is a storage register.
+/// assert_eq!(Some(StorageRegister::from(Reg::dotted(Digit::D3))), StorageRegister::new(13));
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct StorageRegister(Slot);
+
+impl StorageRegister {
+    /// The index register I.
+    pub const I: StorageRegister = StorageRegister(Slot::Index);
+
+    /// Returns the register with indirect number `n`, or `None` if `n` is above 65.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::StorageRegister;
+    ///
+    /// assert!(StorageRegister::new(65).is_some());
+    /// assert!(StorageRegister::new(66).is_none());
+    /// ```
+    pub const fn new(n: u8) -> Option<StorageRegister> {
+        if n <= MAX_HIGHEST {
+            Some(StorageRegister(Slot::Number(n)))
+        } else {
+            None
+        }
+    }
+
+    /// Returns the indirect number, from 0 to 65, or `None` for the index register I.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::StorageRegister;
+    ///
+    /// assert_eq!(StorageRegister::new(20).and_then(StorageRegister::number), Some(20));
+    /// assert_eq!(StorageRegister::I.number(), None);
+    /// ```
+    pub fn number(self) -> Option<u8> {
+        match self.0 {
+            Slot::Index => None,
+            Slot::Number(n) => Some(n),
+        }
+    }
+}
+
+impl TryFrom<u8> for StorageRegister {
+    type Error = OutOfRange;
+
+    /// Converts an indirect number, which must be at most 65.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OutOfRange`] if `n` is above 65.
+    fn try_from(n: u8) -> Result<Self, OutOfRange> {
+        StorageRegister::new(n).ok_or(OutOfRange::new("register number", n.into()))
+    }
+}
+
+impl From<Reg> for StorageRegister {
+    fn from(reg: Reg) -> Self {
+        StorageRegister(reg.into())
+    }
+}
+
+impl From<StorageRegister> for Slot {
+    fn from(register: StorageRegister) -> Slot {
+        register.0
+    }
+}
+
+impl fmt::Display for StorageRegister {
+    /// Formats as `R3`, `R.3`, `R20` or `I`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
     }
 }
 
@@ -287,7 +362,7 @@ const DEFAULT_HIGHEST: u8 = 19;
 /// The data registers and the index register I.
 ///
 /// Each holds a [`Value`]: a number or a matrix descriptor, read with
-/// [`Memory::get_value`].
+/// [`Memory::read`].
 ///
 /// Data registers are numbered 0 to `dd` in indirect numbering: 0 to 9 are R0 to R9, 10
 /// to 19 are R.0 to R.9, and 20 to 65 are R20 to R65. `dd` is the highest allocated
@@ -360,6 +435,7 @@ impl Memory {
     ///
     /// Returns [`Error::ImproperRegister`] if the register is above the highest
     /// allocated one.
+    #[cfg(test)]
     pub fn get_value(&self, reg: Reg) -> Result<Value, Error> {
         self.read(reg.into())
     }
@@ -501,12 +577,20 @@ mod tests {
 
     #[test]
     fn register_names_follow_the_calculator() {
-        assert_eq!(Reg::indirect_name(0), "R0");
-        assert_eq!(Reg::indirect_name(9), "R9");
-        assert_eq!(Reg::indirect_name(10), "R.0");
-        assert_eq!(Reg::indirect_name(19), "R.9");
-        assert_eq!(Reg::indirect_name(20), "R20");
-        assert_eq!(Reg::indirect_name(65), "R65");
+        let name = |n| StorageRegister::new(n).map(|r| r.to_string());
+        assert_eq!(name(0).as_deref(), Some("R0"));
+        assert_eq!(name(9).as_deref(), Some("R9"));
+        assert_eq!(name(10).as_deref(), Some("R.0"));
+        assert_eq!(name(19).as_deref(), Some("R.9"));
+        assert_eq!(name(20).as_deref(), Some("R20"));
+        assert_eq!(name(65).as_deref(), Some("R65"));
+        assert_eq!(name(66), None);
+        assert_eq!(StorageRegister::I.to_string(), "I");
+        assert_eq!(StorageRegister::I.number(), None);
+        assert_eq!(
+            StorageRegister::try_from(66).unwrap_err().to_string(),
+            "invalid register number 66"
+        );
         assert_eq!(Reg::numbered(Digit::D3).to_string(), "R3");
         assert_eq!(Reg::dotted(Digit::D3).to_string(), "R.3");
         assert_eq!(Reg::I.to_string(), "I");

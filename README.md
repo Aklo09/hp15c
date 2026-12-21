@@ -88,7 +88,7 @@ These show more than the real calculator can:
 | For | Use |
 |---|---|
 | the stack and LASTx | `Calculator::stack` |
-| a register, and its name | `Calculator::register`, `register_by_number`, `Reg::indirect_name` |
+| a register, and its name | `Calculator::register`, `StorageRegister` |
 | a number or matrix written as the display shows it | `Calculator::format` |
 | whether a flag is set | `Calculator::flag` |
 | an instruction that waits for its argument, such as `STO +` | `Calculator::pending` |

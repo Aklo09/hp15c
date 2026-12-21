@@ -2,7 +2,9 @@
 
 #![allow(dead_code)]
 
-use hp15c_core::{Calculator, Digit, MatrixName, Real, Reg, RunState, StackRegister, Value};
+use hp15c_core::{
+    Calculator, Digit, MatrixName, Real, Reg, RunState, StackRegister, StorageRegister, Value,
+};
 
 /// A program as `(keys, listing)` lines, the form [`key_in_program`] takes.
 pub type Lines<'a> = &'a [(&'a str, &'a str)];
@@ -104,12 +106,23 @@ pub fn reg(calc: &Calculator, n: u8, dotted: bool) -> f64 {
     number_of(calc.register(r).expect("register exists"), r).to_f64()
 }
 
+/// The storage register with indirect number `n`.
+///
+/// # Panics
+///
+/// Panics if `n` is above 65.
+#[track_caller]
+pub fn storage(n: u8) -> StorageRegister {
+    StorageRegister::new(n).expect("register number is at most 65")
+}
+
 /// The value of data register `n` in indirect numbering (0 to 9 are R0 to R9, 10 to 19 are
 /// R.0 to R.9, 20 and up are R20 and up) as an `f64`.
 #[track_caller]
 pub fn indirect(calc: &Calculator, n: u8) -> f64 {
-    let value = calc.register_by_number(n).expect("register exists");
-    number_of(value, Reg::indirect_name(n)).to_f64()
+    let register = storage(n);
+    let value = calc.register(register).expect("register exists");
+    number_of(value, register).to_f64()
 }
 
 /// Asserts both displayed parts of X in complex mode: the real part now, then the
@@ -481,7 +494,7 @@ pub fn full_snapshot(calc: &Calculator) -> String {
         calc.highest_register(),
     );
     for n in 0..=calc.highest_register() {
-        s += &format!(" {:?}", calc.register_by_number(n));
+        s += &format!(" {:?}", calc.register(storage(n)));
     }
     for name in MatrixName::ALL {
         let m = calc.matrix(name);

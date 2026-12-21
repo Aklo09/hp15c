@@ -16,12 +16,12 @@ mod common;
 use common::{
     Numbers, after, assert_display, assert_elements_close, assert_fails_unchanged, assert_stack,
     elements, full_snapshot, imaginary_f64, key_in_program, number_keys, reg, run_to_stop,
-    stack_values,
+    stack_values, storage,
 };
 use hp15c_core::StackRegister::{LastX, X, Y};
 use hp15c_core::{
-    Calculator, Digit, ElementArg, Error, MatrixName, Op, ProgramTextErrorKind, Real, Reg,
-    RunState, Value,
+    Calculator, Digit, ElementArg, MatrixName, Op, ProgramTextErrorKind, Real, Reg, RunState,
+    StorageRegister, Value,
 };
 
 const A: Value = Value::Matrix(MatrixName::A);
@@ -134,11 +134,11 @@ fn accessors_give_the_descriptor() {
     assert_eq!(calc.y().to_f64(), 3.0);
     let r4 = Reg::numbered(Digit::D4);
     assert_eq!(calc.register(r4), Ok(A));
-    assert_eq!(calc.register_by_number(4), Ok(A));
+    assert_eq!(calc.register(storage(4)), Ok(A));
     let r5 = Reg::numbered(Digit::D5);
     assert_eq!(calc.register(r5), Ok(num(0.0)));
     assert_eq!(calc.register(Reg::I).unwrap(), num(0.0));
-    assert_eq!(calc.register_by_number(66), Err(Error::ImproperRegister));
+    assert_eq!(StorageRegister::new(66), None);
 }
 
 /// Redimensioning keeps the values in the order they are stored, pp. 142-143. Only a
@@ -1617,7 +1617,7 @@ fn g_forms_with_a_number_in_i() {
     calc.press_keys("2 ENTER 2 f SIN sqrt 5 STO TAN").unwrap();
     assert_display(&mut calc, "7 ENTER 1 ENTER 1 STO g COS", "7.0000");
     assert_eq!(elements(&calc, MatrixName::A), [0.0; 4]);
-    assert_eq!(calc.register_by_number(5), Ok(num(7.0)));
+    assert_eq!(calc.register(storage(5)), Ok(num(7.0)));
     // The stack dropped twice and LASTx is untouched.
     assert_stack(&calc, [7.0, 5.0, 5.0, 5.0]);
     assert_eq!(calc.last_x().to_f64(), 0.0);

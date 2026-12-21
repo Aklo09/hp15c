@@ -5,9 +5,9 @@ mod common;
 
 use common::{
     Numbers, assert_display, assert_error, assert_error_keeps_stack, assert_stack, indirect, reg,
-    run_pauses, run_to_stop,
+    run_pauses, run_to_stop, storage,
 };
-use hp15c_core::{Calculator, Digit, Error, Key, Real, RunState, Value};
+use hp15c_core::{Calculator, Digit, Error, Key, Real, RunState, StorageRegister, Value};
 
 /// DIM (i) and RCL DIM (i), pp. 76-77 and p. 216.
 #[test]
@@ -59,8 +59,8 @@ fn dim_shrink_and_grow() {
     c.press_keys("5 STO 5").unwrap();
     assert_eq!(c.highest_register(), 30);
     c.press_keys("1 0 f SIN COS").unwrap();
-    assert_eq!(c.register_by_number(30), Err(Error::ImproperRegister));
-    assert_eq!(c.register_by_number(11), Err(Error::ImproperRegister));
+    assert_eq!(c.register(storage(30)), Err(Error::ImproperRegister));
+    assert_eq!(c.register(storage(11)), Err(Error::ImproperRegister));
     assert_eq!(indirect(&c, 9), 8.0);
     c.press_keys("4 0 f SIN COS").unwrap();
     assert_eq!(indirect(&c, 30), 0.0);
@@ -80,10 +80,7 @@ fn direct_registers_follow_dim() {
     assert_error_keeps_stack(&mut c, "f 6 . 5", 3);
     assert!(c.register(hp15c_core::Reg::dotted(Digit::D5)).is_err());
     assert_display(&mut c, "7 STO . 0", "7.0000");
-    assert_eq!(
-        c.register_by_number(10),
-        Ok(Value::Number(Real::from(7_u8)))
-    );
+    assert_eq!(c.register(storage(10)), Ok(Value::Number(Real::from(7_u8))));
 }
 
 /// CLEAR REG zeroes R0 to Rdd and I but leaves dd (p. 76).
@@ -142,7 +139,7 @@ fn indirect_numbering() {
     c.press_keys("6 5 f SIN COS").unwrap();
     c.press_keys("6 5 . 9 CHS STO TAN 4 2 STO COS").unwrap();
     assert_eq!(indirect(&c, 65), 42.0);
-    assert_eq!(c.register_by_number(66), Err(Error::ImproperRegister));
+    assert_eq!(StorageRegister::new(66), None);
     c.press_keys("1 5 STO TAN 1 STO + COS RCL COS").unwrap();
     assert_stack(&c, [1.0, 1.0, 15.0, 42.0]);
     assert_eq!(reg(&c, 5, true), 1.0);

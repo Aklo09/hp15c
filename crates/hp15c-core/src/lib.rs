@@ -180,7 +180,7 @@ pub use exec::RunState;
 pub use keys::{Key, KeyLabels, KeyPosition, ParseKeyError};
 pub use listing::Listing;
 pub use matrix::{Matrix, MatrixName, Value};
-pub use memory::{MemoryStatus, Reg};
+pub use memory::{MemoryStatus, Reg, StorageRegister};
 pub use number::{Arith, ParseRealError, Real};
 pub use op::{
     AngleMode, ArithOp, DimArg, DyadicFn, ElementArg, FlagArg, FormatArg, FormatKind, Label,
@@ -1224,8 +1224,7 @@ impl Calculator {
 
     /// Returns the contents of a storage register, a number or a matrix descriptor.
     ///
-    /// A [`Reg`] names R0 to R9, R.0 to R.9 and I. For R20 to R65 use
-    /// [`Calculator::register_by_number`].
+    /// `register` is a [`StorageRegister`], or a [`Reg`], which converts to one.
     ///
     /// # Errors
     ///
@@ -1235,59 +1234,65 @@ impl Calculator {
     /// # Examples
     ///
     /// ```
-    /// use hp15c_core::{Calculator, Reg, Value};
+    /// use hp15c_core::{Calculator, Error, Reg, StorageRegister, Value};
     ///
     /// let mut calc = Calculator::new();
     /// calc.press_keys("7 STO TAN")?; // STO I
     /// assert_eq!(calc.register(Reg::I), Ok(Value::Number(7_u8.into())));
-    /// # Ok::<(), hp15c_core::ParseKeyError>(())
-    /// ```
-    pub fn register(&self, reg: Reg) -> Result<Value, Error> {
-        self.counting(|c| c.register_impl(reg))
-    }
-
-    fn register_impl(&self, reg: Reg) -> Result<Value, Error> {
-        self.memory.get_value(reg)
-    }
-
-    /// Returns the contents of a data register, given the number that `(i)` uses for it.
     ///
-    /// Numbers 0 to 9 are R0 to R9, 10 to 19 are R.0 to R.9, and 20 to 65 are R20 to R65.
-    /// [`Reg::indirect_name`] gives the name for a number.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::ImproperRegister`] if `n` is above the highest allocated register
-    /// ([`Calculator::highest_register`]), which is at most 65.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use hp15c_core::{Calculator, Error, Value};
-    ///
-    /// let mut calc = Calculator::new();
-    /// assert_eq!(calc.register_by_number(20), Err(Error::ImproperRegister));
+    /// // R20 is not allocated yet.
+    /// let r20 = StorageRegister::new(20).ok_or("no R20")?;
+    /// assert_eq!(calc.register(r20), Err(Error::ImproperRegister));
     ///
     /// // 30 DIM (i) allocates R0 to R30. Then 20 STO I, 7 STO (i) stores 7 in R20.
     /// calc.press_keys("3 0 f SIN COS 2 0 STO TAN 7 STO COS")?;
     /// assert_eq!(calc.highest_register(), 30);
-    /// assert_eq!(calc.register_by_number(20), Ok(Value::Number(7_u8.into())));
-    /// # Ok::<(), hp15c_core::ParseKeyError>(())
+    /// assert_eq!(calc.register(r20), Ok(Value::Number(7_u8.into())));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn register_by_number(&self, n: u8) -> Result<Value, Error> {
-        self.memory.read(Slot::Number(n))
+    pub fn register(&self, register: impl Into<StorageRegister>) -> Result<Value, Error> {
+        let register = register.into();
+        self.counting(|c| c.register_impl(register))
+    }
+
+    fn register_impl(&self, register: StorageRegister) -> Result<Value, Error> {
+        self.memory.read(register.into())
     }
 
     /// Returns the number of the highest allocated data register, from 1 to 65.
     ///
-    /// It starts at 19, which is R.9, and `DIM (i)` changes it. The numbers are those of
-    /// [`Calculator::register_by_number`].
+    /// It starts at 19, which is R.9, and `DIM (i)` changes it. It is an indirect number,
+    /// as [`StorageRegister::number`] gives it.
     pub fn highest_register(&self) -> u8 {
         self.counting(|c| c.highest_register_impl())
     }
 
     fn highest_register_impl(&self) -> u8 {
         self.memory.highest()
+    }
+
+    /// Returns `true` if USER mode is on.
+    ///
+    /// It is on exactly when the USER annunciator is lit ([`Display::annunciators`]).
+    /// `f USER` toggles it. While it is on, the unshifted A to E keys call the labels
+    /// A to E and `f` gives their functions.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::Calculator;
+    ///
+    /// let mut calc = Calculator::new();
+    /// assert!(!calc.is_user_mode());
+    /// calc.press_keys("f RCL")?; // f USER
+    /// assert!(calc.is_user_mode());
+    /// assert!(calc.display().annunciators.user);
+    /// calc.press_keys("f RCL")?;
+    /// assert!(!calc.is_user_mode());
+    /// # Ok::<(), hp15c_core::ParseKeyError>(())
+    /// ```
+    pub fn is_user_mode(&self) -> bool {
+        self.parser.user_mode()
     }
 
     /// Returns `true` if the calculator is in program (P/R) mode, where keys record

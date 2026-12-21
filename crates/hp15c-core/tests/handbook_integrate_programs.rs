@@ -22,7 +22,9 @@
 
 mod common;
 
-use common::{Lines, Numbers, assert_close, indirect, press_expanded, program, run_expanded};
+use common::{
+    Lines, Numbers, assert_close, indirect, press_expanded, program, run_expanded, storage,
+};
 use hp15c_core::{Calculator, StackRegister};
 
 // ---------------------------------------------------------------------------------------
@@ -124,8 +126,8 @@ fn rcl_sigma_plus_p46() {
     press_expanded(&mut c, "f 8 3");
     press_expanded(&mut c, "S+");
     press_expanded(&mut c, "RCL S+");
-    assert_eq!(c.stack(StackRegister::Y), c.register_by_number(5).unwrap());
-    assert_eq!(c.stack(StackRegister::X), c.register_by_number(3).unwrap());
+    assert_eq!(c.stack(StackRegister::Y), c.register(storage(5)).unwrap());
+    assert_eq!(c.stack(StackRegister::X), c.register(storage(3)).unwrap());
 }
 
 /// Page 46: the second piece, (10, 228) in SCI 0, shows 5. -04 and in SCI 3 5.328 -04

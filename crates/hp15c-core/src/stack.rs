@@ -184,6 +184,27 @@ pub struct ImaginaryStack {
 }
 
 impl ImaginaryStack {
+    /// Returns the imaginary part held in `register`.
+    ///
+    /// `get(StackRegister::T)` is imaginary T, and so on. It is the same as the
+    /// per-register methods such as [`ImaginaryStack::x`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{Calculator, StackRegister};
+    ///
+    /// let mut calc = Calculator::new();
+    /// calc.press_keys("2 ENTER 3 f TAN")?; // 2 + 3i
+    /// let imaginary = calc.imaginary_stack().ok_or("complex mode is off")?;
+    /// assert_eq!(imaginary.get(StackRegister::X), 3_u8.into());
+    /// assert_eq!(imaginary.get(StackRegister::LastX), imaginary.last_x());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn get(&self, register: StackRegister) -> Real {
+        self.regs.get(register)
+    }
+
     /// Returns imaginary X.
     pub fn x(&self) -> Real {
         self.regs.x
@@ -656,6 +677,17 @@ mod tests {
 
     fn n(v: u32) -> Real {
         Real::from(v)
+    }
+
+    #[test]
+    fn imaginary_get_reads_each_register() {
+        let s = distinct();
+        let im = s.imaginary().unwrap();
+        assert_eq!(im.get(StackRegister::X), n(11));
+        assert_eq!(im.get(StackRegister::Y), n(12));
+        assert_eq!(im.get(StackRegister::Z), n(13));
+        assert_eq!(im.get(StackRegister::T), n(14));
+        assert_eq!(im.get(StackRegister::LastX), n(15));
     }
 
     fn filled() -> Stack {
