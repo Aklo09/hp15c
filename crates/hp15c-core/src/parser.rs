@@ -1,14 +1,15 @@
 //! The key parser: turns key presses into complete [`Op`]s.
 
 use crate::digit::Digit;
+use crate::invariant::Invariant;
 use crate::keys::Key;
 use crate::matrix::MatrixName;
 use crate::memory::Reg;
 use crate::op::{
     AngleMode, ArithOp, DimArg, DyadicFn, ElementArg, FlagArg, FormatArg, FormatKind, Label,
-    MatrixFn, MonadicFn, Op, RegArg, StatFn, Target, Test,
+    LineNumber, MatrixFn, MonadicFn, Op, RegArg, StatFn, Target, Test,
 };
-use crate::pending::Pending as PublicPending;
+use crate::pending::{PartialLine, Pending as PublicPending};
 
 /// The shift state shown by the `f` and `g` annunciators.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -41,7 +42,8 @@ enum RegisterKind {
     Isg,
 }
 
-/// The digits of a GTO CHS line number typed so far: at most two, so `value` is at most 99.
+/// The digits of a GTO CHS line number typed so far: at most two, and `value` fits in
+/// `digits` digits (0 when there are none).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "LineStateRepr"))]
@@ -63,7 +65,7 @@ impl TryFrom<LineStateRepr> for LineState {
     type Error = String;
 
     fn try_from(v: LineStateRepr) -> Result<Self, String> {
-        if v.digits <= 2 && v.value <= 99 {
+        if v.digits <= 2 && v.value < 10u16.pow(u32::from(v.digits)) {
             Ok(LineState {
                 digits: v.digits,
                 value: v.value,
@@ -244,10 +246,9 @@ impl Parser {
             Pending::Hyp { inverse: true } => PublicPending::HypInverse,
             Pending::Target { gsb: false, dot } => PublicPending::Goto { dot },
             Pending::Target { gsb: true, dot } => PublicPending::Gosub { dot },
-            Pending::Line(line) => PublicPending::GotoLine {
-                digits: line.digits,
-                value: line.value,
-            },
+            Pending::Line(line) => PublicPending::GotoLine(
+                PartialLine::from_number(line.digits, line.value).or_invariant(PartialLine::EMPTY),
+            ),
             Pending::Label { dot } => PublicPending::Label { dot },
             Pending::Solve { dot } => PublicPending::Solve { dot },
             Pending::Integrate { dot } => PublicPending::Integrate { dot },
@@ -509,7 +510,7 @@ impl Parser {
                     .checked_mul(10)?
                     .checked_add(u16::from(key.digit()?.get()))?;
                 if line.digits >= 2 {
-                    Some(Op::GotoLine(value))
+                    Some(Op::GotoLine(LineNumber::new(value)?))
                 } else {
                     self.pending = Some(Pending::Line(LineState {
                         digits: line.digits + 1,
@@ -1076,11 +1077,14 @@ mod tests {
     fn goto_line() {
         assert_eq!(
             run(&[Key::Gto, Key::Chs, Key::D0, Key::D1, Key::D2]),
-            vec![Op::GotoLine(12)]
+            vec![Op::GotoLine(LineNumber::new(12).unwrap())]
         );
         assert_eq!(
             run(&[Key::Gto, Key::Chs, Key::D9, Key::D9, Key::D9, Key::D5]),
-            vec![Op::GotoLine(999), Op::Digit(Digit::D5)]
+            vec![
+                Op::GotoLine(LineNumber::new(999).unwrap()),
+                Op::Digit(Digit::D5)
+            ]
         );
         // A non-digit cancels, and is then handled as a fresh key.
         assert_eq!(
@@ -1856,10 +1860,22 @@ mod tests {
             r#""Line":{"digits":255,"value":0}"#,
             r#""Line":{"digits":3,"value":0}"#,
             r#""Line":{"digits":1,"value":100}"#,
+            r#""Line":{"digits":1,"value":50}"#,
+            r#""Line":{"digits":0,"value":7}"#,
+            r#""Line":{"digits":2,"value":100}"#,
         ] {
             let tampered = json.replace(r#""Line":{"digits":0,"value":0}"#, bad);
             assert_ne!(tampered, json);
             assert!(serde_json::from_str::<Parser>(&tampered).is_err(), "{bad}");
+        }
+        for good in [
+            r#""Line":{"digits":1,"value":5}"#,
+            r#""Line":{"digits":2,"value":12}"#,
+            r#""Line":{"digits":2,"value":5}"#,
+        ] {
+            let loaded = json.replace(r#""Line":{"digits":0,"value":0}"#, good);
+            let parser = serde_json::from_str::<Parser>(&loaded).unwrap();
+            assert!(parser.pending().is_some(), "{good}");
         }
     }
 }

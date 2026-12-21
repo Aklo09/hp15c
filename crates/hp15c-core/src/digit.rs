@@ -106,7 +106,7 @@ impl TryFrom<u8> for Digit {
     /// # Ok::<(), OutOfRange>(())
     /// ```
     fn try_from(v: u8) -> Result<Digit, OutOfRange> {
-        Digit::new(v).ok_or(OutOfRange::new("digit", v))
+        Digit::new(v).ok_or(OutOfRange::new("digit", u16::from(v)))
     }
 }
 

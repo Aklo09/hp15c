@@ -21,8 +21,8 @@ impl fmt::Display for Op {
     /// Writes the name of the instruction: what it does, in the symbols printed on the
     /// keys, such as `LBL .2`, `STO + 1`, `x²`, `SOLVE A` or `RCL MATRIX B`.
     ///
-    /// Every instruction has a name, programmable or not. `GTO CHS nnn` shows the last
-    /// three digits of its line number, as [`Op::keys`] does. A "User" form (see
+    /// Every instruction has a name, programmable or not. `GTO CHS nnn` shows its line
+    /// number as three digits, such as `GTO CHS 005`. A "User" form (see
     /// [`Op::is_user_form`]) starts with `USER`, as in `USER STO A`. Apart from the `g`
     /// of `STO g A` and `RCL g (i)`, the name does not say how the instruction is keyed
     /// in; [`Op::keys`] does.
@@ -114,7 +114,7 @@ fn name(op: Op) -> String {
         Op::StoResult => "STO RESULT".into(),
         Op::RclResult => "RCL RESULT".into(),
         Op::Matrix(f) => format!("MATRIX {}", f.digit()),
-        Op::GotoLine(n) => format!("GTO CHS {:03}", n % 1000),
+        Op::GotoLine(n) => format!("GTO CHS {n}"),
         Op::ProgramMode => "P/R".into(),
         Op::SingleStep => "SST".into(),
         Op::BackStep => "BST".into(),
@@ -186,9 +186,15 @@ fn pending_name(p: Pending) -> String {
         Pending::Notation(kind) => kind.to_string(),
         Pending::Goto { dot } => dotted("GTO", dot),
         Pending::Gosub { dot } => dotted("GSB", dot),
-        Pending::GotoLine { digits: 0, .. } => "GTO CHS".into(),
-        Pending::GotoLine { digits, value } => {
-            format!("GTO CHS {value:0width$}", width = usize::from(digits))
+        Pending::GotoLine(line) => {
+            let mut text = String::from("GTO CHS");
+            if !line.digits().is_empty() {
+                text.push(' ');
+                for digit in line.digits() {
+                    text.push_str(&digit.to_string());
+                }
+            }
+            text
         }
         Pending::Label { dot } => dotted("LBL", dot),
         Pending::Solve { dot } => dotted("SOLVE", dot),
@@ -494,12 +500,9 @@ impl Op {
     /// The keys are those pressed with USER mode off, except for a "User" form
     /// ([`Op::is_user_form`]), whose keys are those pressed with USER mode on. Both
     /// forms of `STO A` press `STO √x`; USER mode alone tells them apart. Every
-    /// instruction has keys, programmable or not. `GTO CHS nnn` uses the last three
-    /// digits of its line number.
+    /// instruction has keys, programmable or not.
     ///
-    /// Feeding the keys to the calculator gives back exactly this instruction, except
-    /// for an [`Op::GotoLine`] of 1000 or more, whose keys give the line number modulo
-    /// 1000: `GotoLine(1005)` keys as `GTO CHS 005`, which reads back as `GotoLine(5)`.
+    /// Feeding the keys to the calculator gives back exactly this instruction.
     ///
     /// # Examples
     ///
@@ -821,15 +824,12 @@ fn steps(op: Op) -> Vec<Step> {
         Op::RclResult => s.key(Key::Rcl).named(Key::Eex, "RESULT"),
         Op::Matrix(f) => s.gold(Key::Chs).digit(MatrixFn::digit(f)),
         Op::GotoLine(n) => {
-            let digit = |place: u16| {
-                let d = u8::try_from(n / place % 10).ok().and_then(Digit::new);
-                d.or_invariant(Digit::D0)
-            };
+            let [hundreds, tens, units] = n.digits();
             s.key(Key::Gto)
                 .key(Key::Chs)
-                .digit(digit(100))
-                .digit(digit(10))
-                .digit(digit(1))
+                .digit(hundreds)
+                .digit(tens)
+                .digit(units)
         }
         Op::ProgramMode => s.blue(Key::RunStop),
         Op::SingleStep => s.key(Key::Sst),
@@ -882,6 +882,7 @@ fn monadic_steps(s: Steps, f: MonadicFn) -> Steps {
 mod tests {
     use super::*;
     use crate::memory::Reg;
+    use crate::op::LineNumber;
     use crate::parser::Parser;
 
     #[test]
@@ -1193,6 +1194,17 @@ mod tests {
     }
 
     #[test]
+    fn goto_line_keys_read_back_at_the_edges() {
+        for n in [0, 5, 999] {
+            let op = Op::GotoLine(LineNumber::new(n).unwrap());
+            let (read, clean) = read(&op.keys(), false);
+            assert_eq!(read, [op], "line {n}");
+            assert!(clean, "line {n}");
+        }
+        assert_eq!(LineNumber::new(1000), None);
+    }
+
+    #[test]
     fn programmable_ops_are_the_ones_with_a_listing() {
         for op in all_ops() {
             assert_eq!(op.is_programmable(), op.listing().is_some(), "{op:?}");
@@ -1275,7 +1287,7 @@ mod tests {
             &["RCL", "MATRIX", "B"],
         );
         check(
-            Op::GotoLine(1),
+            Op::GotoLine(LineNumber::new(1).unwrap()),
             "GTO CHS 001",
             &["GTO", "CHS", "0", "0", "1"],
         );
@@ -1295,7 +1307,7 @@ mod tests {
             [Key::Rcl, Key::Chs, Key::Ex]
         );
         assert_eq!(
-            Op::GotoLine(1).keys(),
+            Op::GotoLine(LineNumber::new(1).unwrap()).keys(),
             [Key::Gto, Key::Chs, Key::D0, Key::D0, Key::D1]
         );
     }

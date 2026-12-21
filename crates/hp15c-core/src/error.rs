@@ -90,9 +90,10 @@ impl Error {
     }
 }
 
-/// The error of converting a `u8` to a type with a smaller range.
+/// The error of converting an integer to a type with a smaller range.
 ///
-/// For example, `12` is not a [`Digit`](crate::Digit). The message names the type and the
+/// For example, `12` is not a [`Digit`](crate::Digit), and 1000 is not a
+/// [`LineNumber`](crate::LineNumber). The message names the type and the
 /// number: `invalid digit 12`.
 ///
 /// # Examples
@@ -107,13 +108,13 @@ impl Error {
 #[error("invalid {what} {value}")]
 pub struct OutOfRange {
     what: &'static str,
-    value: u8,
+    value: u16,
 }
 
 impl OutOfRange {
     /// Creates an error for an out-of-range `value` of the kind called `what`
     /// (`"digit"`).
-    pub(crate) const fn new(what: &'static str, value: u8) -> OutOfRange {
+    pub(crate) const fn new(what: &'static str, value: u16) -> OutOfRange {
         OutOfRange { what, value }
     }
 }

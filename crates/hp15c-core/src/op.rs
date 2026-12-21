@@ -8,6 +8,7 @@ use crate::matrix::MatrixName;
 use crate::memory::Reg;
 use crate::number::Real;
 use std::cmp::Ordering;
+use std::fmt;
 
 /// A two-operand arithmetic operation: addition, subtraction, multiplication or division.
 ///
@@ -816,11 +817,12 @@ pub enum Op {
     RclResult,
     /// `MATRIX n` (f CHS, then a digit): run a matrix function, see [`MatrixFn`].
     Matrix(MatrixFn),
-    /// `GTO CHS nnn`: move the program position to line `nnn` (000 to 999) and clear the
-    /// pending subroutine returns.
+    /// `GTO CHS nnn`: move the program position to line `nnn` and clear the pending
+    /// subroutine returns.
     ///
-    /// Not programmable. It is Error 4 if the program has no such line.
-    GotoLine(u16),
+    /// Not programmable. It is Error 4 if the program has no such line. The line is a
+    /// [`LineNumber`], so it is always 000 to 999.
+    GotoLine(LineNumber),
     /// `P/R` (g R/S): switch between run and program mode. Not programmable.
     ProgramMode,
     /// `SST`: in program mode, step forward one program line, wrapping to line 000 after
@@ -1137,7 +1139,115 @@ impl TryFrom<u8> for Label {
     /// assert_eq!(too_big.unwrap_err().to_string(), "invalid label index 25");
     /// ```
     fn try_from(v: u8) -> Result<Label, OutOfRange> {
-        Label::from_index(v).ok_or(OutOfRange::new("label index", v))
+        Label::from_index(v).ok_or(OutOfRange::new("label index", u16::from(v)))
+    }
+}
+
+/// The highest program line, 999.
+const MAX_LINE: u16 = 999;
+
+/// A program line number, 000 to 999.
+///
+/// It is the operand of [`Op::GotoLine`]. The range is checked when a `LineNumber` is
+/// made, so code that receives one never checks it again, and a saved state that holds a
+/// number above 999 is rejected on load. The saved form is the plain number. A line
+/// number does not say that the program has such a line: running [`Op::GotoLine`] to a
+/// line past the end of the program is Error 4.
+///
+/// `Display` shows the three digits the calculator shows: `005`.
+///
+/// # Examples
+///
+/// ```
+/// use hp15c_core::LineNumber;
+///
+/// assert_eq!(LineNumber::new(5).map(LineNumber::get), Some(5));
+/// assert_eq!(LineNumber::new(5).map(|n| n.to_string()), Some("005".to_string()));
+/// assert_eq!(LineNumber::new(1000), None);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u16", into = "u16"))]
+pub struct LineNumber(u16);
+
+impl LineNumber {
+    /// Returns line `n`, or `None` if `n` is above 999.
+    ///
+    /// [`LineNumber::try_from`] gives a `Result` instead.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::LineNumber;
+    ///
+    /// assert_eq!(LineNumber::new(999).map(LineNumber::get), Some(999));
+    /// assert_eq!(LineNumber::new(1000), None);
+    /// ```
+    pub const fn new(n: u16) -> Option<LineNumber> {
+        if n <= MAX_LINE {
+            Some(LineNumber(n))
+        } else {
+            None
+        }
+    }
+
+    /// Returns the line number, 0 to 999.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::LineNumber;
+    ///
+    /// assert_eq!(LineNumber::new(42).map(LineNumber::get), Some(42));
+    /// ```
+    pub const fn get(self) -> u16 {
+        self.0
+    }
+
+    /// Returns the three digits of the line number, hundreds first.
+    pub(crate) fn digits(self) -> [Digit; 3] {
+        let at = |place: u16| {
+            let d = u8::try_from(self.0 / place % 10).ok().and_then(Digit::new);
+            d.or_invariant(Digit::D0)
+        };
+        [at(100), at(10), at(1)]
+    }
+}
+
+impl From<LineNumber> for u16 {
+    fn from(n: LineNumber) -> u16 {
+        n.0
+    }
+}
+
+impl TryFrom<u16> for LineNumber {
+    type Error = OutOfRange;
+
+    /// Converts `v` to a line number.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OutOfRange`] if `v` is above 999. [`LineNumber::new`] gives an `Option`
+    /// instead.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hp15c_core::{LineNumber, OutOfRange};
+    ///
+    /// assert_eq!(LineNumber::try_from(999)?.get(), 999);
+    /// let err = LineNumber::try_from(1000).unwrap_err();
+    /// assert_eq!(err.to_string(), "invalid program line 1000");
+    /// # Ok::<(), OutOfRange>(())
+    /// ```
+    fn try_from(v: u16) -> Result<LineNumber, OutOfRange> {
+        LineNumber::new(v).ok_or(OutOfRange::new("program line", v))
+    }
+}
+
+impl fmt::Display for LineNumber {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:03}", self.0)
     }
 }
 
@@ -1622,6 +1732,42 @@ mod tests {
     use super::*;
     use crate::Digit;
 
+    fn line(n: u16) -> LineNumber {
+        LineNumber::new(n).unwrap()
+    }
+
+    #[test]
+    fn line_number_accepts_0_to_999_only() {
+        for n in 0..=999 {
+            assert_eq!(LineNumber::new(n).map(LineNumber::get), Some(n));
+        }
+        assert_eq!(LineNumber::new(1000), None);
+        assert_eq!(LineNumber::new(u16::MAX), None);
+        assert_eq!(
+            LineNumber::try_from(1000).unwrap_err().to_string(),
+            "invalid program line 1000"
+        );
+        assert_eq!(line(5).to_string(), "005");
+        assert_eq!(line(5).digits(), [Digit::D0, Digit::D0, Digit::D5]);
+        assert_eq!(line(907).digits(), [Digit::D9, Digit::D0, Digit::D7]);
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn line_number_saved_as_a_plain_number() {
+        assert_eq!(serde_json::to_string(&line(5)).unwrap(), "5");
+        assert_eq!(
+            serde_json::to_string(&Op::GotoLine(line(5))).unwrap(),
+            "{\"GotoLine\":5}"
+        );
+        assert_eq!(
+            serde_json::from_str::<LineNumber>("999").unwrap(),
+            line(999)
+        );
+        assert!(serde_json::from_str::<LineNumber>("1000").is_err());
+        assert!(serde_json::from_str::<LineNumber>("60000").is_err());
+    }
+
     fn reg(n: u8) -> RegArg {
         RegArg::Direct(Reg::numbered(Digit::new(n).unwrap()))
     }
@@ -1848,7 +1994,7 @@ mod tests {
         for op in [
             Op::Backspace,
             Op::ClearPrefix,
-            Op::GotoLine(5),
+            Op::GotoLine(line(5)),
             Op::ProgramMode,
             Op::SingleStep,
             Op::BackStep,
@@ -2106,7 +2252,7 @@ mod tests {
             Op::Format(FormatKind::Eng, FormatArg::Number(Digit::D2)),
             Op::Format(FormatKind::Fix, FormatArg::Indirect),
             Op::SetAngle(AngleMode::Rad),
-            Op::GotoLine(5),
+            Op::GotoLine(line(5)),
             Op::BackStep,
             Op::SingleStep,
             Op::MemoryStatus,

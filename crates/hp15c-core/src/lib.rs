@@ -184,9 +184,9 @@ pub use memory::{MemoryStatus, Reg};
 pub use number::{Arith, ParseRealError, Real};
 pub use op::{
     AngleMode, ArithOp, DimArg, DyadicFn, ElementArg, FlagArg, FormatArg, FormatKind, Label,
-    LiftEffect, MatrixFn, MonadicFn, Op, RegArg, StatFn, Target, Test,
+    LiftEffect, LineNumber, MatrixFn, MonadicFn, Op, RegArg, StatFn, Target, Test,
 };
-pub use pending::Pending;
+pub use pending::{PartialLine, Pending};
 pub use program_text::{ProgramTextError, ProgramTextErrorKind};
 pub use stack::{ImaginaryStack, StackRegister};
 
@@ -1828,7 +1828,7 @@ impl Calculator {
                 self.notation = Notation { kind, digits };
             }
             Op::GotoLine(n) => {
-                self.program.go_to(usize::from(n))?;
+                self.program.go_to(usize::from(n.get()))?;
                 self.clear_returns();
             }
             Op::ProgramMode => self.program_mode = !self.program_mode,
@@ -1975,7 +1975,7 @@ impl Calculator {
             Op::SingleStep => self.program.step_forward(),
             Op::BackStep => self.program.step_back(),
             Op::GotoLine(n) => {
-                self.program.go_to(usize::from(n))?;
+                self.program.go_to(usize::from(n.get()))?;
                 self.clear_returns();
             }
             Op::ClearProgram => {
@@ -2676,26 +2676,14 @@ mod tests {
             ("GTO .", Pending::Goto { dot: true }),
             ("GSB", Pending::Gosub { dot: false }),
             ("GSB .", Pending::Gosub { dot: true }),
-            (
-                "GTO CHS",
-                Pending::GotoLine {
-                    digits: 0,
-                    value: 0,
-                },
-            ),
+            ("GTO CHS", Pending::GotoLine(PartialLine::new(&[]).unwrap())),
             (
                 "GTO CHS 1",
-                Pending::GotoLine {
-                    digits: 1,
-                    value: 1,
-                },
+                Pending::GotoLine(PartialLine::new(&[Digit::D1]).unwrap()),
             ),
             (
                 "GTO CHS 1 2",
-                Pending::GotoLine {
-                    digits: 2,
-                    value: 12,
-                },
+                Pending::GotoLine(PartialLine::new(&[Digit::D1, Digit::D2]).unwrap()),
             ),
             ("f SST", Pending::Label { dot: false }),
             ("f SST .", Pending::Label { dot: true }),
