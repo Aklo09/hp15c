@@ -256,7 +256,7 @@ impl Calculator {
     /// Handles a key going down. `hold` says whether it stays down, which defers an
     /// operation that acts on release.
     pub(crate) fn key_down(&mut self, key: Key, hold: bool) {
-        if self.run != Run::Stopped {
+        if self.execution.run != Run::Stopped {
             // A key halts a running or paused program and is otherwise ignored.
             self.stop();
             self.parser.reset();

@@ -9,7 +9,7 @@ use crate::op::{FormatKind, Op};
 
 /// The number format that FIX, SCI or ENG selects, with its digit count.
 ///
-/// The calculator holds one `Notation`, which
+/// The calculator applies one `Notation`, which
 /// [`Calculator::display`](crate::Calculator::display) and
 /// [`Calculator::format`](crate::Calculator::format) apply to numbers. The default is
 /// `FIX 4`. Read it with [`Calculator::notation`](crate::Calculator::notation).
@@ -198,12 +198,58 @@ impl DigitCount {
     pub(crate) fn get(self) -> i8 {
         self.0
     }
+}
 
-    /// Returns `true` if the count is consistent with the digits that `notation` shows:
-    /// the same, or below 0 when the display shows 0.
-    #[cfg(feature = "serde")]
-    pub(crate) fn matches(self, notation: Notation) -> bool {
-        self.0.max(0) == i8::from(notation.digits)
+/// The display format the calculator holds: a kind and the signed digit count `n` that
+/// goes with it.
+///
+/// The count is the digit count of the format, or below 0 for `FIX I` and the like with a
+/// negative I, where the display shows 0 digits but ∫ counts down to −6 (Owner's Handbook
+/// p. 247). So the display digits and the count of ∫ cannot disagree: the display digits
+/// are the count limited to 0 to 9. The default is `FIX 4`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub(crate) struct DisplayFormat {
+    /// FIX, SCI or ENG.
+    pub(crate) kind: FormatKind,
+    /// The signed digit count `n`.
+    pub(crate) count: DigitCount,
+}
+
+impl DisplayFormat {
+    /// Returns `kind n` for a digit key `digits`.
+    pub(crate) fn new(kind: FormatKind, digits: Digit) -> DisplayFormat {
+        DisplayFormat {
+            kind,
+            count: DigitCount::new(i8::from(digits)),
+        }
+    }
+
+    /// Returns `kind` with the signed count `n`, limited to [`MIN_DIGITS`] to
+    /// [`MAX_DIGITS`], as `FIX I` and the like set it.
+    pub(crate) fn indirect(kind: FormatKind, n: i8) -> DisplayFormat {
+        DisplayFormat {
+            kind,
+            count: DigitCount::new(n),
+        }
+    }
+
+    /// Returns the [`Notation`] the display shows, with the count limited to 0 to 9.
+    pub(crate) fn notation(self) -> Notation {
+        Notation {
+            kind: self.kind,
+            digits: Digit::saturating(u8::try_from(self.count.get()).unwrap_or(0)),
+        }
+    }
+}
+
+impl Default for DisplayFormat {
+    /// Returns `FIX 4`.
+    fn default() -> Self {
+        DisplayFormat {
+            kind: FormatKind::Fix,
+            count: DigitCount::default(),
+        }
     }
 }
 

@@ -69,7 +69,9 @@
 //! −0.00123, so that a state saved in the middle of an integration continues exactly.
 
 use super::wide::{Rounding, Wide};
+use crate::display::DisplayFormat;
 use crate::number::Real;
+use crate::op::FormatKind;
 
 /// The most iterations: 2¹⁶ − 1 = 65 535 samples.
 ///
@@ -105,58 +107,31 @@ const HALF: Wide = Wide::literal(5, -1);
 /// The divisors 4ⁱ − 1 in the formulas of the offsets d₂ and d₃ of step 5 (i = 2 and 3).
 const COLUMN_DIVISORS: [u128; MAX_COLUMN - 1] = [15, 63];
 
-/// How the display format sets the uncertainty of each sample, with the digit count n
-/// from [`MIN_DIGITS`] to [`MAX_DIGITS`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum Digits {
-    /// FIX n: an absolute uncertainty of 0.5·10⁻ⁿ below 1E10, or more for a long integer
-    /// part.
-    ///
-    /// For a sample below 1E10 in magnitude it is 0.5·10^−min(n, 10 − d), where d is the
-    /// number of digits of its integer part (1 for 0 and for a magnitude below 10). It
-    /// grows once the integer part takes more than 10 − n digits: for FIX 9 it is 5E−10 for
-    /// 0.5, 5E−6 for 12345 and 5E−2 for 123456789. From 1E10 up in magnitude it is
-    /// 0.5·10^(m − 9) for a sample with exponent m.
-    Fixed(i8),
-    /// SCI n or ENG n: a relative uncertainty, 0.5·10^(m − n) for a sample with exponent m.
-    Scientific(i8),
-}
-
-impl Digits {
-    /// Returns the digit count, from [`MIN_DIGITS`] to [`MAX_DIGITS`].
-    pub fn count(self) -> i8 {
-        match self {
-            Digits::Fixed(n) | Digits::Scientific(n) => n,
+/// Returns the uncertainty δ of a sample with the value `f`: half a unit in the last digit
+/// the display shows of it, with the digit count n of `format` from [`MIN_DIGITS`] to
+/// [`MAX_DIGITS`].
+///
+/// - **FIX n:** an absolute uncertainty of 0.5·10⁻ⁿ below 1E10, or more for a long integer
+///   part. For a sample below 1E10 in magnitude it is 0.5·10^−min(n, 10 − d), where d is
+///   the number of digits of its integer part (1 for 0 and for a magnitude below 10). It
+///   grows once the integer part takes more than 10 − n digits: for FIX 9 it is 5E−10 for
+///   0.5, 5E−6 for 12345 and 5E−2 for 123456789. From 1E10 up in magnitude it is
+///   0.5·10^(m − 9) for a sample with exponent m.
+/// - **SCI n or ENG n:** a relative uncertainty, 0.5·10^(m − n) for a sample with exponent
+///   m.
+fn uncertainty_of(format: DisplayFormat, f: Real) -> Wide {
+    let n = i32::from(format.count.get());
+    let m = i32::from(f.exponent());
+    let exponent = match format.kind {
+        FormatKind::Fix if !f.is_zero() && m >= 10 => m - 9,
+        FormatKind::Fix => {
+            let integer_digits = if f.is_zero() { 1 } else { (m + 1).max(1) };
+            -n.min(10 - integer_digits)
         }
-    }
-
-    /// Returns the same format with the count limited to [`MIN_DIGITS`] to
-    /// [`MAX_DIGITS`].
-    fn clamped(self) -> Digits {
-        let n = self.count().clamp(MIN_DIGITS, MAX_DIGITS);
-        match self {
-            Digits::Fixed(_) => Digits::Fixed(n),
-            Digits::Scientific(_) => Digits::Scientific(n),
-        }
-    }
-
-    /// Returns the uncertainty δ of a sample with the value `f`: half a unit in the last
-    /// digit the display shows of it.
-    fn uncertainty_of(self, f: Real) -> Wide {
-        let n = i32::from(self.count());
-        let m = i32::from(f.exponent());
-        let exponent = match self {
-            Digits::Fixed(_) if !f.is_zero() && m >= 10 => m - 9,
-            Digits::Fixed(_) => {
-                let integer_digits = if f.is_zero() { 1 } else { (m + 1).max(1) };
-                -n.min(10 - integer_digits)
-            }
-            Digits::Scientific(_) if f.is_zero() => -99 - n,
-            Digits::Scientific(_) => m - n,
-        };
-        Wide::from_parts(false, 5, exponent - 1)
-    }
+        FormatKind::Sci | FormatKind::Eng if f.is_zero() => -99 - n,
+        FormatKind::Sci | FormatKind::Eng => m - n,
+    };
+    Wide::from_parts(false, 5, exponent - 1)
 }
 
 /// What a finished integration found.
@@ -207,7 +182,8 @@ struct Previous {
 /// - a function value held for the low node of a pair when the next node is not a high one,
 ///   or missing when it is;
 /// - an offset past the columns the previous iteration filled;
-/// - a digit count outside [`MIN_DIGITS`] to [`MAX_DIGITS`];
+/// - a digit count outside [`MIN_DIGITS`] to [`MAX_DIGITS`], which the display format
+///   rejects;
 /// - equal limits without a finished result.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -215,7 +191,7 @@ struct Previous {
 pub struct Integrator {
     a: Real,
     b: Real,
-    digits: Digits,
+    format: DisplayFormat,
     /// The iteration being sampled, from 1 to [`MAX_ITERATIONS`].
     iteration: u8,
     /// Which of the iteration's new nodes is next, from 0 to 2^(iteration − 1) − 1.
@@ -241,7 +217,7 @@ pub struct Integrator {
 struct IntegratorRepr {
     a: Real,
     b: Real,
-    digits: Digits,
+    format: DisplayFormat,
     iteration: u8,
     node: u32,
     low: Option<Real>,
@@ -270,12 +246,6 @@ impl TryFrom<IntegratorRepr> for Integrator {
                 v.node,
                 v.iteration,
                 nodes_in(v.iteration)
-            ));
-        }
-        if !(MIN_DIGITS..=MAX_DIGITS).contains(&v.digits.count()) {
-            return Err(format!(
-                "digit count {}, not {MIN_DIGITS} to {MAX_DIGITS}",
-                v.digits.count()
             ));
         }
         let high_next = v.iteration >= 2 && v.node % 2 == 1;
@@ -307,7 +277,7 @@ impl TryFrom<IntegratorRepr> for Integrator {
         Ok(Integrator {
             a: v.a,
             b: v.b,
-            digits: v.digits,
+            format: v.format,
             iteration: v.iteration,
             node: v.node,
             low: v.low,
@@ -351,13 +321,12 @@ struct Answer {
 
 impl Integrator {
     /// Starts the integral of the function from `a` to `b`, with the uncertainty of each
-    /// sample set by `digits` (the count is limited to [`MIN_DIGITS`] to
-    /// [`MAX_DIGITS`]).
+    /// sample set by `format`.
     ///
     /// With `a` equal to `b` there is nothing to sample: [`Integrator::status`] is done
     /// at once, with the value 0 and the uncertainty 0. *Unverified.* With `b` below `a`
     /// the integral is the negative of the one from `b` to `a`.
-    pub fn new(a: Real, b: Real, digits: Digits) -> Integrator {
+    pub fn new(a: Real, b: Real, format: DisplayFormat) -> Integrator {
         let finished = (a == b).then_some(Integral {
             value: Real::ZERO,
             uncertainty: Real::ZERO,
@@ -366,7 +335,7 @@ impl Integrator {
         Integrator {
             a,
             b,
-            digits: digits.clamped(),
+            format,
             iteration: 1,
             node: 0,
             low: None,
@@ -423,7 +392,7 @@ impl Integrator {
         }
         self.samples += 1;
         if self.iteration == 1 {
-            let delta = self.digits.uncertainty_of(f);
+            let delta = uncertainty_of(self.format, f);
             self.sum = ONE_AND_A_HALF.times_exact(Wide::from(f)).trunc13();
             self.sum_uncertainty = ONE_AND_A_HALF.times_exact(delta).round10();
         } else if self.node.is_multiple_of(2) {
@@ -449,10 +418,7 @@ impl Integrator {
         let values = Wide::from(low).plus_exact(Wide::from(high));
         let terms = weight.times_exact(values).trunc13();
         self.sum = self.sum.add13(terms);
-        let deltas = self
-            .digits
-            .uncertainty_of(low)
-            .plus_exact(self.digits.uncertainty_of(high));
+        let deltas = uncertainty_of(self.format, low).plus_exact(uncertainty_of(self.format, high));
         let spread = weight.times_exact(deltas).trunc13();
         self.sum_uncertainty = self.sum_uncertainty.plus_exact(spread).round10();
     }
@@ -642,12 +608,22 @@ mod tests {
     use super::*;
     use std::f64::consts::PI;
 
+    /// FIX with the signed count `n`, limited to the supported range.
+    fn fixed(n: i8) -> DisplayFormat {
+        DisplayFormat::indirect(FormatKind::Fix, n)
+    }
+
+    /// SCI with the signed count `n`, limited to the supported range.
+    fn sci(n: i8) -> DisplayFormat {
+        DisplayFormat::indirect(FormatKind::Sci, n)
+    }
+
     #[test]
     fn integrates_a_closure() {
         // The integral of x² from 0 to 3 is 9.
         let f = |x: Real| Real::from_f64(x.to_f64() * x.to_f64()).unwrap().value;
         let three = Real::from(3_u8);
-        let mut integrator = Integrator::new(Real::ZERO, three, Digits::Fixed(4));
+        let mut integrator = Integrator::new(Real::ZERO, three, fixed(4));
         let integral = loop {
             match integrator.status() {
                 Step::Evaluate(x) => integrator.feed(f(x)),
@@ -668,7 +644,7 @@ mod tests {
         f: impl Fn(f64) -> f64,
         a: f64,
         b: f64,
-        digits: Digits,
+        digits: DisplayFormat,
     ) -> (Integral, Vec<f64>, Integrator) {
         let mut integrator = Integrator::new(real(a), real(b), digits);
         let mut nodes = Vec::new();
@@ -687,7 +663,7 @@ mod tests {
     fn a_polynomial_is_exact() {
         // x from 0 to 3: x is a cubic in u, so the integrand is a polynomial of degree 5 in
         // u, which iteration 3 (7 nodes) with its extrapolations integrates exactly.
-        let (integral, nodes, integrator) = integrate(|x| x, 0.0, 3.0, Digits::Fixed(4));
+        let (integral, nodes, integrator) = integrate(|x| x, 0.0, 3.0, fixed(4));
         assert_eq!(integral.value.to_f64(), 4.5);
         assert_eq!(nodes.len(), 7);
         assert_eq!(integrator.samples(), 7);
@@ -700,7 +676,7 @@ mod tests {
     }
 
     /// The integral of `f` over `a` to `b`, with the value, uncertainty and sample count.
-    fn run(f: impl Fn(f64) -> f64, a: f64, b: f64, digits: Digits) -> (f64, f64, u32) {
+    fn run(f: impl Fn(f64) -> f64, a: f64, b: f64, digits: DisplayFormat) -> (f64, f64, u32) {
         let (integral, _, integrator) = integrate(f, a, b, digits);
         (
             integral.value.to_f64(),
@@ -713,19 +689,14 @@ mod tests {
     fn handbook_integrals_in_short_formats_do_not_stop_early() {
         // AFH p. 46: x e^-x over (10, 228) in SCI 0 shows 5.328E-4 ± 7.568E-5 (true value
         // 11 e^-10 = 4.994E-4, so the error is within the uncertainty).
-        let (value, uncertainty, samples) =
-            run(|x| x * (-x).exp(), 10.0, 228.0, Digits::Scientific(0));
+        let (value, uncertainty, samples) = run(|x| x * (-x).exp(), 10.0, 228.0, sci(0));
         assert_eq!(format!("{value:.3e}"), "5.328e-4");
         assert_eq!(format!("{uncertainty:.3e}"), "7.568e-5");
         assert_eq!(samples, 31);
         assert!((value - 11.0 * (-10.0f64).exp()).abs() < uncertainty);
         // AFH pp. 102-107: e^(-t/2) (t/2)^4 over (3.25, 20.5) in SCI 4, exact 45.6024305.
-        let (value, uncertainty, _) = run(
-            |t| (-t / 2.0).exp() * (t / 2.0).powi(4),
-            3.25,
-            20.5,
-            Digits::Scientific(4),
-        );
+        let (value, uncertainty, _) =
+            run(|t| (-t / 2.0).exp() * (t / 2.0).powi(4), 3.25, 20.5, sci(4));
         assert!((value - 45.602_430_5).abs() < uncertainty, "{value}");
         // AFH pp. 73-76: the contour integral along 1 + 6it in SCI 2 gives
         // ΔI = 7.87E-4 + 1.23E-3 i. Each part is an integral of its own, and both take
@@ -743,10 +714,8 @@ mod tests {
             );
             (-6.0 * q.1, 6.0 * q.0)
         };
-        let (re, re_uncertainty, re_samples) =
-            run(|t| contour(t).0, 0.0, 1.0, Digits::Scientific(2));
-        let (im, im_uncertainty, im_samples) =
-            run(|t| contour(t).1, 0.0, 1.0, Digits::Scientific(2));
+        let (re, re_uncertainty, re_samples) = run(|t| contour(t).0, 0.0, 1.0, sci(2));
+        let (im, im_uncertainty, im_samples) = run(|t| contour(t).1, 0.0, 1.0, sci(2));
         assert_eq!((re_samples, im_samples), (31, 31));
         assert_eq!(format!("{re:.2}"), "-0.32");
         assert_eq!(format!("{im:.2}"), "0.38");
@@ -759,7 +728,7 @@ mod tests {
     #[test]
     fn nodes_are_nested_and_never_at_the_limits() {
         // Iteration k adds 2^(k-1) nodes: 1, 2, 4, ...; the first is the middle.
-        let (_, nodes, _) = integrate(|x| x.sin() / x, 0.0, 2.0, Digits::Fixed(4));
+        let (_, nodes, _) = integrate(|x| x.sin() / x, 0.0, 2.0, fixed(4));
         assert_eq!(nodes[0], 1.0);
         assert!((nodes.len() + 1).is_power_of_two(), "{}", nodes.len());
         assert!(nodes.iter().all(|&x| x > 0.0 && x < 2.0));
@@ -772,7 +741,7 @@ mod tests {
         assert_eq!(nodes[1], 0.3125);
         assert_eq!(nodes[2], 1.6875);
         // A polynomial of higher degree takes more iterations and is still exact.
-        let (square, _, _) = integrate(|x| x * x, 0.0, 3.0, Digits::Fixed(4));
+        let (square, _, _) = integrate(|x| x * x, 0.0, 3.0, fixed(4));
         assert_eq!(square.value.to_f64(), 9.0);
     }
 
@@ -780,7 +749,7 @@ mod tests {
     fn a_square_root_at_a_limit_is_integrated() {
         // The slope of √x is infinite at 0; the substitution turns it into a smooth
         // integrand.
-        let (integral, _, _) = integrate(f64::sqrt, 0.0, 4.0, Digits::Scientific(7));
+        let (integral, _, _) = integrate(f64::sqrt, 0.0, 4.0, sci(7));
         let error = (integral.value.to_f64() - 16.0 / 3.0).abs();
         assert!(error < 1e-8, "{error}");
         assert!(error < integral.uncertainty.to_f64());
@@ -788,7 +757,7 @@ mod tests {
 
     #[test]
     fn equal_limits_give_zero_without_a_sample() {
-        let integrator = Integrator::new(real(5.0), real(5.0), Digits::Fixed(4));
+        let integrator = Integrator::new(real(5.0), real(5.0), fixed(4));
         assert_eq!(
             integrator.status(),
             Step::Done(Integral {
@@ -803,8 +772,8 @@ mod tests {
 
     #[test]
     fn reversed_limits_negate_the_integral() {
-        let (forward, forward_nodes, _) = integrate(f64::cos, 0.0, 2.0, Digits::Scientific(6));
-        let (backward, backward_nodes, _) = integrate(f64::cos, 2.0, 0.0, Digits::Scientific(6));
+        let (forward, forward_nodes, _) = integrate(f64::cos, 0.0, 2.0, sci(6));
+        let (backward, backward_nodes, _) = integrate(f64::cos, 2.0, 0.0, sci(6));
         assert_eq!(backward.value.to_f64(), -forward.value.to_f64());
         assert_eq!(backward.uncertainty, forward.uncertainty);
         assert_eq!(forward_nodes.len(), backward_nodes.len());
@@ -818,7 +787,7 @@ mod tests {
         // Two neighbouring 10-digit numbers: every node rounds to one of them.
         let a = Real::from(1_000_000_000_u32);
         let b = a.next_up().unwrap();
-        let mut integrator = Integrator::new(a, b, Digits::Fixed(4));
+        let mut integrator = Integrator::new(a, b, fixed(4));
         let mut at_a = 0;
         let mut at_b = 0;
         while let Step::Evaluate(x) = integrator.status() {
@@ -835,7 +804,7 @@ mod tests {
         // Constant 1 over 0 to 2: the weights sum to 2 and every sample has the same
         // uncertainty in FIX, 0.5·10^-n each.
         for n in -6..=9 {
-            let (integral, _, _) = integrate(|_| 1.0, 0.0, 2.0, Digits::Fixed(n));
+            let (integral, _, _) = integrate(|_| 1.0, 0.0, 2.0, fixed(n));
             // The integral of the sample uncertainties plus half a unit in the 10th digit of
             // the value 2.
             let expected = 10f64.powi(-i32::from(n)) + 5e-10;
@@ -845,20 +814,20 @@ mod tests {
         }
         // In SCI the exponent of f counts: 1 has m = 0, 0.01 has m = -2, and f = 0 has
         // m = 0.
-        let (one, _, _) = integrate(|_| 1.0, 0.0, 2.0, Digits::Scientific(3));
-        let (hundredth, _, _) = integrate(|_| 0.01, 0.0, 2.0, Digits::Scientific(3));
+        let (one, _, _) = integrate(|_| 1.0, 0.0, 2.0, sci(3));
+        let (hundredth, _, _) = integrate(|_| 0.01, 0.0, 2.0, sci(3));
         let ratio = one.uncertainty.to_f64() / hundredth.uncertainty.to_f64();
         assert!((ratio - 100.0).abs() < 1e-6, "{ratio}");
         // f = 0 has the exponent -99, so its uncertainty is far below 1E-99 here.
-        let (zero, _, _) = integrate(|_| 0.0, 0.0, 2.0, Digits::Scientific(3));
+        let (zero, _, _) = integrate(|_| 0.0, 0.0, 2.0, sci(3));
         assert_eq!(zero.value, Real::ZERO);
         assert_eq!(zero.uncertainty, Real::ZERO);
         // Counts outside -6 to 9 are limited.
-        let (low, _, _) = integrate(|_| 1.0, 0.0, 2.0, Digits::Fixed(-100));
-        let (six, _, _) = integrate(|_| 1.0, 0.0, 2.0, Digits::Fixed(-6));
+        let (low, _, _) = integrate(|_| 1.0, 0.0, 2.0, fixed(-100));
+        let (six, _, _) = integrate(|_| 1.0, 0.0, 2.0, fixed(-6));
         assert_eq!(low, six);
-        let (high, _, _) = integrate(|_| 1.0, 0.0, 2.0, Digits::Scientific(100));
-        let (nine, _, _) = integrate(|_| 1.0, 0.0, 2.0, Digits::Scientific(9));
+        let (high, _, _) = integrate(|_| 1.0, 0.0, 2.0, sci(100));
+        let (nine, _, _) = integrate(|_| 1.0, 0.0, 2.0, sci(9));
         assert_eq!(high, nine);
     }
 
@@ -869,7 +838,7 @@ mod tests {
                 .2
                 .samples()
         };
-        let counts: Vec<u32> = (0..=9).map(|n| samples(Digits::Scientific(n))).collect();
+        let counts: Vec<u32> = (0..=9).map(|n| samples(sci(n))).collect();
         assert!(counts.windows(2).all(|w| w[0] <= w[1]), "{counts:?}");
         assert!(counts[0] < counts[9], "{counts:?}");
         assert!(counts.iter().all(|n| (n + 1).is_power_of_two()));
@@ -877,7 +846,7 @@ mod tests {
 
     #[test]
     fn the_approximation_is_updated_after_each_iteration() {
-        let mut integrator = Integrator::new(real(0.0), real(PI), Digits::Scientific(6));
+        let mut integrator = Integrator::new(real(0.0), real(PI), sci(6));
         let mut seen = vec![integrator.approximation()];
         while let Step::Evaluate(x) = integrator.status() {
             integrator.feed(real(x.to_f64().sin()));
@@ -901,7 +870,7 @@ mod tests {
     #[test]
     fn a_function_that_never_settles_stops_at_the_cap() {
         // A different value at every sample: three approximations never agree.
-        let mut integrator = Integrator::new(real(0.0), real(1.0), Digits::Fixed(9));
+        let mut integrator = Integrator::new(real(0.0), real(1.0), fixed(9));
         let mut n = 0u32;
         while let Step::Evaluate(_) = integrator.status() {
             n += 1;
@@ -924,10 +893,10 @@ mod tests {
     #[test]
     fn overflow_clamps_and_is_reported() {
         let big = Real::from_scaled(9_999_999_999, 90);
-        let (integral, _, _) = integrate(|_| 9.9e99, 0.0, big.to_f64(), Digits::Fixed(4));
+        let (integral, _, _) = integrate(|_| 9.9e99, 0.0, big.to_f64(), fixed(4));
         assert!(integral.overflow);
         assert_eq!(integral.value.to_f64(), 9.999_999_999e99);
-        let (small, _, _) = integrate(|_| 1.0, 0.0, 1.0, Digits::Fixed(4));
+        let (small, _, _) = integrate(|_| 1.0, 0.0, 1.0, fixed(4));
         assert!(!small.overflow);
     }
 
@@ -942,7 +911,7 @@ mod tests {
         f: impl Fn(Real) -> Real,
         a: Real,
         b: Real,
-        digits: Digits,
+        digits: DisplayFormat,
     ) -> (Integral, Vec<Real>, Integrator) {
         let mut integrator = Integrator::new(a, b, digits);
         let mut nodes = Vec::new();
@@ -972,8 +941,7 @@ mod tests {
     fn a_high_node_is_mirrored_from_the_unrounded_low_node() {
         // x³ over 1 to 2 in FIX 7. Node 21 is a high node: mirroring the rounded low node
         // would give 1.726745605, the calculator takes 1.726745606.
-        let (integral, nodes, integrator) =
-            integrate_real(cube, Real::ONE, digits(2, 0), Digits::Fixed(7));
+        let (integral, nodes, integrator) = integrate_real(cube, Real::ONE, digits(2, 0), fixed(7));
         assert_eq!(nodes[20], digits(1_726_745_606, -9));
         assert_eq!(integrator.samples(), 31);
         assert_eq!(integral.value, digits(3_750_000_000, -9));
@@ -984,8 +952,7 @@ mod tests {
     fn the_uncertainty_sum_is_a_10_digit_register() {
         // x² over 0 to 2 in ENG 5: with the sum kept to 13 digits, the last digit of Y
         // would be 8, not 0.
-        let (integral, _, integrator) =
-            integrate_real(square, Real::ZERO, digits(2, 0), Digits::Scientific(5));
+        let (integral, _, integrator) = integrate_real(square, Real::ZERO, digits(2, 0), sci(5));
         assert_eq!(integrator.samples(), 31);
         assert_eq!(integral.value, digits(2_666_666_667, -9));
         assert_eq!(integral.uncertainty, digits(5_550_326_450, -15));
@@ -995,8 +962,7 @@ mod tests {
     fn the_first_converged_column_ends_the_integration() {
         // x³ over 0 to 1 in SCI 6 stops after 31 samples, at the first column whose
         // change since the previous row is within 3·(ΔT + ½ ulp).
-        let (integral, _, integrator) =
-            integrate_real(cube, Real::ZERO, Real::ONE, Digits::Scientific(6));
+        let (integral, _, integrator) = integrate_real(cube, Real::ZERO, Real::ONE, sci(6));
         assert_eq!(integrator.samples(), 31);
         assert_eq!(integral.value, digits(2_500_000_000, -10));
         assert_eq!(integral.uncertainty, digits(2_760_270_807, -17));
@@ -1008,7 +974,7 @@ mod tests {
         // leading digit is 30 places below b's, so Y = 1.979444321E-12, not …320.
         let a = -Real::from_scaled(1_738_599_150, -50);
         let b = -Real::from_scaled(3_958_888_631, -20);
-        let (integral, _, integrator) = integrate_real(|_| Real::ONE, a, b, Digits::Fixed(1));
+        let (integral, _, integrator) = integrate_real(|_| Real::ONE, a, b, fixed(1));
         assert_eq!(integrator.samples(), 7);
         assert_eq!(integral.uncertainty, digits(1_979_444_321, -21));
     }
@@ -1025,16 +991,16 @@ mod tests {
             assert_eq!(integral.value, Real::ZERO);
             integral.uncertainty
         };
-        assert_eq!(y(Digits::Scientific(3)), digits(5_000_000_000, -107));
-        assert_eq!(y(Digits::Scientific(2)), digits(5_000_000_000, -106));
-        assert_eq!(y(Digits::Fixed(4)), digits(5_000_000_000, -9));
+        assert_eq!(y(sci(3)), digits(5_000_000_000, -107));
+        assert_eq!(y(sci(2)), digits(5_000_000_000, -106));
+        assert_eq!(y(fixed(4)), digits(5_000_000_000, -9));
     }
 
     #[cfg(feature = "serde")]
     #[test]
     fn a_halted_integrator_round_trips_and_a_bad_state_is_rejected() {
         // After 4 samples: iteration 3, with the low node of its first pair taken.
-        let mut integrator = Integrator::new(real(0.0), real(PI), Digits::Scientific(3));
+        let mut integrator = Integrator::new(real(0.0), real(PI), sci(3));
         for _ in 0..4 {
             if let Step::Evaluate(x) = integrator.status() {
                 integrator.feed(real(x.to_f64().sin()));
@@ -1043,6 +1009,10 @@ mod tests {
         let json = serde_json::to_string(&integrator).unwrap();
         assert!(json.contains("\"node\":1,\"low\":{"), "{json}");
         assert!(json.contains("\"sum\":\"0E0\""), "{json}");
+        assert!(
+            json.contains("\"format\":{\"kind\":\"Sci\",\"count\":3}"),
+            "{json}"
+        );
         let back: Integrator = serde_json::from_str(&json).unwrap();
         assert_eq!(back, integrator);
         // The state continues exactly where it was.
@@ -1067,8 +1037,8 @@ mod tests {
         bad("\"iteration\":3", "\"iteration\":17");
         bad("\"node\":1", "\"node\":4");
         bad("\"samples\":4", "\"samples\":5");
-        bad("\"Scientific\":3", "\"Scientific\":10");
-        bad("\"Scientific\":3", "\"Scientific\":-7");
+        bad("\"count\":3", "\"count\":10");
+        bad("\"count\":3", "\"count\":-7");
         // A held function value belongs to a high node only.
         bad("\"node\":1", "\"node\":2,\"x\":1");
         let without_low = json.replace(
@@ -1101,7 +1071,7 @@ mod tests {
         // filled column 1 only.
         bad("\"0E0\",\"0E0\"]", "\"0E0\",\"1E0\"]");
         // Equal limits have no integration to run.
-        let equal = Integrator::new(real(1.0), real(1.0), Digits::Fixed(4));
+        let equal = Integrator::new(real(1.0), real(1.0), fixed(4));
         let json = serde_json::to_string(&equal).unwrap();
         assert!(serde_json::from_str::<Integrator>(&json).is_ok());
         let running = json.replace("\"finished\":{", "\"finished\":null,\"was\":{");

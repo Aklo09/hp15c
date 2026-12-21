@@ -197,9 +197,9 @@ pub use stack::{ImaginaryStack, StackRegister};
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use display::DigitCount;
+use display::DisplayFormat;
 use entry::Entry;
-use exec::{IntegratorRun, ReturnStack, Run, SolverRun};
+use exec::Execution;
 use flags::Flags;
 use keyboard::{Held, Overlay};
 use math::prob::Rng;
@@ -262,7 +262,7 @@ pub struct Calculator {
     flags: Flags,
     parser: Parser,
     entry: Option<Entry>,
-    notation: Notation,
+    display_format: DisplayFormat,
     radix_mark: RadixMark,
     angle: AngleMode,
     error: Option<Error>,
@@ -270,11 +270,7 @@ pub struct Calculator {
     program: Program,
     program_mode: bool,
     overlay: Overlay,
-    run: Run,
-    returns: ReturnStack,
-    solver: Option<SolverRun>,
-    integrator: Option<IntegratorRun>,
-    digits: DigitCount,
+    execution: Execution,
     /// The key held down by [`Calculator::hold`]. It is transient and not saved.
     #[cfg_attr(feature = "serde", serde(skip))]
     held: Option<Held>,
@@ -402,6 +398,7 @@ impl Calculator {
 mod tests {
     use super::*;
     use crate::Digit;
+    use crate::exec::Run;
     use crate::invariant::Invariant;
 
     fn real(n: u32) -> Real {
@@ -867,13 +864,14 @@ mod tests {
             edit(&mut value);
             serde_json::from_value::<Calculator>(value)
         };
-        let notation = |v: &mut serde_json::Value, n: serde_json::Value| v["notation"] = n;
-        assert!(load(&|v| notation(v, serde_json::json!({"kind": "Fix", "digits": 4}))).is_ok());
+        let format = |v: &mut serde_json::Value, n: serde_json::Value| v["display_format"] = n;
+        assert!(load(&|v| format(v, serde_json::json!({"kind": "Fix", "count": 4}))).is_ok());
+        assert!(load(&|v| format(v, serde_json::json!({"kind": "Fix", "count": -6}))).is_ok());
         let err =
-            load(&|v| notation(v, serde_json::json!({"kind": "Fix", "digits": 200}))).unwrap_err();
-        assert!(err.to_string().contains("invalid digit 200"), "{err}");
-        assert!(load(&|v| notation(v, serde_json::json!({"kind": "Sci", "digits": 10}))).is_err());
-        assert!(load(&|v| notation(v, serde_json::json!({"kind": "Eng", "digits": 10}))).is_err());
+            load(&|v| format(v, serde_json::json!({"kind": "Fix", "count": 200}))).unwrap_err();
+        assert!(err.to_string().contains("200"), "{err}");
+        assert!(load(&|v| format(v, serde_json::json!({"kind": "Sci", "count": 10}))).is_err());
+        assert!(load(&|v| format(v, serde_json::json!({"kind": "Eng", "count": -7}))).is_err());
         for line in [
             serde_json::json!({"Digit": 10}),
             serde_json::json!({"Format": ["Fix", {"Number": 10}]}),
@@ -963,7 +961,7 @@ mod tests {
             .unwrap();
         c.press_keys("4 1 f SIN COS 0 ENTER 1 f * sqrt").unwrap();
         assert_eq!(c.step(100), RunState::Stopped);
-        assert!(c.integrator.is_some());
+        assert!(c.execution.integrator.is_some());
         assert_eq!(c.pool().free(), Some(0));
         c
     }
@@ -974,7 +972,7 @@ mod tests {
         // The eighth byte needs a second program register.
         c.press_keys("g R/S ENTER").unwrap();
         assert_eq!(c.error, None);
-        assert!(c.integrator.is_none());
+        assert!(c.execution.integrator.is_none());
         assert_eq!(c.program_lines().len(), 8);
         assert_eq!(c.pool().free(), Some(22));
     }
@@ -984,7 +982,7 @@ mod tests {
         let mut c = full_pool_with_halted_integral();
         // 24 registers are free without the ∫ and the old program, so 168 bytes fit.
         assert_eq!(c.load_program(&"36\n".repeat(168)), Ok(()));
-        assert!(c.integrator.is_none());
+        assert!(c.execution.integrator.is_none());
         assert_eq!(c.pool().free(), Some(0));
         let error = full_pool_with_halted_integral()
             .load_program(&"36\n".repeat(169))
@@ -1065,7 +1063,7 @@ mod tests {
                 memory: c.memory.clone(),
                 matrices: c.matrices.clone(),
                 lines: c.program.lines().to_vec(),
-                notation: c.notation,
+                notation: c.notation(),
                 angle: c.angle,
             }
         }
@@ -1099,7 +1097,7 @@ mod tests {
                 } else {
                     Key::ALL[rng.below(39)]
                 };
-                let checked = c.run == Run::Stopped && c.error.is_none();
+                let checked = c.execution.run == Run::Stopped && c.error.is_none();
                 let before = Kept::of(&c);
                 c.press(key);
                 if checked && c.error.is_some() {

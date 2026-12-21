@@ -9,10 +9,10 @@ use crate::memory::PoolUsage;
 use crate::program_text;
 #[cfg(feature = "serde")]
 use crate::{
-    AngleMode, Error, InternalErrors, Notation, Op, RadixMark,
-    display::DigitCount,
+    AngleMode, Error, InternalErrors, Op, RadixMark,
+    display::DisplayFormat,
     entry::Entry,
-    exec::{IntegratorRun, Return, ReturnStack, SolverRun},
+    exec::{Execution, Return},
     flags::Flags,
     math::prob::Rng,
     matrix::Matrices,
@@ -33,7 +33,7 @@ pub(crate) struct CalculatorRepr {
     flags: Flags,
     parser: Parser,
     entry: Option<Entry>,
-    notation: Notation,
+    display_format: DisplayFormat,
     radix_mark: RadixMark,
     angle: AngleMode,
     error: Option<Error>,
@@ -41,11 +41,7 @@ pub(crate) struct CalculatorRepr {
     program: Program,
     program_mode: bool,
     overlay: Overlay,
-    run: Run,
-    returns: ReturnStack,
-    solver: Option<SolverRun>,
-    integrator: Option<IntegratorRun>,
-    digits: DigitCount,
+    execution: Execution,
 }
 
 #[cfg(feature = "serde")]
@@ -75,8 +71,8 @@ impl TryFrom<CalculatorRepr> for Calculator {
             complex,
             matrix_elements: elements,
             iteration_registers: memory::iteration_registers(
-                v.solver.is_some(),
-                v.integrator.is_some(),
+                v.execution.solver.is_some(),
+                v.execution.integrator.is_some(),
             ),
         };
         if pool.free().is_none() {
@@ -86,29 +82,27 @@ impl TryFrom<CalculatorRepr> for Calculator {
                  progress (when there is one) do not fit in the pool"
             ));
         }
-        let entries = v.returns.entries();
+        let entries = v.execution.returns.entries();
         check_iteration(
             entries,
             &v.program,
             "SOLVE",
             Return::Solver,
-            v.solver.as_ref().map(|run| (run.in_program, run.entry)),
+            v.execution
+                .solver
+                .as_ref()
+                .map(|run| (run.in_program, run.entry)),
         )?;
         check_iteration(
             entries,
             &v.program,
             "integration",
             Return::Integrator,
-            v.integrator.as_ref().map(|run| (run.in_program, run.entry)),
+            v.execution
+                .integrator
+                .as_ref()
+                .map(|run| (run.in_program, run.entry)),
         )?;
-        if !v.digits.matches(v.notation) {
-            return Err(format!(
-                "the integration digit count {} does not match the display format {} {}",
-                v.digits.get(),
-                v.notation.kind,
-                v.notation.digits
-            ));
-        }
         let last_return = v.program.len() + 1;
         if let Some(line) = entries.iter().find_map(|r| match r {
             Return::Line(l) if *l == 0 || *l > last_return => Some(l),
@@ -119,10 +113,10 @@ impl TryFrom<CalculatorRepr> for Calculator {
                 v.program.len()
             ));
         }
-        if v.run != Run::Stopped && (v.program_mode || v.error.is_some()) {
+        if v.execution.run != Run::Stopped && (v.program_mode || v.error.is_some()) {
             return Err(format!(
                 "a program cannot be {:?} in program mode or with an error showing",
-                v.run.state()
+                v.execution.run.state()
             ));
         }
         Ok(Calculator {
@@ -132,7 +126,7 @@ impl TryFrom<CalculatorRepr> for Calculator {
             flags: v.flags,
             parser: v.parser,
             entry: v.entry,
-            notation: v.notation,
+            display_format: v.display_format,
             radix_mark: v.radix_mark,
             angle: v.angle,
             error: v.error,
@@ -140,11 +134,7 @@ impl TryFrom<CalculatorRepr> for Calculator {
             program: v.program,
             program_mode: v.program_mode,
             overlay: v.overlay,
-            run: v.run,
-            returns: v.returns,
-            solver: v.solver,
-            integrator: v.integrator,
-            digits: v.digits,
+            execution: v.execution,
             held: None,
             internal_errors: InternalErrors::default(),
         })
@@ -284,7 +274,7 @@ impl Calculator {
         if let Some(entry) = &mut self.entry {
             entry.set_from_program(false);
         }
-        if self.run != Run::Stopped {
+        if self.execution.run != Run::Stopped {
             self.stop();
         }
         Ok(())

@@ -13,10 +13,9 @@
 //! function of a SOLVE, so both markers can be pending at once.
 
 use crate::Calculator;
-use crate::FormatKind;
 use crate::entry::Entry;
 use crate::error::Error;
-use crate::math::integrate::{Digits, Integrator, Step as IntegrateStep};
+use crate::math::integrate::{Integrator, Step as IntegrateStep};
 use crate::math::solve::{Solver, Step};
 use crate::matrix::Value;
 use crate::memory::{self, PoolUsage};
@@ -195,6 +194,25 @@ pub(crate) type SolverRun = IterationRun<SolverState>;
 /// A ∫ in progress.
 pub(crate) type IntegratorRun = IterationRun<Integrator>;
 
+/// Where program execution stands: whether a program runs, what it returns to, and the
+/// SOLVE or ∫ in progress.
+///
+/// The parts depend on one another: a SOLVE or ∫ in progress has exactly one marker on
+/// `returns` (see [`IterationRun`]), and `returns` points into the program. The checks
+/// that tie them to the program and the calculator mode are in `persist.rs`.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub(crate) struct Execution {
+    /// Whether a program is stopped, running or paused.
+    pub(crate) run: Run,
+    /// The pending subroutine returns, and the SOLVE and ∫ markers.
+    pub(crate) returns: ReturnStack,
+    /// The SOLVE in progress, if any.
+    pub(crate) solver: Option<SolverRun>,
+    /// The ∫ in progress, if any.
+    pub(crate) integrator: Option<IntegratorRun>,
+}
+
 /// Which of the two iterations a start, a return or a finish is for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -241,7 +259,7 @@ impl Calculator {
     /// # Ok::<(), hp15c_core::ParseKeyError>(())
     /// ```
     pub fn run_state(&self) -> RunState {
-        self.run.state()
+        self.execution.run.state()
     }
 
     /// Runs the program for at most `max_ops` lines and returns the new state.
@@ -310,26 +328,26 @@ impl Calculator {
 
     fn step_impl(&mut self, max_ops: usize) -> RunState {
         if max_ops == 0 {
-            return self.run.state();
+            return self.execution.run.state();
         }
-        if let Run::Paused { end_after } = self.run {
-            self.run = Run::Running;
+        if let Run::Paused { end_after } = self.execution.run {
+            self.execution.run = Run::Running;
             if end_after {
                 self.return_or_stop();
             }
         }
         for _ in 0..max_ops {
-            if self.run != Run::Running {
+            if self.execution.run != Run::Running {
                 break;
             }
             self.run_line();
         }
-        self.run.state()
+        self.execution.run.state()
     }
 
     /// Stops the program and ends any number still being keyed in.
     pub(crate) fn stop(&mut self) {
-        self.run = Run::Stopped;
+        self.execution.run = Run::Stopped;
         self.end_entry();
     }
 
@@ -356,20 +374,20 @@ impl Calculator {
                 // From the keyboard both GTO and GSB clear the pending returns.
                 self.clear_returns();
                 if matches!(op, Op::Gsb(_)) {
-                    self.run = Run::Running;
+                    self.execution.run = Run::Running;
                 }
             }
             Op::Solve(label) => {
                 self.end_entry();
                 self.start_solve(label, None)?;
-                self.run = Run::Running;
+                self.execution.run = Run::Running;
             }
             Op::Integrate(label) => {
                 self.end_entry();
                 self.start_integrate(label, None)?;
                 // Equal limits finish at once and leave the program stopped at line 000.
-                if self.integrator.is_some() {
-                    self.run = Run::Running;
+                if self.execution.integrator.is_some() {
+                    self.execution.run = Run::Running;
                 }
             }
             Op::Rtn => {
@@ -379,7 +397,7 @@ impl Calculator {
             }
             Op::RunStop => {
                 self.execute(op)?;
-                self.run = Run::Running;
+                self.execution.run = Run::Running;
             }
             Op::SingleStep => self.single_step(program_entry)?,
             _ => {
@@ -411,20 +429,20 @@ impl Calculator {
         if !(continue_entry && keys_digits && self.entry.is_some()) {
             self.execute(Op::SingleStep)?;
         }
-        self.run = Run::Running;
+        self.execution.run = Run::Running;
         self.run_line();
         if matches!(line_op, Some(Op::Solve(_) | Op::Integrate(_)))
-            && self.run == Run::Running
+            && self.execution.run == Run::Running
             && self.function_starts_here()
         {
             self.run_line();
         }
-        if self.run == (Run::Paused { end_after: true }) {
+        if self.execution.run == (Run::Paused { end_after: true }) {
             self.return_or_stop();
         }
         let keeps_entry = keys_digits && self.entry.is_some();
-        if self.run != Run::Stopped {
-            self.run = Run::Stopped;
+        if self.execution.run != Run::Stopped {
+            self.execution.run = Run::Stopped;
             if !keeps_entry {
                 self.end_entry();
             }
@@ -439,8 +457,15 @@ impl Calculator {
     /// progress starts its function, as right after the SOLVE or ∫ line started it.
     fn function_starts_here(&self) -> bool {
         let at = self.program.current();
-        self.solver.as_ref().is_some_and(|r| r.entry == at)
-            || self.integrator.as_ref().is_some_and(|r| r.entry == at)
+        self.execution
+            .solver
+            .as_ref()
+            .is_some_and(|r| r.entry == at)
+            || self
+                .execution
+                .integrator
+                .as_ref()
+                .is_some_and(|r| r.entry == at)
     }
 
     /// Runs the line at the program position and moves the position. An error stops the
@@ -464,7 +489,7 @@ impl Calculator {
             Ok(Flow::Skip) => self.advance(line + 2),
             Ok(Flow::Jump(to)) => self.set_line(to),
             Ok(Flow::Call { to, ret }) => {
-                self.returns.push(Return::Line(ret));
+                self.execution.returns.push(Return::Line(ret));
                 self.set_line(to);
             }
             Ok(Flow::Started) => {}
@@ -477,8 +502,8 @@ impl Calculator {
                 // At the last line, pause first; the next `step` runs the automatic RTN.
                 let end_after = line + 1 > self.program.len();
                 self.set_line(if end_after { line } else { line + 1 });
-                if self.run == Run::Running {
-                    self.run = Run::Paused { end_after };
+                if self.execution.run == Run::Running {
+                    self.execution.run = Run::Paused { end_after };
                 }
             }
         }
@@ -501,7 +526,7 @@ impl Calculator {
             Op::Gto(target) | Op::Gsb(target) => Some(self.resolve_target(target, line)?),
             _ => None,
         };
-        if matches!(op, Op::Gsb(_)) && self.returns.is_full() {
+        if matches!(op, Op::Gsb(_)) && self.execution.returns.is_full() {
             return Err(Error::SubroutineTooDeep);
         }
         let skip = self.execute(op)?;
@@ -574,7 +599,7 @@ impl Calculator {
     fn return_or_stop(&mut self) {
         self.end_entry();
         loop {
-            match self.returns.pop() {
+            match self.execution.returns.pop() {
                 Some(Return::Line(line)) if line <= self.program.len() => {
                     self.set_line(line);
                     return;
@@ -603,16 +628,19 @@ impl Calculator {
     /// CLEAR PRGM from the keyboard, GTO CHS nnn, an edit or a load of the program) goes
     /// through here.
     pub(crate) fn clear_returns(&mut self) {
-        self.returns.clear();
-        self.solver = None;
-        self.integrator = None;
+        self.execution.returns.clear();
+        self.execution.solver = None;
+        self.execution.integrator = None;
     }
 
     /// Returns the pool registers a SOLVE and a ∫ in progress hold.
     ///
     /// See [`memory::iteration_registers`].
     pub(crate) fn iteration_registers(&self) -> usize {
-        memory::iteration_registers(self.solver.is_some(), self.integrator.is_some())
+        memory::iteration_registers(
+            self.execution.solver.is_some(),
+            self.execution.integrator.is_some(),
+        )
     }
 
     /// Starts SOLVE with the function at `label`, from the estimates in Y and X: from the
@@ -624,7 +652,7 @@ impl Calculator {
         let (entry, y, x) = self.start_iteration(Kind::Solve, label, line)?;
         let search = Solver::new(y, x);
         let first = search.pending();
-        self.solver = Some(IterationRun {
+        self.execution.solver = Some(IterationRun {
             state: SolverState {
                 search,
                 last_y: Value::Number(Real::ZERO),
@@ -661,7 +689,10 @@ impl Calculator {
         line: Option<usize>,
     ) -> Result<(usize, Real, Real), Error> {
         let in_program = line.is_some();
-        let (solving, integrating) = (self.solver.is_some(), self.integrator.is_some());
+        let (solving, integrating) = (
+            self.execution.solver.is_some(),
+            self.execution.integrator.is_some(),
+        );
         let running = match kind {
             Kind::Solve => solving,
             Kind::Integrate => integrating,
@@ -674,7 +705,7 @@ impl Calculator {
             .program
             .find_label(label, from)
             .ok_or(Error::ImproperLine)?;
-        if in_program && self.returns.len() + 2 > MAX_RETURNS {
+        if in_program && self.execution.returns.len() + 2 > MAX_RETURNS {
             return Err(Error::SubroutineTooDeep);
         }
         // A keyboard start drops the other iteration halted earlier, so only a program
@@ -689,7 +720,7 @@ impl Calculator {
         .check()?;
         let (y, x) = (self.stack.number_y()?, self.stack.number_x()?);
         if let Some(line) = line {
-            self.returns.push(Return::Line(line + 1));
+            self.execution.returns.push(Return::Line(line + 1));
         } else {
             self.clear_returns();
         }
@@ -704,7 +735,7 @@ impl Calculator {
         self.stack.fill_real(x);
         self.stack.set_lift(true);
         self.stack.set_clear_imaginary(true);
-        self.returns.push(marker);
+        self.execution.returns.push(marker);
         self.set_line(entry);
     }
 
@@ -713,7 +744,7 @@ impl Calculator {
     ///
     /// A descriptor in X is Error 1, which stops the program and abandons the SOLVE.
     fn solver_returned(&mut self) {
-        let Some(mut run) = self.solver.take() else {
+        let Some(mut run) = self.execution.solver.take() else {
             self.halt_at_start();
             return;
         };
@@ -724,7 +755,7 @@ impl Calculator {
         match run.state.search.feed(f) {
             Step::Evaluate(x) => {
                 let entry = run.entry;
-                self.solver = Some(run);
+                self.execution.solver = Some(run);
                 self.begin_evaluation(x, entry, Return::Solver);
             }
             Step::Done(solution) => {
@@ -754,7 +785,7 @@ impl Calculator {
             Ok(f) => Some(f),
             Err(e) => {
                 if in_program {
-                    self.returns.pop();
+                    self.execution.returns.pop();
                 }
                 self.error = Some(e);
                 self.abandon_iterations();
@@ -768,7 +799,11 @@ impl Calculator {
     /// at its return line plus `skip` lines (running past the last line acts as `RTN`);
     /// the keyboard stops at line 000 with X showing.
     fn finish_iteration(&mut self, in_program: bool, skip: usize) {
-        let ret = if in_program { self.returns.pop() } else { None };
+        let ret = if in_program {
+            self.execution.returns.pop()
+        } else {
+            None
+        };
         match ret {
             Some(Return::Line(ret)) => self.advance(ret + skip),
             _ => self.halt_at_start(),
@@ -786,13 +821,14 @@ impl Calculator {
     /// to the function and the first run of it is set up.
     ///
     /// Errors and return handling are those of `start_iteration`. The digit count of the
-    /// uncertainty comes from the display format (see [`Calculator::integration_digits`]).
+    /// uncertainty comes from the display format: FIX is absolute, SCI and ENG relative, with
+    /// the signed digit count that `FIX I` and the like keep below the 0 to 9 that
+    /// [`crate::Notation`] shows.
     fn start_integrate(&mut self, label: Label, line: Option<usize>) -> Result<(), Error> {
         let (entry, a, b) = self.start_iteration(Kind::Integrate, label, line)?;
-        let digits = self.integration_digits();
-        let state = Integrator::new(a, b, digits);
+        let state = Integrator::new(a, b, self.display_format);
         let first = state.status();
-        self.integrator = Some(IterationRun {
+        self.execution.integrator = Some(IterationRun {
             state,
             entry,
             in_program: line.is_some(),
@@ -801,29 +837,18 @@ impl Calculator {
         Ok(())
     }
 
-    /// Returns how the uncertainty of each sample follows from the display format.
-    ///
-    /// FIX is absolute, SCI and ENG relative, with the signed digit count that `FIX I`
-    /// and the like keep below the 0 to 9 that [`crate::Notation`] shows.
-    fn integration_digits(&self) -> Digits {
-        match self.notation.kind {
-            FormatKind::Fix => Digits::Fixed(self.digits.get()),
-            FormatKind::Sci | FormatKind::Eng => Digits::Scientific(self.digits.get()),
-        }
-    }
-
     /// Acts on what the integrator wants next: a run of the function at the next x, or the
     /// end of the ∫ (a program line continues at the line after it, the keyboard stops at
     /// line 000 with X showing).
     fn continue_integration(&mut self, step: IntegrateStep) {
-        let Some(run) = self.integrator.take() else {
+        let Some(run) = self.execution.integrator.take() else {
             return;
         };
         match step {
             IntegrateStep::Evaluate(x) => {
                 let entry = run.entry;
                 self.stack.set_real_last_x(run.state.approximation());
-                self.integrator = Some(run);
+                self.execution.integrator = Some(run);
                 self.begin_evaluation(x, entry, Return::Integrator);
             }
             IntegrateStep::Done(integral) => {
@@ -850,7 +875,7 @@ impl Calculator {
     ///
     /// A descriptor in X is Error 1, which stops the program and abandons the ∫.
     fn integrator_returned(&mut self) {
-        let Some(mut run) = self.integrator.take() else {
+        let Some(mut run) = self.execution.integrator.take() else {
             self.halt_at_start();
             return;
         };
@@ -858,7 +883,7 @@ impl Calculator {
             return;
         };
         let step = run.state.feed(f);
-        self.integrator = Some(run);
+        self.execution.integrator = Some(run);
         self.continue_integration(step);
     }
 
@@ -866,11 +891,14 @@ impl Calculator {
     /// descriptor in X at the function's return (Error 1) stopped the program. Other
     /// errors in the function keep them (see `run_line`).
     fn abandon_iterations(&mut self) {
-        if let Some(run) = self.solver.take() {
-            self.returns.drop_iteration(Return::Solver, run.in_program);
+        if let Some(run) = self.execution.solver.take() {
+            self.execution
+                .returns
+                .drop_iteration(Return::Solver, run.in_program);
         }
-        if let Some(run) = self.integrator.take() {
-            self.returns
+        if let Some(run) = self.execution.integrator.take() {
+            self.execution
+                .returns
                 .drop_iteration(Return::Integrator, run.in_program);
         }
     }
@@ -1032,9 +1060,9 @@ mod tests {
         c.press_keys("f sqrt").unwrap();
         while c.step(100) != RunState::Stopped {}
         assert_eq!(c.display().text, "1.0000");
-        assert!(c.returns.len() > 0);
+        assert!(c.execution.returns.len() > 0);
         c.press_keys("GTO 1").unwrap();
-        assert_eq!(c.returns.len(), 0);
+        assert_eq!(c.execution.returns.len(), 0);
         c.press_keys("R/S").unwrap();
         while c.step(100) != RunState::Stopped {}
         assert_eq!(c.display().text, "1.0000");
@@ -1048,9 +1076,9 @@ mod tests {
         let mut c = with_program("f SST sqrt GSB 1 9 g GSB f SST 1 1 R/S 2 g GSB");
         c.press_keys("f sqrt").unwrap();
         while c.step(100) != RunState::Stopped {}
-        assert!(c.returns.len() > 0);
+        assert!(c.execution.returns.len() > 0);
         c.press_keys("1 STO TAN GTO TAN").unwrap();
-        assert_eq!(c.returns.len(), 0);
+        assert_eq!(c.execution.returns.len(), 0);
     }
 
     #[test]
@@ -1058,10 +1086,10 @@ mod tests {
         let mut c = with_program("f SST sqrt GSB 1 9 g GSB f SST 1 1 R/S 2 g GSB");
         c.press_keys("f sqrt").unwrap();
         while c.step(100) != RunState::Stopped {}
-        let pending = c.returns.clone();
+        let pending = c.execution.returns.clone();
         c.press_keys("GTO 5").unwrap();
         assert_eq!(c.display().text, " Error  4");
-        assert_eq!(c.returns, pending);
+        assert_eq!(c.execution.returns, pending);
     }
 
     #[test]
@@ -1069,10 +1097,10 @@ mod tests {
         let mut c = with_program("f SST sqrt 0 ENTER 1 f / 1 g GSB f SST 1 R/S 1/x");
         c.press_keys("f sqrt").unwrap();
         while c.step(100) != RunState::Stopped {}
-        assert!(c.solver.is_some());
+        assert!(c.execution.solver.is_some());
         c.press_keys("GTO 1").unwrap();
-        assert!(c.solver.is_none());
-        assert_eq!(c.returns, ReturnStack::default());
+        assert!(c.execution.solver.is_none());
+        assert_eq!(c.execution.returns, ReturnStack::default());
     }
 
     #[test]
@@ -1080,10 +1108,10 @@ mod tests {
         let mut c = with_program("f SST sqrt 0 ENTER 1 f * 1 g GSB f SST 1 R/S g GSB");
         c.press_keys("f sqrt").unwrap();
         while c.step(100) != RunState::Stopped {}
-        assert!(c.integrator.is_some());
+        assert!(c.execution.integrator.is_some());
         c.press_keys("GTO 1").unwrap();
-        assert!(c.integrator.is_none());
-        assert_eq!(c.returns, ReturnStack::default());
+        assert!(c.execution.integrator.is_none());
+        assert_eq!(c.execution.returns, ReturnStack::default());
     }
 
     #[test]
@@ -1095,21 +1123,24 @@ mod tests {
         while c.step(100) != RunState::Stopped {}
         // 1/0 at the first evaluation.
         assert_eq!(c.display().text, " Error  0");
-        assert!(c.solver.is_some());
-        assert_eq!(c.returns.entries(), &[Return::Line(6), Return::Solver]);
+        assert!(c.execution.solver.is_some());
+        assert_eq!(
+            c.execution.returns.entries(),
+            &[Return::Line(6), Return::Solver]
+        );
         c.press_keys("ENTER").unwrap();
         assert_eq!(c.memory_status().uncommitted_registers, free - 5);
         // A keyboard action that drops a halted SOLVE drops this one.
         c.press_keys("g GSB").unwrap();
-        assert!(c.solver.is_none());
-        assert_eq!(c.returns, ReturnStack::default());
+        assert!(c.execution.solver.is_none());
+        assert_eq!(c.execution.returns, ReturnStack::default());
         assert_eq!(c.memory_status().uncommitted_registers, free);
         // From the keyboard.
         c.press_keys("0 ENTER 1 f / 1").unwrap();
         while c.step(100) != RunState::Stopped {}
         assert_eq!(c.display().text, " Error  0");
-        assert!(c.solver.is_some());
-        assert_eq!(c.returns.entries(), &[Return::Solver]);
+        assert!(c.execution.solver.is_some());
+        assert_eq!(c.execution.returns.entries(), &[Return::Solver]);
     }
 
     /// Measured on an original HP-15C (2026-12-09), checks 28 and 28b: with `LBL 0, √x, 2,
@@ -1125,7 +1156,7 @@ mod tests {
         c.press_keys("BSP 1 R/S").unwrap();
         while c.step(100) != RunState::Stopped {}
         assert_eq!(c.display().text, "4.0000");
-        assert!(c.solver.is_none());
+        assert!(c.execution.solver.is_none());
     }
 
     /// The same for an ∫, as on an original HP-15C (check 63 in `docs/checks-round3.md`):
@@ -1138,12 +1169,12 @@ mod tests {
         while c.step(100) != RunState::Stopped {}
         assert_eq!(c.display().text, " Error  3");
         assert_eq!(c.current_line(), 2);
-        assert!(c.integrator.is_some());
-        assert_eq!(c.returns.entries(), &[Return::Integrator]);
+        assert!(c.execution.integrator.is_some());
+        assert_eq!(c.execution.returns.entries(), &[Return::Integrator]);
         c.press_keys("BSP 1 STO TAN 5 STO 1 R/S").unwrap();
         while c.step(100) != RunState::Stopped {}
         assert_eq!(c.display().text, "5.0000");
-        assert!(c.integrator.is_none());
+        assert!(c.execution.integrator.is_none());
     }
 
     #[test]
@@ -1151,18 +1182,25 @@ mod tests {
         let mut c = with_program("f SST sqrt 0 ENTER 1 f / 1 g GSB f SST 1 R/S 1/x");
         c.press_keys("f sqrt").unwrap();
         while c.step(100) != RunState::Stopped {}
-        let run = c.solver.as_ref().expect("the SOLVE is in progress");
+        let run = c
+            .execution
+            .solver
+            .as_ref()
+            .expect("the SOLVE is in progress");
         assert!(run.in_program);
         // The SOLVE's own return line (the line after it) under the marker.
-        assert_eq!(c.returns.entries(), &[Return::Line(6), Return::Solver]);
+        assert_eq!(
+            c.execution.returns.entries(),
+            &[Return::Line(6), Return::Solver]
+        );
         // Keyboard RTN drops both.
         c.press_keys("g GSB").unwrap();
-        assert!(c.solver.is_none());
-        assert!(c.returns.entries().is_empty());
+        assert!(c.execution.solver.is_none());
+        assert!(c.execution.returns.entries().is_empty());
         // From the keyboard there is only the marker.
         c.press_keys("0 ENTER 1 f / 1").unwrap();
         while c.step(100) != RunState::Stopped {}
-        assert_eq!(c.returns.entries(), &[Return::Solver]);
+        assert_eq!(c.execution.returns.entries(), &[Return::Solver]);
     }
 
     #[test]
@@ -1174,16 +1212,16 @@ mod tests {
         while c.step(100) != RunState::Stopped {}
         assert_eq!(c.display().text, " Error  1");
         // The program stops at the RTN (the automatic one after the last line).
-        assert!(c.solver.is_none());
-        assert_eq!(c.returns, ReturnStack::default());
+        assert!(c.execution.solver.is_none());
+        assert_eq!(c.execution.returns, ReturnStack::default());
         c.press_keys("ENTER").unwrap();
         assert_eq!(c.memory_status().uncommitted_registers, free);
         // From the keyboard too.
         c.press_keys("0 ENTER 1 f / 1").unwrap();
         while c.step(100) != RunState::Stopped {}
         assert_eq!(c.display().text, " Error  1");
-        assert!(c.solver.is_none());
-        assert_eq!(c.returns, ReturnStack::default());
+        assert!(c.execution.solver.is_none());
+        assert_eq!(c.execution.returns, ReturnStack::default());
     }
 
     #[test]
@@ -1192,16 +1230,16 @@ mod tests {
         let mut c = with_program("f SST 1 GSB 2 g GSB f SST 2 R/S g GSB f SST 3 R/S g GSB");
         c.press_keys("GSB 1").unwrap();
         while c.step(100) != RunState::Stopped {}
-        assert_eq!(c.returns.entries(), &[Return::Line(3)]);
+        assert_eq!(c.execution.returns.entries(), &[Return::Line(3)]);
         c.press_keys("0 ENTER 1 f / 3").unwrap();
         while c.step(100) != RunState::Stopped {}
         // Halted inside the function with only the solver's marker pending.
-        assert_eq!(c.returns.entries(), &[Return::Solver]);
+        assert_eq!(c.execution.returns.entries(), &[Return::Solver]);
         // A second keyboard SOLVE while that one is halted starts afresh (no Error 7).
         c.press_keys("0 ENTER 1 f / 3").unwrap();
         assert_eq!(c.run_state(), RunState::Running);
         while c.step(100) != RunState::Stopped {}
-        assert_eq!(c.returns.entries(), &[Return::Solver]);
+        assert_eq!(c.execution.returns.entries(), &[Return::Solver]);
     }
 
     #[cfg(feature = "serde")]
@@ -1254,24 +1292,31 @@ mod tests {
         let mut c = with_program("f SST sqrt 0 ENTER 1 f * 1 g GSB f SST 1 R/S g GSB");
         c.press_keys("f sqrt").unwrap();
         while c.step(100) != RunState::Stopped {}
-        let run = c.integrator.as_ref().expect("the integral is in progress");
+        let run = c
+            .execution
+            .integrator
+            .as_ref()
+            .expect("the integral is in progress");
         assert!(run.in_program);
-        assert_eq!(c.returns.entries(), &[Return::Line(6), Return::Integrator]);
-        assert!(c.solver.is_none());
+        assert_eq!(
+            c.execution.returns.entries(),
+            &[Return::Line(6), Return::Integrator]
+        );
+        assert!(c.execution.solver.is_none());
         assert_eq!(c.iteration_registers(), memory::INTEGRATE_REGISTERS);
         // Keyboard RTN drops both.
         c.press_keys("g GSB").unwrap();
-        assert!(c.integrator.is_none());
-        assert!(c.returns.entries().is_empty());
+        assert!(c.execution.integrator.is_none());
+        assert!(c.execution.returns.entries().is_empty());
         // From the keyboard there is only the marker.
         c.press_keys("0 ENTER 1 f * 1").unwrap();
         while c.step(100) != RunState::Stopped {}
-        assert_eq!(c.returns.entries(), &[Return::Integrator]);
+        assert_eq!(c.execution.returns.entries(), &[Return::Integrator]);
         // A second keyboard ∫ while that one is halted starts afresh (no Error 7).
         c.press_keys("0 ENTER 1 f * 1").unwrap();
         assert_eq!(c.run_state(), RunState::Running);
         while c.step(100) != RunState::Stopped {}
-        assert_eq!(c.returns.entries(), &[Return::Integrator]);
+        assert_eq!(c.execution.returns.entries(), &[Return::Integrator]);
     }
 
     /// The program of a SOLVE inside the function of a ∫, halted in the SOLVE's function:
@@ -1287,10 +1332,10 @@ mod tests {
     fn both_markers_are_on_the_return_stack_when_nested() {
         let c = solve_in_integral();
         assert_eq!(
-            c.returns.entries(),
+            c.execution.returns.entries(),
             &[Return::Integrator, Return::Line(3), Return::Solver]
         );
-        assert!(c.solver.is_some() && c.integrator.is_some());
+        assert!(c.execution.solver.is_some() && c.execution.integrator.is_some());
         // Both together hold 23 registers, not 28.
         assert_eq!(c.iteration_registers(), 23);
         // The reverse nesting: a ∫ in the function of a SOLVE.
@@ -1298,7 +1343,7 @@ mod tests {
         c.press_keys("1 ENTER 2 f / 1").unwrap();
         while c.step(100) != RunState::Stopped {}
         assert_eq!(
-            c.returns.entries(),
+            c.execution.returns.entries(),
             &[Return::Solver, Return::Line(5), Return::Integrator]
         );
         assert_eq!(c.iteration_registers(), 23);
@@ -1317,13 +1362,17 @@ mod tests {
                 // ∫ in ∫ and SOLVE in SOLVE are Error 7, the others Error 0; either way
                 // the SOLVE or ∫ stay and their markers with them.
                 assert!(c.display().text.starts_with(" Error"), "{keys}, {start}");
-                assert!(c.solver.is_some() || c.integrator.is_some());
-                assert!(!c.returns.entries().is_empty(), "{keys}, {start}");
+                assert!(c.execution.solver.is_some() || c.execution.integrator.is_some());
+                assert!(!c.execution.returns.entries().is_empty(), "{keys}, {start}");
                 assert!(c.iteration_registers() >= 5);
                 // A keyboard RTN drops them all.
                 c.press_keys("ENTER g GSB").unwrap();
-                assert!(c.solver.is_none() && c.integrator.is_none());
-                assert_eq!(c.returns, ReturnStack::default(), "{keys}, {start}");
+                assert!(c.execution.solver.is_none() && c.execution.integrator.is_none());
+                assert_eq!(
+                    c.execution.returns,
+                    ReturnStack::default(),
+                    "{keys}, {start}"
+                );
                 assert_eq!(c.iteration_registers(), 0);
             }
         }
@@ -1336,8 +1385,8 @@ mod tests {
             .unwrap();
         while c.step(100) != RunState::Stopped {}
         assert_eq!(c.display().text, " Error  1");
-        assert!(c.integrator.is_none());
-        assert_eq!(c.returns, ReturnStack::default());
+        assert!(c.execution.integrator.is_none());
+        assert_eq!(c.execution.returns, ReturnStack::default());
     }
 
     #[cfg(feature = "serde")]
@@ -1398,7 +1447,7 @@ mod tests {
         let c = solve_in_integral();
         let json = serde_json::to_string(&c).unwrap();
         let back: Calculator = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.returns, c.returns);
+        assert_eq!(back.execution.returns, c.execution.returns);
         // The restored calculator carries on in step with the original: each R/S runs the
         // SOLVE to its next halt, until the ∫ is over.
         let (mut a, mut b) = (c, back);
@@ -1409,12 +1458,12 @@ mod tests {
             }
             assert_eq!(a.display().text, b.display().text);
             assert_eq!(a.current_line(), b.current_line());
-            assert_eq!(a.returns, b.returns);
-            if a.integrator.is_none() {
+            assert_eq!(a.execution.returns, b.execution.returns);
+            if a.execution.integrator.is_none() {
                 break;
             }
         }
-        assert!(a.integrator.is_none() && b.integrator.is_none());
+        assert!(a.execution.integrator.is_none() && b.execution.integrator.is_none());
         // Dropping either marker is rejected.
         let json = serde_json::to_string(&solve_in_integral()).unwrap();
         for new in [
@@ -1436,22 +1485,22 @@ mod tests {
 
     #[cfg(feature = "serde")]
     #[test]
-    fn deserialize_rejects_a_digit_count_that_disagrees_with_the_format() {
+    fn the_format_saves_one_signed_count_and_rejects_one_out_of_range() {
         let mut c = Calculator::new();
         c.press_keys("3 CHS STO TAN f 7 TAN").unwrap();
         assert_eq!(c.notation(), crate::Notation::fix(Digit::D0));
         let json = serde_json::to_string(&c).unwrap();
-        assert!(json.contains("\"digits\":-3"), "{json}");
+        assert!(
+            json.contains("\"display_format\":{\"kind\":\"Fix\",\"count\":-3}"),
+            "{json}"
+        );
         assert!(serde_json::from_str::<Calculator>(&json).is_ok());
-        // Below 0 only with FIX 0, and outside -6 to 9 never.
-        for (new, ok) in [
-            ("-6", true),
-            ("0", true),
-            ("-7", false),
-            ("1", false),
-            ("10", false),
-        ] {
-            let tampered = json.replace("\"digits\":-3", &format!("\"digits\":{new}"));
+        // A count from -6 to 9 loads, and anything else does not.
+        for (new, ok) in [("-6", true), ("0", true), ("1", true), ("9", true)]
+            .into_iter()
+            .chain([("-7", false), ("10", false)])
+        {
+            let tampered = json.replace("\"count\":-3", &format!("\"count\":{new}"));
             assert_eq!(
                 serde_json::from_str::<Calculator>(&tampered).is_ok(),
                 ok,
@@ -1460,7 +1509,7 @@ mod tests {
         }
         // FIX 4 is the default and pairs with 4.
         let json = serde_json::to_string(&Calculator::new()).unwrap();
-        assert!(json.contains("\"digits\":4"), "{json}");
+        assert!(json.contains("\"count\":4"), "{json}");
     }
 
     #[cfg(feature = "serde")]

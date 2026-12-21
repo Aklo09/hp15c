@@ -1,6 +1,6 @@
 //! Instruction execution: `Calculator::apply` and the helpers that run one instruction.
 
-use crate::display::DigitCount;
+use crate::display::DisplayFormat;
 use crate::entry::Entry;
 use crate::flags;
 use crate::keyboard::Overlay;
@@ -13,7 +13,7 @@ use crate::memory::{PoolUsage, Slot};
 use crate::storage::Place;
 use crate::{
     Arith, ArithOp, Calculator, Digit, DimArg, DyadicFn, Error, FormatArg, LiftEffect, MatrixFn,
-    MatrixName, MonadicFn, Notation, Op, Real, Test, Value,
+    MatrixName, MonadicFn, Op, Real, Test, Value,
 };
 
 impl Calculator {
@@ -100,13 +100,6 @@ impl Calculator {
             ..self.pool()
         }
         .check()
-    }
-
-    /// Selects FIX, SCI or ENG with the digit count `notation` holds, which ∫ then uses
-    /// as its digit count too.
-    fn set_notation(&mut self, notation: Notation) {
-        self.digits = DigitCount::new(i8::from(notation.digits));
-        self.notation = notation;
     }
 
     /// Sets or clears flag `n`. Flag 8 also turns complex mode on or off; see
@@ -398,7 +391,8 @@ impl Calculator {
                 {
                     self.complex_unary(result?);
                 } else {
-                    let result = math::monadic(f, real_x, self.angle, self.notation)?;
+                    let result =
+                        math::monadic(f, real_x, self.angle, self.display_format.notation())?;
                     let value = self.checked(result);
                     self.stack.unary_result(value);
                 }
@@ -493,7 +487,7 @@ impl Calculator {
                 self.put_flag(n, false)?;
             }
             Op::Format(kind, FormatArg::Number(digits)) => {
-                self.set_notation(Notation { kind, digits });
+                self.display_format = DisplayFormat::new(kind, digits);
             }
             Op::Format(kind, FormatArg::Indirect) => {
                 let i = Real::try_from(self.memory.index_value())?.trunc();
@@ -507,9 +501,7 @@ impl Calculator {
                         .and_then(|n| i8::try_from(n.min(9)).ok())
                         .unwrap_or(MAX_DIGITS)
                 };
-                self.digits = DigitCount::new(signed);
-                let digits = Digit::saturating(u8::try_from(signed).unwrap_or(0));
-                self.notation = Notation { kind, digits };
+                self.display_format = DisplayFormat::indirect(kind, signed);
             }
             Op::SetAngle(mode) => self.angle = mode,
             _ => {}

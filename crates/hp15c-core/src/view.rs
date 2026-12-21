@@ -72,7 +72,7 @@ impl Calculator {
         match value {
             Value::Number(x) => self
                 .radix_mark
-                .apply(display::format_real(x, self.notation)),
+                .apply(display::format_real(x, self.display_format.notation())),
             Value::Matrix(name) => {
                 let m = self.matrices.get(name);
                 display::descriptor_text(name, m.rows(), m.cols(), m.is_lu())
@@ -491,7 +491,7 @@ impl Calculator {
 
     /// Returns the display format, which is FIX, SCI or ENG with its number of digits.
     pub fn notation(&self) -> Notation {
-        self.notation
+        self.display_format.notation()
     }
 
     /// Returns the character used as radix mark, a point or a comma.
