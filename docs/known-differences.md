@@ -39,7 +39,4 @@ This lists where the emulator is known to differ from the calculator, or where n
 
 ## Not checked
 
-[decisions.md](decisions.md) marks single rules as *unverified*. Two larger questions are also open:
-
-- **The annuity program** (Advanced Functions Handbook, pp. 26–28) with i = 0. The Handbook says Error 0, or Error 4 for PMT. By its own listing the program first jumps to a missing label, so the emulator gives Error 4 for every variable.
-- **Two constants of SOLVE's search** rest on little data: the limit at which a secant counts as flat, and the treatment of a ratio between −0.001 and 0. `math/solve.rs` describes both.
+[decisions.md](decisions.md) marks as *unverified* the single rules that no source confirms.

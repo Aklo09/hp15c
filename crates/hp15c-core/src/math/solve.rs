@@ -29,9 +29,8 @@
 //!   smaller |f| (B on a tie) towards the other, o. With q = f(m) × 1.000000001 /
 //!   (f(m) − f(o)) rounded to 10 digits, x = m + (o − m) q, then × (1 + 1E−9 w) with w = 1
 //!   if the step moves away from zero (also across it) and w = −0.1 otherwise. When
-//!   |1 − f(o)/f(m)| ≤ 0.01 the secant is almost flat and q = −100 (a *flat jump*;
-//!   *unverified*: the limit 0.01 lies between the measured 0.0086, flat, and 0.0101, not
-//!   flat). A result equal to m (no progress) is replaced by the reflection of o about m,
+//!   |1 − f(o)/f(m)| ≤ 0.01 the secant is almost flat and q = −100 (a *flat jump*).
+//!   A result equal to m (no progress) is replaced by the reflection of o about m,
 //!   m − (o − m).
 //! - *Parabola step*, when the guard exists and B has the smallest |f|: the vertex of the
 //!   parabola through A, B and C, or the midpoint of A and B if the parabola is degenerate
@@ -52,9 +51,8 @@
 //! - P = C: f′ = r′ f(A), with r = 1 + q u, q = (C − A)/(A − B), u = 1 − f(B)/f(A) and q u
 //!   and r rounded to 10 digits (r is the line through A and B, at C, divided by f(A)).
 //!   For r ≥ 0 the line misses C and r′ = −(r + 0.001)/(1 + r). For −0.001 < r < 0 r is
-//!   first replaced by −r (*unverified*: one logged call shows it, and no logged r lies
-//!   between −0.001 and −0.0039 otherwise). For r < −1000 r′ = −1000, which makes the least
-//!   step w/1001. Otherwise r′ = r.
+//!   first replaced by −r (r = −0.001 itself is not). For r < −1000 r′ = −1000, which
+//!   makes the least step w/1001. Otherwise r′ = r.
 //! - A result equal to A moves one unit of the last digit towards P; if that is P there is
 //!   no new x. A result equal to P when P is B moves one unit towards A (if that is A there
 //!   is no new x) and is a *swap*. A result equal to C (when P is C) is evaluated again.
@@ -637,8 +635,7 @@ const TOWARDS_ZERO: Wide = Wide::literal(-1, -1);
 /// The quotient of a flat jump, −100.
 const FLAT_JUMP: Wide = Wide::literal(-100, 0);
 
-/// |1 − f(o)/f(m)| at or below which a secant step is a flat jump (*unverified* near the
-/// limit, see the module docs), 0.01.
+/// |1 − f(o)/f(m)| at or below which a secant step is a flat jump, 0.01.
 const FLAT: Wide = Wide::literal(1, -2);
 
 /// Sets the step a pulled-back secant takes when the line misses the guard, 0.001.
@@ -901,6 +898,42 @@ mod tests {
     }
 
     #[test]
+    fn a_secant_is_flat_up_to_a_change_of_exactly_1_percent() {
+        // The firmware's third call, from f(1001) = f and f(1000) = 1.
+        let cases = [
+            ("1.009999999", "899.9999999"),
+            ("1.01", "899.9999999"),
+            ("1.010000001", "900.0000098"),
+            ("1.0101", "900.9900988"),
+        ];
+        for (f, next) in cases {
+            assert_eq!(secant(pt("1000", "1"), pt("1001", f)), r(next), "f = {f}");
+        }
+    }
+
+    #[test]
+    fn a_ratio_closer_to_zero_than_0_001_counts_as_positive() {
+        // The firmware's fourth call, when the first three (1000, 2000 and 1500) return f, -f
+        // and -1. The third x is the midpoint, so the ratio r is 2 - f.
+        let cases = [
+            ("2.001", "1000.499501"),
+            ("2.000999999", "1000.997009"),
+            ("2.0005", "1000.748504"),
+            ("1.999", "1000.99701"),
+        ];
+        for (f, next) in cases {
+            let mut solver = Solver::new(r("1000"), r("2000"));
+            solver.feed(r(f));
+            assert_eq!(
+                solver.feed(r(&format!("-{f}"))),
+                Step::Evaluate(r("1500")),
+                "f = {f}"
+            );
+            assert_eq!(solver.feed(r("-1")), Step::Evaluate(r(next)), "f = {f}");
+        }
+    }
+
+    #[test]
     fn a_secant_step_starts_from_the_point_with_the_smaller_f() {
         // The sunrise polynomial of check 74 from 1000 and 1100 (call 3).
         let (a, b) = (pt("1100", "37674.8199"), pt("1000", "24190.8194"));
@@ -1060,7 +1093,7 @@ mod tests {
                 "9.409586486",
                 "0.9353179691",
             ),
-            // -0.001 < r < 0 (unverified): treated like r > 0 (e^x - 2 from -3, single estimate).
+            // -0.001 < r < 0: treated like r > 0 (e^x - 2 from -3, single estimate).
             (
                 "-1.989109164",
                 "-1.863182747",

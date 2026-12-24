@@ -665,8 +665,8 @@ fn annuities_and_compound_amounts_pp28_34() {
 /// p. 27 says a specified rate of 0 gives Error 0 (Error 4 for PMT). The listing gives
 /// Error 4 in every case: line 095 `x = 0` and line 096 `GTO 0` send i = 0 (where
 /// 1 - (1 + i/100)^-n is exactly 0) to the missing label 0 before the division by i at
-/// line 099, so Error 0 cannot arise. The test expects Error 4, following the listing and
-/// not the prose of p. 27.
+/// line 099, so Error 0 cannot arise. The original firmware, run in a simulator, also gives
+/// Error 4 at line 096 for n, PV, PMT and FV, so the prose of p. 27 is wrong.
 #[test]
 fn annuity_error_exits_pp26_27() {
     let mut c = annuity();
