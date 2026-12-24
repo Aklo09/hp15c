@@ -1,7 +1,7 @@
-//! Readings from an original HP-15C (2026-12-13, round 4, `docs/checks-round4.md`): digit
-//! entry with leading zeros and CHS on zero (checks 69, 82, 88, 89), SST through a SOLVE
-//! and on digit lines (checks 72, 83, 99) and writes to a matrix in LU form (checks 76,
-//! 90 to 98). Check 99 shows that SST goes on with a number a program line started.
+//! Readings from an original HP-15C (`docs/hardware-checks.md`): digit entry with leading
+//! zeros and CHS on zero (hardware checks 69, 82, 88, 89), SST through a SOLVE and on
+//! digit lines (checks 72, 83, 99) and writes to a matrix in LU form (checks 76, 90 to
+//! 98). Check 99 shows that SST goes on with a number a program line started.
 
 mod common;
 
@@ -286,9 +286,9 @@ fn storing_b11_back_loses_the_row_exchange_in_a_2x2() {
     }
 }
 
-/// Check 95: in the 3 x 3 form, B(1, 1) stored back gives 3; check 97: B(3, 3) stored back
-/// keeps the form and also gives 3 (the rule is the original HP-15C firmware's, run in a
-/// microcode simulator, 2026-12-13).
+/// Hardware check 95: in the 3 x 3 form, B(1, 1) stored back gives 3; check 97: B(3, 3)
+/// stored back keeps the form and also gives 3 (the rule is the original HP-15C
+/// firmware's, run in a microcode simulator).
 #[test]
 fn storing_a_diagonal_element_back_changes_the_determinant_in_a_3x3() {
     let mut c = lu_3x3();
@@ -416,8 +416,8 @@ fn a_1x1_matrix_is_never_an_lu_form() {
 }
 
 /// A 0 stored on a diagonal element other than (2, 2) keeps the LU form and leaves a zero
-/// pivot, so 1/x on it gives Error 0 and MATRIX 9 gives 0.0000 (rule of the original HP-15C
-/// firmware, run in a microcode simulator, 2026-12-13). The result matrix is C, as the
+/// pivot, so 1/x on it gives Error 0 and MATRIX 9 gives 0.0000 (rule of the original
+/// HP-15C firmware, run in a microcode simulator). The result matrix is C, as the
 /// firmware leaves B partly changed after the error when it is B itself.
 #[test]
 fn a_zero_pivot_written_into_an_lu_form_is_error_0() {
@@ -472,9 +472,9 @@ fn division_uses_the_record_a_write_left() {
     }
 }
 
-/// A zero pivot written into the LU form of check 92 (rule of the firmware simulator,
-/// 2026-12-13): A ÷ B gives Error 0 with B(1, 1) = 0, and MATRIX 9 gives -18.0000 with
-/// 3 stored into B(3, 3).
+/// A zero pivot written into the LU form of hardware check 92 (rule of the firmware
+/// simulator): A ÷ B gives Error 0 with B(1, 1) = 0, and MATRIX 9 gives -18.0000 with 3
+/// stored into B(3, 3).
 #[test]
 fn division_by_an_lu_form_with_a_zero_pivot_is_error_0() {
     let mut c = lu_3x3();
@@ -486,8 +486,8 @@ fn division_by_an_lu_form_with_a_zero_pivot_is_error_0() {
 }
 
 /// An error shows a blank first digit cell, `Error`, a blank and the number right-aligned
-/// in two cells: ` Error  3`, ` Error 10`. Measured on the HP-15C ROM in a simulator
-/// (2026-12-14); the hand-written readings of `Error 3` in the checks missed the blanks.
+/// in two cells: ` Error  3`, ` Error 10`. Measured on the HP-15C ROM in a simulator; the
+/// hand-written readings of `Error 3` in the checks missed the blanks.
 #[test]
 fn an_error_has_a_blank_first_cell_and_a_two_cell_number() {
     let mut c = Calculator::new();

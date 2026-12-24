@@ -272,16 +272,16 @@ impl From<MatrixName> for Value {
     }
 }
 
-// A 1 × 1 result is never an LU form (check 96 in `docs/checks-round4.md`).
+// A 1 × 1 result is never an LU form (hardware check 96).
 //
 // The real calculator hides pivot entry `j` in the sign nibble of diagonal element
 // (`j` + 1, `j` + 1); here it is a separate list, empty while the flag is clear, set and
 // cleared together with the flag and copied with the matrix.
 //
-// The rule for writes follows the original HP-15C firmware, run in a microcode simulator
-// (2026-12-13), which reproduces the readings of the real calculator in checks 91 and 93
-// to 98 of `docs/checks-round4.md`. Checks 76, 90 and 92 measured on the real calculator
-// which writes keep the flag, and check 60 in `docs/checks-round3.md` wrote to (2, 2).
+// The rule for writes follows the original HP-15C firmware, run in a microcode simulator,
+// which reproduces the readings of the real calculator in hardware checks 91 and 93 to
+// 98. Checks 76, 90 and 92 measured on the real calculator which writes keep the flag,
+// and check 60 wrote to (2, 2).
 /// One matrix of the calculator: its dimensions, its elements and whether it is in LU
 /// form.
 ///
@@ -507,11 +507,10 @@ impl Matrix {
     /// - A write to any other element changes only the value.
     ///
     /// This holds for every kind of write, with the value already there or another one.
-    /// The rule is that of the original HP-15C firmware, run in a microcode simulator
-    /// (2026-12-13), which reproduces the real calculator's readings in checks 91 and 93
-    /// to 98 of `docs/checks-round4.md`. Checks 76, 90 and 92 measured on the real
-    /// calculator which writes keep the flag; check 60 in `docs/checks-round3.md` wrote to
-    /// (2, 2).
+    /// The rule is that of the original HP-15C firmware, run in a microcode simulator,
+    /// which reproduces the real calculator's readings in hardware checks 91 and 93 to
+    /// 98. Checks 76, 90 and 92 measured on the real calculator which writes keep the
+    /// flag; check 60 wrote to (2, 2).
     fn set(&mut self, row: usize, column: usize, value: Real) -> bool {
         if row == 0 || column == 0 || row > self.rows || column > self.cols {
             return false;
@@ -660,8 +659,8 @@ impl Matrices {
 
     /// Gives `name` the size `rows` × `cols` and the `elements` (row by row), as the
     /// result of a matrix operation. A non-empty `lu` pivot record makes it an LU form
-    /// with that record, except for a 1 × 1 matrix, which is never one and drops it (check
-    /// 96 in `docs/checks-round4.md`); `None` or an empty record gives a plain matrix.
+    /// with that record, except for a 1 × 1 matrix, which is never one and drops it
+    /// (hardware check 96); `None` or an empty record gives a plain matrix.
     ///
     /// The caller has checked that `elements` has `rows * cols` entries, that the pool
     /// has room, and that `lu` is `None` or a valid record for a square matrix.
@@ -825,7 +824,7 @@ mod tests {
         assert!(a.is_lu());
         assert_eq!(a.pivots(), [1, 1]);
         // Storing in (2, 2) loses both, even if the value is the one already there
-        // (check 60 in docs/checks-round3.md; checks 76 and 90 in docs/checks-round4.md).
+        // (hardware checks 60 and 91).
         for value in [n(9), n(4)] {
             let mut stored = m.clone();
             assert!(stored.set_element(MatrixName::A, 2, 2, value));
@@ -869,8 +868,8 @@ mod tests {
 
     #[test]
     fn a_write_to_the_diagonal_of_a_3x3_sets_that_entry_to_0() {
-        // Checks 92 and 94 to 98 in docs/checks-round4.md: (2, 2) clears the form, every
-        // other element keeps it, and a diagonal write sets its pivot entry to 0.
+        // Hardware checks 92 and 94 to 98: (2, 2) clears the form, every other element
+        // keeps it, and a diagonal write sets its pivot entry to 0.
         let mut m = Matrices::default();
         let nine: Vec<_> = (1..=9).map(n).collect();
         m.replace(MatrixName::A, 3, 3, nine, Some(vec![2, 2, 2]));
@@ -894,7 +893,7 @@ mod tests {
 
     #[test]
     fn a_1x1_matrix_is_never_in_lu_form() {
-        // Check 96 in docs/checks-round4.md.
+        // Hardware check 96.
         let mut m = Matrices::default();
         m.replace(MatrixName::A, 1, 1, vec![n(5)], Some(vec![0]));
         assert!(!m.get(MatrixName::A).is_lu());

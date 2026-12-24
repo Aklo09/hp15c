@@ -414,12 +414,11 @@ impl Calculator {
     /// run with `SST`.
     ///
     /// - A digit-entry line (digit, `.`, EEX, CHS) leaves the number it keys in open, so
-    ///   the display shows it as typed (measured on an original HP-15C, 2026-12-13, check
-    ///   72 in `docs/checks-round4.md`).
+    ///   the display shows it as typed (hardware check 72).
     /// - If `continue_entry` and the line is another digit-entry line, the number is not
-    ///   ended first and the line continues it, as in a running program (measured on an
-    ///   original HP-15C, 2026-12-13, check 99 in `docs/checks-round4.md`). A number keyed in
-    ///   the keyboard is ended first (Owner's Handbook, appendix B).
+    ///   ended first and the line continues it, as in a running program (hardware check
+    ///   99). A number keyed in at the keyboard is ended first (Owner's Handbook,
+    ///   appendix B).
     /// - A SOLVE or ∫ line starts the search and also runs the function's LBL line, so it
     ///   stops at the line after the label (check 72). The ∫ case is *unverified*.
     fn single_step(&mut self, continue_entry: bool) -> Result<(), Error> {
@@ -472,7 +471,7 @@ impl Calculator {
     /// program with the position on the failing line.
     ///
     /// A SOLVE or ∫ in progress and its return markers stay, so R/S runs the failing line
-    /// again and the iteration goes on (measured on an original HP-15C, 2026-12-09).
+    /// again and the iteration goes on (hardware checks 28b and 63).
     fn run_line(&mut self) {
         let line = self.program.current().max(1);
         let Some(op) = self.program.line(line) else {
@@ -1051,9 +1050,9 @@ mod tests {
         with_program("f SST sqrt 0 ENTER 1 f / 1 STO 1 g GSB f SST 1 1/x")
     }
 
-    /// Measured on an original HP-15C (2026-12-09): `LBL A, GSB 1, 9, RTN, LBL 1, 1, R/S,
-    /// 2, RTN`. After `f A` stops at 1, `GTO 1` from the keyboard drops the pending return,
-    /// so the final RTN does not go back to the 9.
+    /// Hardware check 23: `LBL A, GSB 1, 9, RTN, LBL 1, 1, R/S, 2, RTN`. After `f A`
+    /// stops at 1, `GTO 1` from the keyboard drops the pending return, so the final RTN
+    /// does not go back to the 9.
     #[test]
     fn keyboard_gto_clears_the_pending_returns() {
         let mut c = with_program("f SST sqrt GSB 1 9 g GSB f SST 1 1 R/S 2 g GSB");
@@ -1143,9 +1142,8 @@ mod tests {
         assert_eq!(c.execution.returns.entries(), &[Return::Solver]);
     }
 
-    /// Measured on an original HP-15C (2026-12-09), checks 28 and 28b: with `LBL 0, √x, 2,
-    /// −, RTN`, `1 CHS ENTER 9 f SOLVE 0` stops with Error 0 on the √x, and after `←`, `1`
-    /// R/S the SOLVE goes on to the root 4.
+    /// Hardware check 28b: with `LBL 0, √x, 2, −, RTN`, `1 CHS ENTER 9 f SOLVE 0` stops
+    /// with Error 0 on the √x, and after `←`, `1` R/S the SOLVE goes on to the root 4.
     #[test]
     fn r_s_after_an_error_in_the_function_goes_on_with_the_solve() {
         let mut c = with_program("f SST 0 sqrt 2 - g GSB");
@@ -1159,9 +1157,9 @@ mod tests {
         assert!(c.execution.solver.is_none());
     }
 
-    /// The same for an ∫, as on an original HP-15C (check 63 in `docs/checks-round3.md`):
-    /// `RCL (i)` with 70 in I is Error 3, and after I and R1 are set, R/S runs that line
-    /// again and the integral goes on.
+    /// The same for an ∫ (hardware check 63 is another case of it): `RCL (i)` with 70 in
+    /// I is Error 3, and after I and R1 are set, R/S runs that line again and the
+    /// integral goes on.
     #[test]
     fn r_s_after_an_error_in_the_integrand_goes_on_with_the_integral() {
         let mut c = with_program("f SST 0 RCL COS g GSB");

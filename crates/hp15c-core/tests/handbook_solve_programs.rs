@@ -103,9 +103,9 @@ fn sunrise_polynomial_pp14_16() {
 
 /// Pages 15-16: from the larger positive estimates 1000 and 1100 the search ends with
 /// Error 8, in the positive local minimum near 278.44 where f = 7.8948: X = 278.4497, Y =
-/// 276.7942 (as on an original HP-15C, check 74 in `docs/checks-round4.md`). Searching
-/// again from the stack as it was left (BSP clears the error) ends in Error 8 again with
-/// X = 278.4398 and the previous X = 278.4497 as Y, which the Handbook shows.
+/// 276.7942 (hardware check 74). Searching again from the stack as it was left (BSP
+/// clears the error) ends in Error 8 again with X = 278.4398 and the previous X =
+/// 278.4497 as Y, which the Handbook shows.
 #[test]
 fn sunrise_no_further_positive_root_pp15_16() {
     let mut c = sunrise();

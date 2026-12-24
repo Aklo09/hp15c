@@ -193,9 +193,9 @@ mod reload {
     }
 
     /// A ∫ in progress holds 13-digit decimal sums. They are saved as text such as
-    /// `-123E-5`, so they reload exactly: ∫ of cos(sin x) over 0 to π in SCI 9, saved to a
-    /// JSON string and loaded again every 3 program lines. The result is the HP-15C
-    /// ROM's (found in a simulator, 2026-12-14).
+    /// `-123E-5`, so they reload exactly: ∫ of cos(sin x) over 0 to π in SCI 9, saved to
+    /// a JSON string and loaded again every 3 program lines. The result is the HP-15C
+    /// ROM's (found in a simulator).
     #[test]
     fn a_saved_integral_reloads_exactly_with_the_default_json_parser() {
         let mut calc = Calculator::new();
@@ -212,12 +212,12 @@ mod reload {
         assert_eq!(calc.y().to_string(), "6.570796328E-10");
     }
 
-    /// Reaching SOLVE and ∫ after the issue was filed adds state to the calculator: the
-    /// solver or integrator in progress, with its markers on the return stack. This
-    /// starts SOLVE, ∫, a ∫ inside a SOLVE and a SOLVE inside a ∫ from random limits,
-    /// single-steps them (sometimes halting with a key and resuming with R/S or SST),
-    /// and saves and loads after every action. It requires that states with a solver, an
-    /// integrator and both in progress were reached.
+    /// A SOLVE or ∫ in progress adds state to the calculator: the solver or integrator in
+    /// progress, with its markers on the return stack. This starts SOLVE, ∫, a ∫ inside a
+    /// SOLVE and a SOLVE inside a ∫ from random limits, single-steps them (sometimes
+    /// halting with a key and resuming with R/S or SST), and saves and loads after every
+    /// action. It requires that states with a solver, an integrator and both in progress
+    /// were reached.
     #[test]
     fn states_in_the_middle_of_solve_and_integrate_reload() {
         let bodies: [&[&str]; 3] = [&["g sqrt", "RCL 5", "-"], &["SIN"], &["1/x"]];

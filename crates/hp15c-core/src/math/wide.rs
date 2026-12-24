@@ -2,10 +2,9 @@
 //! ([`linalg`](super::linalg)), ∫ ([`integrate`](super::integrate)) and SOLVE
 //! ([`solve`](super::solve)).
 //!
-//! A [`Wide`] is `mantissa × 10^exp10`. The calculator computes with 13 digits, cut toward
-//! zero, and stores 10 digits, rounded half away from zero (called "half up" for ∫). The
-//! methods here are those steps, found by running the HP-15C ROM in a simulator
-//! (2026-12-14):
+//! A [`Wide`] is `mantissa × 10^exp10`. The calculator computes with 13 digits, cut
+//! toward zero, and stores 10 digits, rounded half away from zero (called "half up" for
+//! ∫). The methods here are those steps, found by running the HP-15C ROM in a simulator:
 //!
 //! - [`Wide::mul13`]: the exact product, truncated to 13 digits.
 //! - [`Wide::add13`] and [`Wide::sub13`]: the exact sum or difference, truncated to 13

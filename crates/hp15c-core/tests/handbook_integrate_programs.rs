@@ -14,11 +14,9 @@
 //!   tests compare the integrals the Handbook says are equal, or with a closed form.
 //! - The application, P(x), Q(x), erf(x) and erfc(x) (pp. 51-55).
 //!
-//! The uncertainty that ∫ leaves in Y follows the display format, and the emulator's
-//! method is fitted to measurements of a real HP-15C (see "∫" in `docs/decisions.md`)
-//! with the 13-digit sums of the calculator replaced by `f64`. The tests check an
-//! uncertainty against the digits the Handbook prints where the fit is exact and
-//! otherwise against its size.
+//! The uncertainty that ∫ leaves in Y follows the display format, and the method follows
+//! the calculator's (see `math/integrate.rs`). The tests check some uncertainties against
+//! the digits the Handbook prints and the others against their size.
 
 mod common;
 

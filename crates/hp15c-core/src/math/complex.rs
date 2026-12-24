@@ -799,7 +799,7 @@ pub fn power(y: Complex, x: Complex) -> ComplexResult {
         return Ok(r.map(Complex::real));
     }
     if y.is_zero() {
-        // The value 0 for Re(x) > 0 is *unverified*.
+        // Hardware check 49: 0² is 0.
         return if x.re > Real::ZERO {
             Ok(Arith::exact(Complex::ZERO))
         } else {

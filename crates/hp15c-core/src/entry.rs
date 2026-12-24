@@ -84,8 +84,7 @@ impl Entry {
     ///
     /// Leading zeros are kept and count towards the 10 digits, so `0 5` reads `05` and
     /// `0 0 0 0 1 2 3 4 5 6 7` shows `0,000,123,456`; digits past the tenth are ignored.
-    /// Measured on an original HP-15C (2026-12-13, checks 69, 82, 88 and 89 in
-    /// `docs/checks-round4.md`).
+    /// Hardware checks 69, 82, 88 and 89.
     pub fn digit(&mut self, d: Digit) {
         if let Some(exp) = &mut self.exponent {
             exp.value = (exp.value % 10) * 10 + d.get();
@@ -110,17 +109,15 @@ impl Entry {
     /// Types EEX, which starts the exponent.
     ///
     /// With no digits typed, or a zero mantissa, the mantissa becomes 1 (a typed decimal
-    /// point is dropped). Ignored if the exponent has been started already,
-    /// if more than seven digits precede the decimal point (leading zeros count, which is
+    /// point is dropped). Ignored if the exponent has been started already, if more than
+    /// seven digits precede the decimal point (leading zeros count, which is
     /// *unverified*), or if the mantissa is nonzero and smaller than 0.000001 (Owner's
-    /// Handbook, section 1, "Keying in exponents"; confirmed on an original HP-15C,
-    /// 2026-12-09). Entry then goes on as if EEX had not been pressed.
+    /// Handbook, section 1, "Keying in exponents"; hardware check 8). Entry then goes on
+    /// as if EEX had not been pressed.
     ///
     /// `0` EEX shows `1       00` and `0.0` EEX does too, then `5` shows `1       05`
-    /// (measured on an original HP-15C, 2026-12-12, checks 36 and 67 in
-    /// `docs/checks-round3.md`); `0 0 EEX` and `. EEX` show it too (checks 82 and 88 in
-    /// `docs/checks-round4.md`). A zero mantissa never has a minus sign, see
-    /// [`Entry::change_sign`].
+    /// (hardware checks 36 and 67); `0 0 EEX` and `. EEX` show it too (checks 82 and 88).
+    /// A zero mantissa never has a minus sign, see [`Entry::change_sign`].
     pub fn eex(&mut self) {
         if self.exponent.is_some() {
             return;
@@ -145,8 +142,7 @@ impl Entry {
     /// Negates the exponent if EEX was typed, otherwise the mantissa (CHS).
     ///
     /// A mantissa of zero is not negated and no sign comes back later: `0 CHS 5` shows
-    /// `05`, and `0 CHS EEX 5` shows a positive `1       05` (measured on an original
-    /// HP-15C, 2026-12-13, checks 69 and 89 in `docs/checks-round4.md`).
+    /// `05`, and `0 CHS EEX 5` shows a positive `1       05` (hardware checks 69 and 89).
     pub fn change_sign(&mut self) {
         if let Some(exp) = &mut self.exponent {
             exp.negative = !exp.negative;
@@ -225,17 +221,15 @@ impl Entry {
     /// [`crate::display::with_exponent`]). Examples: `12,345`, `12.`, `0,005`,
     /// `1.23     05`, `-1.23    -05`, `12      00`. Leading zeros are shown. The point
     /// shares a digit's cell and the minus sign of the mantissa takes none, so neither
-    /// moves the exponent. No point without `.`, also after EEX, and the comma grouping
-    /// during entry were measured on an original HP-15C (2026-12-12, checks 37, 38 and 67
-    /// in `docs/checks-round3.md`).
+    /// moves the exponent. The point shows only if `.` was pressed, also after EEX, and
+    /// commas group thousands during entry (hardware checks 37, 38 and 67).
     ///
     /// Once EEX has been pressed the display has room for seven mantissa digits beside
     /// the exponent, so the digits after the seventh are left out, cut and not rounded:
     /// `1.234567891` then EEX, CHS, 2 shows `1.234567-02`. [`Entry::value`] keeps every
-    /// digit. Measured on an original HP-15C (issue 16 and 2026-12-09). The same
-    /// reading holds with two to seven digits before the decimal point (`123.4567891`
-    /// EEX shows `123.4567 00`) and with leading zeros: `.0000012345` EEX shows
-    /// `0.000001 00` (check 35 in `docs/checks-round3.md`, 2026-12-12).
+    /// digit. The same holds with two to seven digits before the decimal point
+    /// (`123.4567891` EEX shows `123.4567 00`) and with leading zeros: `.0000012345` EEX
+    /// shows `0.000001 00` (hardware checks 8, 35 and 112).
     pub fn text(&self) -> String {
         let int_len = self.point.unwrap_or(self.digits.len());
         let as_text = |digits: &[Digit]| -> String {
@@ -308,8 +302,8 @@ mod tests {
 
     #[test]
     fn exponent_entry_shows_seven_mantissa_digits() {
-        // Measured on an original HP-15C (issue 16): the eighth and later digits are cut,
-        // not rounded, and stay in the number.
+        // Hardware check 112: the eighth and later digits are cut, not rounded, and stay
+        // in the number.
         let e = typed("1.234567891e~2");
         assert_eq!(e.text(), "1.234567-02");
         assert_eq!(e.value(), Real::from_scaled(1_234_567_891, -11));
@@ -324,7 +318,7 @@ mod tests {
 
     #[test]
     fn exponent_layout_fills_ten_cells() {
-        // Measured on an original HP-15C (2026-12-09).
+        // Hardware checks 8, 36 and 112.
         assert_eq!(typed("1.23e5").text(), "1.23     05");
         assert_eq!(typed("1.234567e~2").text(), "1.234567-02");
         assert_eq!(typed("e").text(), "1       00");
@@ -356,8 +350,7 @@ mod tests {
 
     #[test]
     fn point_is_shown_only_if_typed() {
-        // Checks 37, 38 and 67 in docs/checks-round3.md, measured on an original HP-15C
-        // (2026-12-12).
+        // Hardware checks 37, 38 and 67.
         assert_eq!(typed("3").text(), "3");
         assert_eq!(typed("12345").text(), "12,345");
         assert_eq!(typed("12e").text(), "12      00");
@@ -369,9 +362,7 @@ mod tests {
 
     #[test]
     fn eex_with_zero_mantissa_makes_it_one() {
-        // Checks 36 and 67 in docs/checks-round3.md, measured on an original HP-15C
-        // (2026-12-12): `0 EEX 5` and `0 . 0 EEX 5` show `1       05`. The `.` and `00`
-        // forms and the kept minus sign are *unverified*.
+        // Hardware checks 36, 67, 69 and 82.
         assert_eq!(typed("0e5").text(), "1       05");
         assert_eq!(typed("0.0e5").text(), "1       05");
         assert_eq!(typed("0.0e5").value(), Real::from(100_000_u32));
@@ -379,15 +370,15 @@ mod tests {
         for script in ["00e", ".e", "0.0e"] {
             assert_eq!(typed(script).text(), "1       00", "{script}");
         }
-        // Checks 82 and 88 in docs/checks-round4.md.
+        // Hardware checks 82 and 88.
         assert_eq!(typed("0~e").text(), "1       00");
         assert_eq!(typed("1~0<<").text(), "0");
     }
 
     #[test]
     fn chs_on_zero_is_ignored() {
-        // Checks 69 and 89 in docs/checks-round4.md, measured on an original HP-15C
-        // (2026-12-13): `0 CHS 5` shows `05`; `0 CHS EEX 5` shows `1       05`.
+        // Hardware checks 69 and 89: `0 CHS 5` shows `05`; `0 CHS EEX 5` shows
+        // `1       05`.
         assert_eq!(typed("0~").text(), "0");
         assert_eq!(typed("0~5").text(), "05");
         assert_eq!(typed("0~5").value(), Real::from(5_u8));
@@ -410,8 +401,8 @@ mod tests {
         assert_eq!(typed("123456789012").text(), "1,234,567,890");
         assert_eq!(typed("1e123").text(), "1       23");
         assert_eq!(typed("1..2").text(), "1.2");
-        // Leading zeros are kept and count towards the 10 digits (checks 69, 82, 88 and
-        // 89 in docs/checks-round4.md, measured on an original HP-15C, 2026-12-13).
+        // Leading zeros are kept and count towards the 10 digits (hardware checks 69, 82,
+        // 88 and 89).
         let shown: Vec<_> = (1..=10)
             .map(|n| typed(&"0000123456789"[..n]).text())
             .collect();

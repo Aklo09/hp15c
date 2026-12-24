@@ -1,6 +1,5 @@
 //! Matrix arithmetic that follows the firmware's 13-digit working, with readings from an
-//! original HP-15C (check 62 of `docs/checks-round3.md`) and from the HP-15C ROM in a
-//! simulator (2026-12-14).
+//! original HP-15C (hardware check 62) and from the HP-15C ROM in a simulator.
 
 mod common;
 

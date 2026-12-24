@@ -174,7 +174,7 @@ fn rcl_arithmetic() {
     let mut calc = Calculator::new();
     calc.press_keys("6 STO 4 2 RCL * 4").unwrap();
     assert_eq!(calc.x().to_f64(), 12.0);
-    // RCL arithmetic leaves LASTx alone (issue 11): it is still the initial 0.
+    // RCL arithmetic leaves LASTx alone (hardware check 107): it is still the initial 0.
     assert_eq!(calc.last_x().to_f64(), 0.0);
     calc.press_keys("RCL + 4").unwrap();
     assert_eq!(calc.x().to_f64(), 18.0);
@@ -186,7 +186,7 @@ fn rcl_arithmetic() {
     assert_eq!(calc.y().to_f64(), 6.0);
 }
 
-/// Measured on an original HP-15C in FIX 4 (issue 11): `RCL ×` does not touch LASTx.
+/// Hardware check 107, in FIX 4: `RCL ×` does not touch LASTx.
 #[test]
 fn rcl_arithmetic_leaves_last_x_alone() {
     let mut calc = Calculator::new();
@@ -203,9 +203,9 @@ fn backspace_cancels_a_pending_sto_and_f_gives_the_gold_key() {
     // The ← cancels the STO, and the 1 is keyed in as a fresh digit.
     assert_eq!(reg(&calc, 1, false), 0.0);
     assert_stack(&calc, [1.0, 5.0, 0.0, 0.0]);
-    // (`STO SIN` cancels the STO the same way, and SIN is then a fresh key.)
-    // After the f inside the STO the key is handled as if it followed that f (checks 41
-    // and 65, measured for GTO): `f 1` is →R.
+    // (`STO SIN` cancels the STO the same way, and SIN is then a fresh key.) After the f
+    // inside the STO the key is handled as if it followed that f (hardware checks 41, 65
+    // and 71): `f 1` is →R.
     let mut calc = Calculator::new();
     calc.press_keys("5 ENTER STO f 1").unwrap();
     assert_eq!(reg(&calc, 1, false), 0.0);
@@ -294,10 +294,10 @@ fn comma_grouping() {
     ]);
 }
 
-/// Checks 37, 38 and 67 in docs/checks-round3.md, measured on an original HP-15C
-/// (2026-12-12): the display shows a decimal point during entry only if `.` was pressed,
-/// also after MEM or P/R ended the previous number and after EEX (`12      00`). That
-/// commas group thousands during entry (`12,345`, check 67) is in `digit_entry_display`.
+/// Hardware checks 37, 38 and 67: the display shows a decimal point during entry only if
+/// `.` was pressed, also after MEM or P/R ended the previous number and after EEX
+/// (`12      00`). That commas group thousands during entry (`12,345`, check 67) is in
+/// `digit_entry_display`.
 #[test]
 fn entry_shows_a_point_only_if_typed() {
     run_table(&[
@@ -578,8 +578,8 @@ fn eng_negative_and_carry() {
     ]);
 }
 
-/// Measured on an original HP-15C (issue 16): once EEX is pressed the display shows seven
-/// mantissa digits, cut, and the number keeps all ten.
+/// Hardware check 112: once EEX is pressed the display shows seven mantissa digits, cut,
+/// and the number keeps all ten.
 #[test]
 fn exponent_entry_shows_seven_mantissa_digits() {
     let mut calc = Calculator::new();
@@ -673,8 +673,8 @@ fn swapping_ends_an_overflowing_entry() {
     assert!(calc.display().blinking);
 }
 
-/// The unverified choices: only digits with separators flip. Listings, MEM, matrix
-/// descriptors, `Error n`, `running` and program files keep their text.
+/// A display without separators keeps its text when they are swapped: program lines with
+/// one or two keycodes, MEM, matrix descriptors and `Error n`. Program files do too.
 #[test]
 fn digit_separators_leave_other_displays_and_files_alone() {
     let mut calc = Calculator::new();
@@ -701,9 +701,8 @@ fn digit_separators_leave_other_displays_and_files_alone() {
     assert_display(&mut calc, "2 ENTER 3 f SIN sqrt RCL CHS sqrt", "A     2  3");
 }
 
-/// Measured on an original HP-15C (2026-12-09), checks 9 and 9b: f CLEAR PREFIX ends the
-/// number being keyed in and leaves stack lift enabled, so the next digit starts a new
-/// number above the 12.
+/// Hardware checks 9 and 9b: f CLEAR PREFIX ends the number being keyed in and leaves
+/// stack lift enabled, so the next digit starts a new number above the 12.
 #[test]
 fn clear_prefix_ends_digit_entry() {
     let mut calc = Calculator::new();

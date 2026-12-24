@@ -1,18 +1,17 @@
 //! SOLVE against the original firmware: every x the search tries, and where it ends.
 //!
-//! Each case is a run logged from the HP-15C ROM in a simulator (2026-12-17): the keys of
-//! the function and of the start, the x at every call of the function, and the stack
-//! the firmware leaves. The test keys the program in, starts SOLVE and steps the program
-//! one line at a time, reading X at the function's first line, so it compares every x and
-//! the final display and stack digit for digit. The values are derived outputs of those
-//! runs, not the ROM.
+//! Each case is a run logged from the HP-15C ROM in a simulator: the keys of the function
+//! and of the start, the x at every call of the function, and the stack the firmware
+//! leaves. The test keys the program in, starts SOLVE and steps the program one line at a
+//! time, reading X at the function's first line, so it compares every x and the final
+//! display and stack digit for digit. The values are derived outputs of those runs, not
+//! the ROM.
 //!
 //! The runs that use TAN near π/2, COS or SIN are left out where the emulator's function
-//! differs from the firmware's in the last digits (`docs/open-issues.md`): that moves f(x),
-//! not the search. The `probe_lin_guard_*` runs are linear functions whose step lands on
-//! the guard point again. The `probe_4b_*` runs are random functions from a review
-//! where the earlier search stopped one call early, swapped points next to a pole, or
-//! missed a parabola vertex on A.
+//! differs from the firmware's in the last digits (`docs/known-differences.md`): that
+//! moves f(x), not the search. The `probe_lin_guard_*` runs are linear functions whose
+//! step lands on the guard point again. The `probe_4b_*` runs are random functions that
+//! end next to a tie or a pole, or put a parabola vertex on A.
 
 mod common;
 

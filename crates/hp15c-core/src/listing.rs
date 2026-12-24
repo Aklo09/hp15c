@@ -62,19 +62,16 @@ impl Listing {
     /// Returns the listing as the display shows it, in the power-up convention.
     ///
     /// Unlike the `Display` text, which is the format of program files, this follows the
-    /// 10 digit cells of the display. A field is two cells: a one-digit code is a blank and
-    /// the digit, and a dotted field is a blank cell carrying the point, then the digit.
-    /// Two fields are joined by one blank cell; three are joined by commas, which attach
-    /// to the cell before them, so the three fields take 6 cells. When the second of two
-    /// fields is dotted, the one blank cell that joins them carries its point: `44 .3`
-    /// is `44`, a blank cell with the point, and `3` (measured on an original HP-15C,
-    /// 2026-12-12, check 40 in `docs/checks-round3.md`, for `STO .3`; the other
-    /// two-field `.n` lines are *unverified*). When the second of two fields is a single
-    /// digit it is not padded: `44 1` is `44`, a blank and `1`, so the line ends in the
-    /// digit and the whole listing is right-aligned (measured on the HP-15C ROM in a
-    /// simulator, 2026-12-14; the real-calculator reading `001- 42  1` of check 71 was a
-    /// miscount).
-    /// For example `42,21,11`, `43 32`, ` 2`, `44 .3`, `44 1` and `42,21, .2`.
+    /// 10 digit cells of the display. A field is two cells: a one-digit code is a blank
+    /// and the digit, and a dotted field is a blank cell carrying the point, then the
+    /// digit. Two fields are joined by one blank cell; three are joined by commas, which
+    /// attach to the cell before them, so the three fields take 6 cells. When the second
+    /// of two fields is dotted, the one blank cell that joins them carries its point:
+    /// `44 .3` is `44`, a blank cell with the point, and `3` (hardware checks 40 and 70).
+    /// When the second of two fields is a single digit it is not padded: `44 1` is `44`,
+    /// a blank and `1`, so the line ends in the digit and the whole listing is
+    /// right-aligned, as the original firmware shows it. For example `42,21,11`, `43 32`,
+    /// ` 2`, `44 .3`, `44 1` and `42,21, .2`.
     pub(crate) fn display_cells(&self) -> String {
         let fields = &self.fields[..self.len];
         if let [first, second @ Field::Dotted(_)] = fields {

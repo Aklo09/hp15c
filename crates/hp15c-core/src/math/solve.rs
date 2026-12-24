@@ -7,14 +7,13 @@
 //! same machine runs a user's program on the calculator and a Rust closure in a test.
 //!
 //! The search is the HP-15C's own, as worked out from the original firmware run in a
-//! simulator (the HP-15C ROM in a simulator, 2026-12-17). Given the firmware's f values,
-//! it reproduces every x of 179 logged runs, and a model of the same rules matches 1440
-//! random runs (`docs/open-issues.md` lists what is left).
-//! Complex mode searches the real axis the same way. The
-//! arithmetic is the firmware's (see [`wide`](super::wide)): a step is computed in 13
-//! digits, cut toward zero, and every number the firmware keeps (x, f, a step, a ratio) is
-//! rounded half away from zero to 10 digits, so a [`Real`] stands for a stored number and
-//! a [`Wide`] for an intermediate one.
+//! simulator. Given the firmware's f values, it reproduces every x of 179 logged runs,
+//! and a model of the same rules matches 1440 random runs (`docs/known-differences.md`
+//! lists what is left). Complex mode searches the real axis the same way. The arithmetic
+//! is the firmware's (see [`wide`](super::wide)): a step is computed in 13 digits, cut
+//! toward zero, and every number the firmware keeps (x, f, a step, a ratio) is rounded
+//! half away from zero to 10 digits, so a [`Real`] stands for a stored number and a
+//! [`Wide`] for an intermediate one.
 //!
 //! # The search
 //!
@@ -568,8 +567,7 @@ impl Solver {
     /// If the two are equal, the first call is at the estimate moved by one unit in its
     /// 7th significant digit away from zero (1E−7 if it is zero), and the second at the
     /// estimate itself (Owner's Handbook p. 192): from 5 the calls are 5.000001, then 5,
-    /// and from −5 they are −5.000001, then −5. Measured on an original HP-15C
-    /// (2026-12-09).
+    /// and from −5 they are −5.000001, then −5 (hardware checks 29 and 29c).
     pub fn new(first: Real, second: Real) -> Solver {
         let at = if first == second {
             moved_estimate(first)
@@ -919,7 +917,7 @@ mod tests {
 
     #[test]
     fn a_parabola_step_takes_the_vertex_or_else_the_midpoint() {
-        // Check 74b call 15: B is the minimum of |f| among three points.
+        // Call 15 of the run `check74b` in `tests/solve_firmware.rs`: B is the minimum of |f| among three points.
         let (a, b, c) = (
             pt("-918.4097482", "46350.35363"),
             pt("263.3956982", "8.76455223"),

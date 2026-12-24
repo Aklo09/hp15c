@@ -1249,10 +1249,9 @@ fn g_forms_move_the_stack_as_the_diagrams_say() {
     assert_eq!(indices(&calc), (1.0, 1.0));
 }
 
-/// A negative row or column counts as its absolute value, in every instruction, and in USER
-/// mode R0 and R1 move away from zero. Measured on the HP-15C ROM in a simulator
-/// (2026-12-14). Check r3-52 item 3 in `docs/checks-round3.md` recorded Error 3 for a
-/// negative row on the real calculator, which the ROM does not reproduce.
+/// A negative row or column counts as its absolute value, in every instruction, and in
+/// USER mode R0 and R1 move away from zero. The original firmware does so in a simulator,
+/// but hardware check 52 read Error 3 for a negative row on the real calculator.
 #[test]
 fn a_negative_row_or_column_is_its_absolute_value() {
     // A is 2×3 with 1 to 6 in row order. R0 = -1 and R1 = -2 name A(1, 2).
@@ -1611,9 +1610,8 @@ fn g_forms_with_a_descriptor_in_i() {
     );
 }
 
-/// Measured on an original HP-15C (2026-12-09), checks 25, 25b and 25c: with a number in
-/// I, STO g (i) and RCL g (i) use register (i), ignoring the row in Y and the column in
-/// X but consuming them.
+/// Hardware checks 25, 25b and 25c: with a number in I, STO g (i) and RCL g (i) use
+/// register (i), ignoring the row in Y and the column in X but consuming them.
 #[test]
 fn g_forms_with_a_number_in_i() {
     let mut calc = Calculator::new();
@@ -1644,10 +1642,9 @@ fn g_forms_with_a_number_in_i() {
     assert_fails_unchanged(&mut calc, "STO g COS", 3);
 }
 
-/// Check 54 in docs/checks-round3.md, measured on an original HP-15C (2026-12-12): with a
-/// number in I, STO g (i) and RCL g (i) accept descriptors as the value stored, as the
-/// row and as the column. From `2 ENTER 2 f DIM A` and `5 STO I`, with ← between the
-/// parts and no reset.
+/// Hardware check 54: with a number in I, STO g (i) and RCL g (i) accept descriptors as
+/// the value stored, as the row and as the column. From `2 ENTER 2 f DIM A` and
+/// `5 STO I`, with ← between the parts and no reset.
 #[test]
 fn g_forms_with_a_number_in_i_accept_descriptors() {
     let mut calc = Calculator::new();
@@ -2108,8 +2105,8 @@ fn divide_matrices_pp157_158() {
     assert_elements_close(&calc, MB, &[274.0, 233.0, 331.0, 120.32, 112.96, 151.36]);
 }
 
-/// Measured on an original HP-15C (2026-12-09), checks 26 and 26b: a zero pivot becomes
-/// 10^-10 times the power of ten of the largest element of its column.
+/// Hardware checks 26 and 26b: a zero pivot becomes 10^-10 times the power of ten of the
+/// largest element of its column.
 #[test]
 fn zero_pivot_follows_the_power_of_ten_of_the_column() {
     for (value, det) in [("2", 2e-10), ("5 0", 5e-8)] {
@@ -2304,9 +2301,8 @@ fn lu_form_and_pivot_record_travel_together() {
     calc.press_keys(&format!("{} {} 1/x", result_keys(MC), rcl(MB)))
         .unwrap();
     assert_elements_close(&calc, MC, &[-2.0, 1.0, 1.0, 0.0]);
-    // Storing in element (2, 2) drops the form (p. 144 stores through R0 and R1; check 60 in
-    // docs/checks-round3.md); another element keeps it (checks 76 and 90 in
-    // docs/checks-round4.md).
+    // Storing in element (2, 2) drops the form (p. 144 stores through R0 and R1; hardware
+    // check 60); another element keeps it (checks 76 and 90).
     let mut stored = calc.clone();
     stored.press_keys("2 STO 0 2 STO 1 7 STO ex").unwrap();
     assert!(!stored.matrix(MB).is_lu());
@@ -2330,8 +2326,7 @@ fn lu_form_and_pivot_record_travel_together() {
     }
 }
 
-/// Check 60 in docs/checks-round3.md, measured on an original HP-15C (2026-12-12): storing
-/// an element clears the LU flag of its matrix, so the
+/// Hardware check 60: storing element (2, 2) clears the LU flag of its matrix, so the
 /// matrix is then inverted as an ordinary one. A is (1, 2), (3, 4), keyed in USER mode.
 #[test]
 fn storing_an_element_clears_the_lu_flag() {
@@ -2353,9 +2348,8 @@ fn storing_an_element_clears_the_lu_flag() {
     assert_display(&mut calc, "f CHS 9", "-0.7500");
 }
 
-/// Every kind of write to element (2, 2) clears the LU flag, and to any other element of a
-/// 2 x 2 keeps it: STO arithmetic, x<>y, ISG and DSE (checks 76 and 90 in
-/// docs/checks-round4.md, measured on an original HP-15C, 2026-12-13).
+/// Every kind of write to element (2, 2) clears the LU flag, and to any other element of
+/// a 2 x 2 keeps it: STO arithmetic, x<>y, ISG and DSE (hardware checks 76 and 90).
 #[test]
 fn every_element_write_clears_the_lu_flag_only_at_2_2() {
     let mut base = with(&[(MA, 2, 2, &["1", "2", "3", "4"])]);
@@ -2402,8 +2396,8 @@ fn scalar_and_matrix_in_stack_order() {
         assert_eq!(elements(&calc, MA), [1.0, 2.0, 4.0, 8.0], "{keys}");
         assert!(!calc.matrix(MB).is_lu());
     }
-    // A scalar divided by a matrix is scalar × inverse (unverified), and leaves X alone
-    // unless it is the result matrix.
+    // A scalar divided by a matrix is scalar × inverse (hardware check 27), and leaves X
+    // alone unless it is the result matrix.
     let mut calc = with(&[(MA, 2, 2, &["2", "3", "1", "1"])]);
     calc.press_keys(&result_keys(MB)).unwrap();
     calc.press_keys(&format!("2 {}", rcl(MA))).unwrap();
@@ -2491,13 +2485,10 @@ fn chs_on_a_matrix() {
     assert_eq!(calc.x().to_f64(), -5.0);
 }
 
-/// Checks 56 and 68 in docs/checks-round3.md, measured on an original HP-15C
-/// (2026-12-12): from a Continuous Memory reset, with C the result matrix, a 0 × 0
-/// matrix is no error by itself and the operations work as on an empty matrix. Only the
-/// listed operations were measured; the other 0 × 0 cases (MATRIX 2, 3, 5 and 6, Py,x,
-/// Cy,x, CHS, and the scalar + and - and ÷ and the scalar × with the scalar first) are
-/// *unverified*. The check starts from `2 ENTER 2 f DIM A`, which dimensions A and
-/// leaves B and C 0 × 0.
+/// Hardware checks 56, 68 and 77: from a Continuous Memory reset, with C the result
+/// matrix, a 0 × 0 matrix is no error by itself and the operations work as on an empty
+/// matrix. The checks start from `2 ENTER 2 f DIM A`, which dimensions A and leaves B and
+/// C 0 × 0.
 #[test]
 fn zero_by_zero_matrices_work_as_empty_matrices() {
     let b = rcl(MB);
@@ -2535,7 +2526,7 @@ fn zero_by_zero_matrices_work_as_empty_matrices() {
     calc.press_keys(&format!("{} {} {b}", result_keys(MC), rcl(MA)))
         .unwrap();
     assert_fails_unchanged(&mut calc, "*", 11);
-    // The other operations on a 0 x 0 matrix leave a 0 x 0 matrix (*unverified*).
+    // The other operations on a 0 x 0 matrix leave a 0 x 0 matrix.
     for keys in [PYX, CYX, MATRIX_2, MATRIX_3] {
         let mut calc = new_calc();
         assert_display(&mut calc, &format!("{b} {keys}"), "b     0  0");
@@ -2730,7 +2721,7 @@ fn residual() {
 
 /// The residual keeps 13 digits until its final rounding. 1.000000002 − 1.000000001² is
 /// −1E-18 exactly, but the firmware truncates the product to 1.000000002000 (the HP-15C
-/// ROM in a simulator, 2026-12-14), so the residual is 0.
+/// ROM in a simulator), so the residual is 0.
 #[test]
 fn residual_uses_a_13_digit_product() {
     let mut calc = with(&[

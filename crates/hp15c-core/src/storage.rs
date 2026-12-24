@@ -113,8 +113,7 @@ impl Calculator {
     ///
     /// For `(i)` with a number in I there is no matrix: the place is the register (i)
     /// names, as for `STO (i)` and `RCL (i)`, and the row in Y and the column in X are
-    /// ignored, even if they hold descriptors (measured on an original HP-15C, 2026-12-09
-    /// and, for descriptors, 2026-12-12, check 54 in `docs/checks-round3.md`).
+    /// ignored, even if they hold descriptors (hardware checks 25 to 25c and 54).
     ///
     /// # Errors
     ///
@@ -188,8 +187,8 @@ impl Calculator {
     /// # Errors
     ///
     /// Fails with [`Error::ImproperRegister`] for a register above the highest allocated
-    /// one, and with [`Error::ImproperMatrixOperation`] for a descriptor stored in a matrix
-    /// element, which holds numbers only. *Unverified.*
+    /// one, and with [`Error::ImproperMatrixOperation`] for a descriptor stored in a
+    /// matrix element, which holds numbers only.
     pub(crate) fn write_place(&mut self, place: Place, value: Value) -> Result<(), Error> {
         match place {
             Place::Slot(slot) => self.memory.write(slot, value),
@@ -243,9 +242,9 @@ impl Calculator {
     ///
     /// The register that moves is raised by 1 in magnitude, so it keeps its sign and its
     /// fraction (R1 = -1.5 becomes -2.5), and a column that wraps to the next row is set
-    /// to 1 with its fraction kept (see `restart_count`), as are both registers after the last
-    /// element; the register that does not move is left as it is (measured on the HP-15C
-    /// ROM in a simulator, 2026-12-14).
+    /// to 1 with its fraction kept (see `restart_count`), as are both registers after the
+    /// last element; the register that does not move is left as it is (measured on the
+    /// HP-15C ROM in a simulator).
     pub(crate) fn advance_indices(&mut self, place: Place) -> Result<bool, Error> {
         let Place::Element {
             matrix,

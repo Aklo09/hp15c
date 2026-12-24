@@ -565,9 +565,9 @@ fn program_mode_errors_clear_on_next_key() {
     assert_display(&mut c, "7", "002-     7");
 }
 
-/// Check 45 in docs/checks-round3.md, measured on an original HP-15C (2026-12-12): one
-/// `GSB .1` line in an empty program leaves `19 45  1-5`, as `GTO .1` does, so `GSB .n`
-/// takes two bytes. A one-byte line (`GSB 1`) leaves `19 45  1-6`.
+/// Hardware check 45: one `GSB .1` line in an empty program leaves `19 45  1-5`, as
+/// `GTO .1` does, so `GSB .n` takes two bytes. A one-byte line (`GSB 1`) leaves
+/// `19 45  1-6`.
 #[test]
 fn gsb_dot_n_takes_two_bytes() {
     for (keys, mem) in [
@@ -1001,7 +1001,7 @@ fn single_step_follows_branches() {
     c.press_keys("SST SST").unwrap();
     assert_eq!(c.current_line(), 0);
     // SST on a digit line leaves the entry open and the next SST on a digit line
-    // continues it, so the digits are one number (check 99 in docs/checks-round4.md).
+    // continues it, so the digits are one number (hardware check 99).
     assert_stack(&c, [12.0, 0.0, 0.0, 0.0]);
     // An error stops on the failing line.
     let mut c = with_program("1 GTO 5");
@@ -1222,8 +1222,8 @@ fn overflow_in_a_running_program_continues() {
     assert_stack(&c, [1.0, 9.999999999e99, 0.0, 0.0]);
 }
 
-/// Measured on an original HP-15C (2026-12-09), checks 31 and 31b: in P/R mode a key that
-/// does not fit after a pending instruction cancels it and is recorded as itself.
+/// Hardware checks 31 and 31b: in P/R mode a key that does not fit after a pending
+/// instruction cancels it and is recorded as itself.
 #[test]
 fn a_key_that_does_not_fit_is_recorded_in_program_mode() {
     for (keys, shown) in [
@@ -1238,11 +1238,9 @@ fn a_key_that_does_not_fit_is_recorded_in_program_mode() {
         assert_display(&mut calc, keys, shown);
         assert_eq!(calc.program_lines().len(), 1, "{keys}");
     }
-    // Checks 41 and 65 in docs/checks-round3.md, measured on an original HP-15C
-    // (2026-12-12): after the f inside the instruction the key is handled as if it
-    // followed that f. `GTO f SIN` records nothing and starts DIM, which the √x
-    // completes; `GTO f CHS` starts MATRIX, which the 1 completes. The other
-    // instructions are *unverified*.
+    // Hardware checks 41, 65 and 71: after the f inside the instruction the key is
+    // handled as if it followed that f. `GTO f SIN` records nothing and starts DIM, which
+    // the √x completes; `GTO f CHS` starts MATRIX, which the 1 completes.
     let mut calc = Calculator::new();
     assert_display(&mut calc, "g R/S", "000-");
     assert_display(&mut calc, "GTO f SIN", "000-");

@@ -441,8 +441,8 @@ fn two_number_function_drops_both_stacks() {
     assert_eq!(c.imaginary_stack().unwrap().last_x().to_f64(), 4.0);
 }
 
-/// Check 51 in docs/checks-round3.md, measured on an original HP-15C (2026-12-12): in
-/// complex mode CLEAR Σ zeroes the real X, Y, Z and T and leaves the imaginary stack alone.
+/// Hardware check 51: in complex mode CLEAR Σ zeroes the real X, Y, Z and T and leaves
+/// the imaginary stack alone.
 #[test]
 fn clear_sigma_leaves_the_imaginary_stack() {
     let mut c = Calculator::new();
@@ -976,7 +976,7 @@ fn undefined_points_are_errors() {
         assert_display(&mut c, "yx", " Error  0");
         assert_eq!(snapshot(&c), before);
     }
-    // 0 to a power with a positive real part is 0 (unverified).
+    // 0 to a power with a positive real part is 0 (hardware check 49).
     let mut c = Calculator::new();
     c.press_keys("g 4 8 0 ENTER 2").unwrap();
     assert_display(&mut c, "yx", "0.0000");
@@ -1070,8 +1070,7 @@ fn complex_conditional_tests() {
     assert!(!ran(none, ("0", "3"), "f 1/x"));
 }
 
-/// Measured on an original HP-15C in FIX 4, starting outside complex mode (issue 12):
-/// `f I` leaves LASTx alone.
+/// Hardware check 108, starting outside complex mode: `f I` leaves LASTx alone.
 #[test]
 fn make_complex_leaves_last_x_alone() {
     let mut c = Calculator::new();
@@ -1082,8 +1081,8 @@ fn make_complex_leaves_last_x_alone() {
     assert_eq!(c.last_x().to_f64(), 1.0);
 }
 
-/// With complex mode already on, `f I` leaves LASTx and imaginary LASTx alone too, as on
-/// an original HP-15C (issue 12; check 3b in `docs/measurements.md`, 2026-12-09).
+/// With complex mode already on, `f I` leaves LASTx and imaginary LASTx alone too,
+/// (hardware check 3).
 #[test]
 fn make_complex_leaves_imaginary_last_x_alone() {
     let mut c = Calculator::new();

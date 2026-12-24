@@ -155,19 +155,19 @@ fn hms_step(v: Real) -> Arith {
 /// # Ok::<(), hp15c_core::ParseRealError>(())
 /// ```
 pub fn to_hms(x: Real) -> Arith {
-    // This follows a model fitted to five measurements on an original HP-15C (issue 13),
-    // with every operation rounded to 10 digits:
+    // This follows a model fitted to five measurements on an original HP-15C (hardware
+    // check 109), with every operation rounded to 10 digits:
     //
     //     step(v) = int(v) + 0.6 × frac(v)
     //     result  = step(step(|x|) × 100) ÷ 100
     //
     // The first step turns the fraction of an hour into minutes and the second turns the
     // fraction of a minute into seconds. It is not the calculator's actual routine. The
-    // five measurements were all positive values above 1 with at most ten digits; an
-    // original HP-15C also gives −1.3, 0.3 and 1E15 for −1.5, 0.5 and 1E15 (2026-12-09),
-    // which covers negative `x`, `|x|` below 1 and `|x|` so large that `step(|x|) × 100`
-    // needs more than 10 digits. The conversion runs on `|x|` and the sign is restored.
-    // With this model 59 minutes 60 seconds never appears: 1.999999999 gives 1.595999999.
+    // five measurements were all positive values above 1 with at most ten digits.
+    // Hardware check 14 also gives −1.3, 0.3 and 1E15 for −1.5, 0.5 and 1E15, which
+    // covers negative `x`, `|x|` below 1 and `|x|` so large that `step(|x|) × 100` needs
+    // more than 10 digits. The conversion runs on `|x|` and the sign is restored. With
+    // this model 59 minutes 60 seconds never appears: 1.999999999 gives 1.595999999.
     if x.is_integer() {
         return Arith::exact(x);
     }
@@ -293,7 +293,7 @@ mod tests {
         assert_eq!(to_hours(r(false, 36, -32)).value, r(false, 1, -30));
     }
 
-    /// Measured on an original HP-15C in FIX 9 (issue 13).
+    /// Hardware check 109, in FIX 9.
     #[test]
     fn hms_matches_the_hardware_in_the_last_digit() {
         for (input, expected) in [
@@ -307,7 +307,8 @@ mod tests {
             let result = to_hms(x);
             assert_eq!(result.value.to_string(), expected, "{input}");
             assert!(!result.overflow);
-            // The sign is applied to the whole value (−1.5 gives −1.3 on an original HP-15C).
+            // The sign is applied to the whole value (hardware check 14: −1.5 gives
+            // −1.3).
             let negative = to_hms(-x);
             assert_eq!(negative.value, -result.value, "-{input}");
         }

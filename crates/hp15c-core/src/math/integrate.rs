@@ -8,12 +8,11 @@
 //! and a Rust closure in a test.
 //!
 //! The method is the one of Owner's Handbook Appendix E (pp. 240-248), Advanced Functions
-//! Handbook p. 41 and Kahan's article (HP Journal, August 1980, p. 26), carried out with the
-//! firmware's own arithmetic, so that the sample points, the sample count, the integral and
-//! the uncertainty agree with the calculator's digit for digit. The arithmetic was found
-//! with the HP-15C ROM in a simulator (2026-12-14) and checked against the sixteen runs
-//! measured on an original HP-15C (`docs/measurements.md`). See "∫" in `docs/decisions.md`
-//! for what it leaves open.
+//! Handbook p. 41 and Kahan's article (HP Journal, August 1980, p. 26), carried out with
+//! the firmware's own arithmetic, so that the sample points, the sample count, the
+//! integral and the uncertainty agree with the calculator's digit for digit. The
+//! arithmetic was found with the HP-15C ROM in a simulator and checked against the
+//! sixteen runs of hardware check 113.
 //!
 //! Inside the routine a value has 13 digits and is cut toward zero (written T below). A
 //! value stored in a 10-digit register is rounded half up (R10). A T(x + y) is the firmware's
@@ -934,8 +933,8 @@ mod tests {
         x.times(square(x)).value
     }
 
-    // The next four tests pin values found with the HP-15C ROM in a simulator
-    // (2026-12-14): the integrals of x² and x³ keyed in as `g x²` and `ENTER ENTER × ×`.
+    // The next four tests pin values found with the HP-15C ROM in a simulator: the
+    // integrals of x² and x³ keyed in as `g x²` and `ENTER ENTER × ×`.
 
     #[test]
     fn a_high_node_is_mirrored_from_the_unrounded_low_node() {

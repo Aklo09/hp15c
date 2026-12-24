@@ -82,8 +82,7 @@ impl Default for Notation {
     }
 }
 
-// The swap of the keycodes of `LBL A` and `LBL .2` in program mode was measured on an
-// original HP-15C, 2026-12-09.
+// Hardware checks 6 and 6b show the swap in the keycodes of a program line.
 /// The character that marks the radix, the boundary between the integer and fractional
 /// digits.
 ///
@@ -512,7 +511,7 @@ fn exponent_text(e: i32) -> String {
     format!("{}{:02}", if e < 0 { "-" } else { "" }, e.unsigned_abs())
 }
 
-// The layout of the exponent was measured on an original HP-15C (2026-12-09).
+// Hardware checks 14 and 33 show the layout of the exponent.
 /// Joins the mantissa at the left and the exponent at the right, with spaces between
 /// them.
 ///
@@ -630,8 +629,7 @@ fn mantissa_text(q: u64, width: usize) -> String {
     s
 }
 
-// Measured on an original HP-15C in FIX 4 (issue 15); *unverified* in SCI and ENG, which
-// use the same rule.
+// Hardware checks 111 (FIX) and 7 (SCI and ENG).
 /// Returns the text shown for `x` when rounding it would carry past `E99`.
 ///
 /// The number is not rounded, and the first seven mantissa digits are cut from it,
@@ -740,7 +738,7 @@ mod tests {
 
     #[test]
     fn exponent_layout_fills_ten_cells() {
-        // Measured on an original HP-15C (2026-12-09).
+        // Hardware checks 14 and 33.
         let f4 = Notation::fix(Digit::D4);
         assert_eq!(format_real(r(false, 1, 15), f4), "1.0000   15");
         assert_eq!(format_real(r(false, 2, -10), f4), "2.0000  -10");
@@ -756,7 +754,7 @@ mod tests {
         assert_eq!(format_real(r(false, 12345, -8), e2), "123.    -06");
     }
 
-    /// Issue 51. The texts are what the HP-15C ROM shows.
+    /// The texts are what the original firmware shows.
     #[test]
     fn eng_shows_at_most_seven_mantissa_digits() {
         let eng = |x, n| format_real(x, Notation::eng(n));
@@ -770,8 +768,8 @@ mod tests {
         assert_eq!(eng(r(false, 9_999_999_999, -9), Digit::D8), "10.00000 00");
     }
 
-    /// Issue 51: the mantissa digits, the spaces and the whole exponent fill the 10 cells
-    /// beside the sign, for every digit count, integer width and sign.
+    /// The mantissa digits, the spaces and the whole exponent fill the 10 cells beside
+    /// the sign, for every digit count, integer width and sign.
     #[test]
     fn eng_always_fills_ten_cells_and_keeps_the_exponent() {
         let digits = (0..=9).map(|n| Digit::try_from(n).unwrap());
@@ -797,7 +795,7 @@ mod tests {
         }
     }
 
-    /// Issue 51: RND keeps the digits that ENG has no room to show.
+    /// RND keeps the digits that ENG has no room to show.
     #[test]
     fn rnd_in_eng_keeps_the_digits_the_display_cuts() {
         let x = Real::from_scaled(123_456_789, -9);
@@ -913,8 +911,7 @@ mod tests {
             round_to_notation(Real::ZERO, Notation::sci(Digit::D3)),
             Real::ZERO
         );
-        // A carry past E99 leaves the number unchanged (measured on an original HP-15C
-        // in FIX 4, issue 15; SCI and ENG *unverified*).
+        // A carry past E99 leaves the number unchanged (hardware checks 7 and 111).
         let big = r(false, 999_996, 94); // 9.99996E99
         assert_eq!(round_to_notation(big, Notation::fix(Digit::D4)), big);
         assert_eq!(round_to_notation(big, Notation::sci(Digit::D3)), big);
@@ -933,8 +930,7 @@ mod tests {
         );
         assert_eq!(format_real(r(false, 9_999_999_999, 90), s4), "9.999999 99");
         // Rounding 9.99996E99 to five digits would carry past E99, so the display shows
-        // seven digits, cut (measured on an original HP-15C in FIX 4, issue 15; SCI
-        // *unverified*).
+        // seven digits, cut (hardware checks 7 and 111).
         assert_eq!(format_real(r(false, 999_996, 94), s4), "9.999960 99");
         assert_eq!(
             format_real(r(true, 999_996, 94), Notation::sci(Digit::D2)),
@@ -957,7 +953,7 @@ mod tests {
             format_real(r(false, 12345, 0), Notation::eng(Digit::D0)),
             "10.      03"
         );
-        // A carry past E99 is not rounded (*unverified* in ENG, issue 15).
+        // A carry past E99 is not rounded (hardware check 7).
         assert_eq!(format_real(r(false, 999_996, 94), e2), "9.999960 99");
     }
 
@@ -974,7 +970,7 @@ mod tests {
             program_line_text(9, Some(Op::Arith(ArithOp::Add))),
             "009-    40"
         );
-        // Measured on an original HP-15C (2026-12-09): checks 18, 20, 22 and 6b.
+        // Hardware checks 18, 20, 22 and 6b.
         let label = |l: Label| Some(Op::Label(l));
         assert_eq!(program_line_text(1, label(Label::A)), "001-42,21,11");
         assert_eq!(program_line_text(2, Some(Op::Rtn)), "002- 43 32");
@@ -982,16 +978,14 @@ mod tests {
             program_line_text(1, label(Label::dotted(Digit::D2))),
             "001-42,21, .2"
         );
-        // Check 40 in docs/checks-round3.md, measured on an original HP-15C (2026-12-12):
-        // in a two-field line the point sits on the blank cell joining the fields.
+        // Hardware check 40: in a two-field line the point sits on the blank cell joining
+        // the fields.
         assert_eq!(
             program_line_text(1, Some(Op::Sto(RegArg::Direct(Reg::dotted(Digit::D3))))),
             "001-  44 .3"
         );
-        // A one-digit last field is not padded: one blank joins the fields and the line is
-        // right-aligned. Measured on the HP-15C ROM in a simulator (2026-12-14); the real
-        // calculator reading `001- 42  1` (check 71, step 2, in `docs/checks-round4.md`)
-        // was a miscount.
+        // A one-digit last field is not padded: one blank joins the fields and the line
+        // is right-aligned. The original firmware shows it so, in a simulator.
         let sto = |n: Digit| Some(Op::Sto(RegArg::Direct(Reg::numbered(n))));
         assert_eq!(program_line_text(1, sto(Digit::D1)), "001-  44 1");
         assert_eq!(program_line_text(1, sto(Digit::D0)), "001-  44 0");
@@ -999,7 +993,7 @@ mod tests {
             program_line_text(1, Some(Op::Gto(Target::Label(Label::numbered(Digit::D3))))),
             "001-  22 3"
         );
-        // Not measured: the same rule for the other two-field `.n` lines.
+        // The other two-field `.n` lines follow the same rule (hardware check 70).
         assert_eq!(
             program_line_text(1, Some(Op::Rcl(RegArg::Direct(Reg::dotted(Digit::D1))))),
             "001-  45 .1"

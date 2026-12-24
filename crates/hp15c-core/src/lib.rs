@@ -448,9 +448,9 @@ mod tests {
         assert_eq!(c.display().text, "2.5000");
     }
 
-    /// Check 40 in docs/checks-round3.md, measured on an original HP-15C (2026-12-12): a
-    /// two-field line with a `.n` register puts the point on the joining blank cell, and
-    /// a three-field line keeps the point in the blank cell of its own field.
+    /// Hardware check 40: a two-field line with a `.n` register puts the point on the
+    /// joining blank cell, and a three-field line keeps the point in the blank cell of
+    /// its own field.
     #[test]
     fn dotted_register_in_a_two_field_line() {
         let mut c = Calculator::new();
@@ -476,7 +476,7 @@ mod tests {
         assert_eq!(c.display().text, "001-42,21,11");
         c.swap_digit_separators();
         assert_eq!(c.display().text, "001-42.21.11");
-        // Measured on an original HP-15C (2026-12-09), check 6b.
+        // Hardware check 6b.
         c.press_keys("f SST . 2").unwrap();
         assert_eq!(c.display().text, "002-42.21. ,2");
         // The program text does not depend on the convention.
@@ -1073,11 +1073,10 @@ mod tests {
     /// A key press that ends with an error displayed leaves the stack (with the lift flag
     /// and the imaginary stack), the registers and I, the matrices, the program lines,
     /// the notation and the angle mode as they were; only flag 9 may differ (ending a
-    /// typed number that overflows sets it). `docs/decisions.md` states this as "an
-    /// operation that fails leaves the stack and registers unchanged". The walks run
-    /// programs in between, but only presses with no program running are checked. One
-    /// walk is uniform over the keys, the other starts with matrices and favours the
-    /// matrix keys, where most failures arise.
+    /// typed number that overflows sets it). The walks run programs in between, but only
+    /// presses with no program running are checked. One walk is uniform over the keys,
+    /// the other starts with matrices and favours the matrix keys, where most failures
+    /// arise.
     #[test]
     fn a_keyboard_error_changes_nothing() {
         let mut rng = Xorshift(0x9E37_79B9_7F4A_7C15);

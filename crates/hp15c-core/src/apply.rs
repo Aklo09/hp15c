@@ -300,8 +300,7 @@ impl Calculator {
                 let place = self.resolve(reg)?;
                 let recalled = Real::try_from(self.read_place(place)?)?;
                 let result = self.arith(a, self.stack.number_x()?, recalled)?;
-                // Recall arithmetic does not save X in LASTx (measured on an original
-                // HP-15C, issue 11).
+                // Recall arithmetic does not save X in LASTx (hardware check 107).
                 self.stack.set_x_value(Value::Number(result));
             }
             Op::Exchange(reg) => {

@@ -136,8 +136,8 @@ impl Calculator {
     /// Reads matrix `name` for an operation.
     ///
     /// A 0 × 0 matrix is an operand like any other: the operations work on it as on an
-    /// empty matrix, so it is Error 11 only where its dimensions do not conform (checks
-    /// 56 and 68 in `docs/checks-round3.md`).
+    /// empty matrix, so it is Error 11 only where its dimensions do not conform (hardware
+    /// checks 56 and 68).
     fn operand(&self, name: MatrixName) -> Operand {
         let m = self.matrices.get(name);
         Operand {
@@ -190,10 +190,10 @@ impl Calculator {
     ///   `X` by its LU decomposition unless it already is one.
     /// * A matrix and a scalar: `+ − ×` combine the scalar with every element in stack
     ///   order (`Y − X`), and `÷` divides every element by the scalar. A scalar `s` in Y
-    ///   and a matrix in X gives `s × X⁻¹` for `÷`, like 1/x (*unverified*: the Handbook
-    ///   does not describe it). It is computed by `linalg::scaled_inverse` from the LU
-    ///   form: the inverse is formed from rounded U⁻¹ and L⁻¹, and each element is then
-    ///   multiplied by `s` in one product rounded once.
+    ///   and a matrix in X gives `s × X⁻¹` for `÷`, like 1/x (hardware checks 27 and 57;
+    ///   the Handbook does not describe it). It is computed by `linalg::scaled_inverse`
+    ///   from the LU form: the inverse is formed from rounded U⁻¹ and L⁻¹, and each
+    ///   element is then multiplied by `s` in one product rounded once.
     /// * The same matrix in Y and X (`A ÷ A`): the elements of Y are read before X is
     ///   replaced by its LU form, so `R` receives the identity (up to rounding) and then
     ///   X is in LU form.
@@ -203,12 +203,13 @@ impl Calculator {
     ///
     /// # Errors
     ///
-    /// [`Error::ImproperMatrixArgument`] for an improper argument, [`Error::InsufficientMemory`]
-    /// if `R` does not fit, [`Error::ImproperMatrixOperation`] if Y and X are both numbers,
-    /// and [`Error::ImproperMath`] for a division by a scalar zero or by an LU form with a
+    /// [`Error::ImproperMatrixArgument`] for an improper argument,
+    /// [`Error::InsufficientMemory`] if `R` does not fit,
+    /// [`Error::ImproperMatrixOperation`] if Y and X are both numbers, and
+    /// [`Error::ImproperMath`] for a division by a scalar zero or by an LU form with a
     /// zero on its diagonal. Storing 0 in a diagonal element other than (2, 2) keeps the
-    /// LU form, which then has that zero on its diagonal (*unverified*). Nothing changes
-    /// on an error.
+    /// LU form, which then has that zero on its diagonal (hardware check 90). Nothing
+    /// changes on an error.
     pub(crate) fn matrix_arith(&mut self, op: ArithOp) -> Result<(), Error> {
         let r = self.matrices.result();
         let outcome = match (self.stack.y_value(), self.stack.x_value()) {

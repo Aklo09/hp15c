@@ -640,8 +640,7 @@ pub enum Op {
     ClearX,
     /// `LSTx` (g ENTER): recall LASTx into X.
     LastX,
-    // Storing a descriptor in a matrix element is Error 1: unverified on an original
-    // HP-15C.
+    // Storing a descriptor in a matrix element is Error 1: hardware checks 24 and 79.
     /// `STO r`: store X in a register or a matrix element.
     ///
     /// [`RegArg`] says which places `r` can name and how naming one fails. A register
@@ -694,7 +693,7 @@ pub enum Op {
     /// matrix descriptor. With a number in I, `(i)` is register (i) as for [`Op::Rcl`]: Y
     /// and X are consumed but ignored.
     RclRowCol(ElementArg),
-    // LASTx does not change: measured on an original HP-15C, issue 11.
+    // LASTx does not change: hardware check 107.
     /// `RCL + r` and the other three forms: replace X with `X op r`.
     ///
     /// LASTx does not change. It is Error 1 if `r` or X holds a matrix descriptor, and
@@ -779,8 +778,7 @@ pub enum Op {
     /// From the keyboard in Run mode, `GSB` clears the pending returns and starts the
     /// program at the label, and the `RTN` that ends the subroutine stops it.
     Gsb(Target),
-    // An error inside the subroutine keeps the SOLVE: measured on an original HP-15C,
-    // 2026-12-09.
+    // An error inside the subroutine keeps the SOLVE: hardware check 28b.
     /// `SOLVE` label (f ÷, then the label): find a root of f(x) = 0, where f is the
     /// subroutine at the label.
     ///
@@ -822,8 +820,7 @@ pub enum Op {
     /// SOLVE, so `R/S` runs that line again and the SOLVE goes on. Only Error 1, a matrix
     /// descriptor in X at the subroutine's `RTN`, drops it.
     Solve(Label),
-    // An error inside the subroutine keeps the ∫: *unverified* on an original HP-15C,
-    // measured only for SOLVE.
+    // An error inside the subroutine keeps the ∫: hardware check 63.
     /// `∫` label (f ×, then the label): integrate the function that the subroutine at the
     /// label computes, from the limit in Y to the limit in X.
     ///
@@ -1120,8 +1117,8 @@ impl Op {
         }
     }
 
-    // CLEAR PREFIX ends the number but leaves stack lift as it was: measured on an
-    // original HP-15C, 2026-12-09, where `1 2 f CLEAR PREFIX 3 +` gives 15.
+    // CLEAR PREFIX ends the number but leaves stack lift as it was: in hardware check 9b
+    // `1 2 f CLEAR PREFIX 3 +` gives 15.
     /// Returns `true` if executing this op ends the number being keyed in.
     ///
     /// Only the keys that edit the number (digits, `.`, `EEX`, `CHS`, `←`) leave it open.
@@ -1962,7 +1959,7 @@ impl Op {
     }
 
     // `GSB .n` takes two bytes although p. 218 of the Owner's Handbook does not list it:
-    // measured on an original HP-15C, 2026-12-12, check 45 in `docs/checks-round3.md`.
+    // hardware check 45.
     /// Returns the program memory the instruction takes, in bytes: 1 or 2, or 0 if it is
     /// not programmable.
     ///

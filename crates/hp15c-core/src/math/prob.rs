@@ -325,7 +325,7 @@ impl Rng {
     ///
     /// For `|x| >= 1` the seed is the 10 mantissa digits as a fraction and the exponent
     /// is ignored, so `12.5` gives the seed 1250000000 and `5E20` gives 5000000000. The
-    /// sign is dropped. Measured on an original HP-15C (issue 5).
+    /// sign is dropped. Hardware check 106.
     pub fn reseed(&mut self, x: Real) {
         let mantissa = x.mantissa();
         let exponent = i32::from(x.exponent());
@@ -480,7 +480,7 @@ mod tests {
     #[test]
     fn reseed_takes_the_first_ten_decimals() {
         let mut rng = Rng::default();
-        // Measured on an original HP-15C (issue 5): .05 STO RAN# RCL RAN# gives 0.05.
+        // Hardware check 106: .05 STO RAN# RCL RAN# gives 0.05.
         rng.reseed(Real::from_scaled(5, -2));
         assert_eq!(rng.current(), Real::from_scaled(5, -2));
         rng.reseed(Real::from_scaled(5, -1));
@@ -495,7 +495,7 @@ mod tests {
         assert_eq!(rng.current(), Real::ZERO);
         rng.reseed(Real::ZERO);
         assert_eq!(rng.current(), Real::ZERO);
-        // Measured on an original HP-15C (issue 5): 1 or more keeps the mantissa digits.
+        // Hardware check 106: 1 or more keeps the mantissa digits.
         rng.reseed(Real::from_scaled(1_234_567_890, -9));
         assert_eq!(rng.current().to_string(), "1.234567890E-1");
     }

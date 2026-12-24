@@ -43,11 +43,11 @@
 //! [`Arith::overflow`], like any other function. A result below `1E-99` becomes 0. The
 //! 13-digit intermediate values are not range-checked.
 
-// The arithmetic is the firmware's, found by running the HP-15C ROM in a simulator
-// (2026-12-14). Its steps are methods of `Wide` in `wide.rs`: `mul13` (a product truncated
-// to 13 digits), `add13` and `sub13` (the 13-digit sum and difference with the drop rule)
-// and `to_real` (the final rounding to 10 digits, with the overflow clamp and the underflow
-// to 0). The functions below name those steps in their bodies.
+// The arithmetic is the firmware's, found by running the HP-15C ROM in a simulator. Its
+// steps are methods of `Wide` in `wide.rs`: `mul13` (a product truncated to 13 digits),
+// `add13` and `sub13` (the 13-digit sum and difference with the drop rule) and `to_real`
+// (the final rounding to 10 digits, with the overflow clamp and the underflow to 0). The
+// functions below name those steps in their bodies.
 
 use crate::error::Error;
 use crate::invariant::Invariant;
@@ -277,10 +277,9 @@ pub fn frobenius_norm(a: &[Real]) -> Arith {
 /// zero, and a singular matrix still decomposes (Advanced Functions Handbook pp. 99 and
 /// 100: the determinant is 0 only by underflow).
 pub fn zero_pivot_replacement(column_max: Real) -> Real {
-    // Measured on an original HP-15C (2026-12-09): the 2 × 2 matrix of 2s has the
-    // determinant 2E-10 (a pivot of 1E-10) and the matrix of 50s has 5E-8 (a pivot of
-    // 1E-9). All the elements were equal there, so that the element that sets the power
-    // of ten is the one of largest magnitude in the column is *unverified*.
+    // Hardware checks 26 and 26b: the 2 × 2 matrix of 2s has the determinant 2E-10 (a
+    // pivot of 1E-10) and the matrix of 50s has 5E-8 (a pivot of 1E-9). Check 61 shows
+    // that the largest element of the column, not of the matrix, sets the power of ten.
     let exponent = i32::from(column_max.abs().exponent()) - 10;
     if column_max.is_zero() || exponent < -99 {
         Real::from_scaled(1, -99)
@@ -425,7 +424,7 @@ pub fn solve(
     cols: usize,
 ) -> Result<Arith<Vec<Real>>, Error> {
     // That the last entry of `pivots` is ignored is the behavior of the original HP-15C
-    // firmware, run in a microcode simulator (2026-12-13).
+    // firmware, run in a microcode simulator.
     let l = Grid { data: lu, cols: n };
     let source = Grid { data: b, cols };
     let mut x: Vec<Real> = (0..n)

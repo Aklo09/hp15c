@@ -1,11 +1,11 @@
 //! Held keys: `Calculator::hold`, `release` and `hold_timeout`.
 //!
-//! Readings from an original HP-15C (2026-12-13, checks 84 to 86 in
-//! `docs/checks-round4.md`) and the Owner's Handbook. Inferred, not measured: the
-//! STO and RCL forms other than the USER-mode STO, two-digit rows and columns, the radix
-//! mark in the element text, the descriptor shown while a result-matrix operation is held,
-//! the `null` of that operation, the display after a `null` and its release (the digits
-//! keyed in, with entry going on), and SST ignoring the timeout.
+//! Readings from an original HP-15C (hardware checks 84 to 86) and the Owner's Handbook.
+//! Inferred, not measured: the STO and RCL forms other than the USER-mode STO, two-digit
+//! rows and columns, the radix mark in the element text, the descriptor shown while a
+//! result-matrix operation is held, the `null` of that operation, the display after a
+//! `null` and its release (the digits keyed in, with entry going on), and SST ignoring
+//! the timeout.
 
 mod common;
 
@@ -211,8 +211,8 @@ fn user_sto_timeout_shows_null_and_the_release_does_nothing() {
 }
 
 /// The firmware lights no annunciator while it shows `null`, with USER, RAD, GRAD or
-/// complex mode on (measured on the HP-15C ROM in a simulator, 2026-12-14). The
-/// annunciators come back with the release.
+/// complex mode on (measured on the HP-15C ROM in a simulator). The annunciators come
+/// back with the release.
 #[test]
 fn null_shows_no_annunciator() {
     for angle in ["g 8", "g 9"] {

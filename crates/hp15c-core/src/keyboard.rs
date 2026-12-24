@@ -180,7 +180,7 @@ impl Calculator {
     /// # Ok::<(), hp15c_core::ParseKeyError>(())
     /// ```
     pub fn hold(&mut self, key: Key) {
-        // A held `BST` was measured: check 87 in `docs/checks-round4.md`.
+        // A held `BST` was measured: hardware check 87.
         self.counting_mut(|c| {
             c.release_impl();
             c.key_down(key, true);
@@ -226,8 +226,8 @@ impl Calculator {
     /// # Ok::<(), hp15c_core::ParseKeyError>(())
     /// ```
     pub fn hold_timeout(&mut self) {
-        // Measured for the element of a USER-mode STO (check 86 in
-        // `docs/checks-round4.md`); the other cases are inferred.
+        // Measured for the element of a USER-mode STO (hardware check 86); the other
+        // cases are inferred.
         if let Some(Held::Deferred { cancel, .. }) = &mut self.held
             && *cancel == Cancel::Armed
         {

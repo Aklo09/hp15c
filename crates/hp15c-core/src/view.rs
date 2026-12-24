@@ -160,8 +160,8 @@ impl Calculator {
     /// waiting operation of a held key.
     fn annunciators(&self, timed_out: bool) -> Annunciators {
         let prefix = self.parser.prefix();
-        // The firmware lights no annunciator while it shows `null` (measured on the HP-15C
-        // ROM in a simulator, 2026-12-14, with USER, RAD, GRAD and complex mode on).
+        // The firmware lights no annunciator while it shows `null` (measured on the
+        // HP-15C ROM in a simulator, with USER, RAD, GRAD and complex mode on).
         if self.error.is_none() && timed_out {
             Annunciators::default()
         } else {

@@ -179,11 +179,11 @@ fn follows_gold(pending: Pending, key: Key) -> bool {
 /// State machine that decodes key presses into [`Op`]s.
 ///
 /// It tracks the `f`/`g` prefix and instructions with a pending argument, for example
-/// `STO`, `+`, `.`, `3`. [`Parser::feed`] returns the op once the last key arrives.
-/// A key that is not valid at the current point cancels the pending instruction and is
-/// then handled as a fresh key: executed in Run mode, recorded in P/R mode (`RCL . SIN`
-/// is SIN, measured on an original HP-15C, 2026-12-09). `←` only cancels. Keys that have
-/// no function here are ignored and clear any prefix.
+/// `STO`, `+`, `.`, `3`. [`Parser::feed`] returns the op once the last key arrives. A key
+/// that is not valid at the current point cancels the pending instruction and is then
+/// handled as a fresh key: executed in Run mode, recorded in P/R mode (`RCL . SIN` is
+/// SIN, hardware check 31b). `←` only cancels. Keys that have no function here are
+/// ignored and clear any prefix.
 ///
 /// An instruction waiting for an argument accepts an `f` before a key that is a gold
 /// function (`STO f TAN` for `STO I`, `STO f √x` for `STO A`). CHS (MATRIX) and EEX
@@ -323,11 +323,11 @@ impl Parser {
     /// needs exactly the keys of one instruction checks the flag.
     ///
     /// The cancelling key is then handled as if no instruction had been pending: `f` and
-    /// `g` start their prefix, and any other key acts as itself (`GTO SIN` gives SIN). The
-    /// exceptions are `ON`, which resets the parser, and `←`, which only cancels. After
-    /// the `f` of a pending instruction the key is handled as if it followed that `f`
-    /// (`GTO f SIN` starts DIM and `GTO f CHS` starts MATRIX; measured on an original
-    /// HP-15C, 2026-12-12, checks 41 and 65 in `docs/checks-round3.md`, for GTO only).
+    /// `g` start their prefix, and any other key acts as itself (`GTO SIN` gives SIN).
+    /// The exceptions are `ON`, which resets the parser, and `←`, which only cancels.
+    /// After the `f` of a pending instruction the key is handled as if it followed that
+    /// `f` (`GTO f SIN` starts DIM and `GTO f CHS` starts MATRIX; hardware checks 41, 65
+    /// and 71).
     pub fn feed_checked(&mut self, key: Key) -> (Option<Op>, bool) {
         if key == Key::On {
             self.reset();
@@ -813,8 +813,8 @@ mod tests {
         assert_eq!(run(&[Key::F, Key::Backspace]), vec![Op::ClearPrefix]);
     }
 
-    /// Measured on an original HP-15C (2026-12-09), checks 31 and 31b: a key that does not
-    /// fit after a pending instruction cancels it and is then recorded as itself.
+    /// Hardware checks 31 and 31b: a key that does not fit after a pending instruction
+    /// cancels it and is then recorded as itself.
     #[test]
     fn a_key_that_does_not_fit_is_handled_afresh() {
         let sin = vec![Op::Monadic(MonadicFn::Sin)];
@@ -834,8 +834,7 @@ mod tests {
             vec![sin[0], Op::Digit(Digit::D7)]
         );
         // After the f inside the instruction the key is handled as if it followed that f:
-        // `GTO f SIN` starts DIM, which the √x completes (checks 41 and 65 in
-        // docs/checks-round3.md, measured on an original HP-15C, 2026-12-12).
+        // `GTO f SIN` starts DIM, which the √x completes (hardware checks 41 and 65).
         assert_eq!(run(&[Key::Gto, Key::F, Key::Sin]), vec![]);
         assert_eq!(
             run(&[Key::Gto, Key::F, Key::Sin, Key::Sqrt]),
@@ -991,8 +990,8 @@ mod tests {
                 vec![Op::Monadic(MonadicFn::ToHms)]
             );
             // After the f inside the instruction the key is handled as if it followed
-            // that f: f SIN is DIM, which waits for its matrix (check 41 in
-            // docs/checks-round3.md, measured for GTO; GSB is *unverified*).
+            // that f: f SIN is DIM, which waits for its matrix (hardware checks 41 and
+            // 71).
             assert_eq!(
                 run(&[head, Key::F, Key::Sin, Key::Sqrt]),
                 vec![Op::Dim(DimArg::Matrix(MatrixName::A))]
@@ -1282,9 +1281,8 @@ mod tests {
     fn matrix_keys() {
         // After a plain STO or RCL, `f CHS` and `f EEX` are the MATRIX and RESULT
         // arguments. After any other instruction the `f` cancels it, and the key is then
-        // handled as if pressed right after that `f`: `GTO f CHS` starts MATRIX (check 65
-        // in docs/checks-round3.md, measured on an original HP-15C, 2026-12-12, for GTO;
-        // the other instructions are *unverified*).
+        // handled as if pressed right after that `f`: `GTO f CHS` starts MATRIX (hardware
+        // checks 65 and 71).
         assert_eq!(
             run(&[Key::Gto, Key::F, Key::Chs, Key::D0, Key::D0, Key::D2]),
             vec![
@@ -1633,8 +1631,8 @@ mod tests {
 
     #[test]
     fn solve_cancels_on_a_key_that_is_not_a_label() {
-        // I is not accepted; the key cancels SOLVE and is then a fresh key (measured on an
-        // original HP-15C, 2026-12-09: `f SOLVE TAN` records TAN).
+        // I is not accepted; the key cancels SOLVE and is then a fresh key (hardware
+        // check 31).
         let tan = Op::Monadic(MonadicFn::Tan);
         assert_eq!(
             run(&[Key::F, Key::Divide, Key::Tan, Key::D1]),
@@ -1715,8 +1713,8 @@ mod tests {
 
     #[test]
     fn integrate_cancels_on_a_key_that_is_not_a_label() {
-        // I is not accepted; the key cancels ∫ and is then a fresh key (measured on an
-        // original HP-15C, 2026-12-09: `f ∫ TAN` records TAN).
+        // I is not accepted; the key cancels ∫ and is then a fresh key (hardware check
+        // 31).
         let tan = Op::Monadic(MonadicFn::Tan);
         for (key, fresh) in [
             (Key::Tan, tan),

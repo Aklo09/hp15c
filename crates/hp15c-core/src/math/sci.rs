@@ -575,9 +575,8 @@ pub fn cos(x: Real, mode: AngleMode) -> Arith {
 /// ```
 pub fn tan(x: Real, mode: AngleMode) -> Arith {
     let (s, c) = sin_cos(x, mode);
-    // The poles give +9.999999999E99 whatever the sign of the angle. Measured on an
-    // original HP-15C at 90° and −90° (issue 14); 270°, −270° and the GRAD poles are
-    // *unverified*.
+    // The poles give +9.999999999E99 whatever the sign of the angle. Hardware checks 13
+    // and 110.
     if mode != AngleMode::Rad && c == 0.0 {
         return rounded(f64::INFINITY);
     }
@@ -905,11 +904,11 @@ mod tests {
         let t = tan(n(90), AngleMode::Deg);
         assert!(t.overflow);
         assert_eq!(t.value.to_string(), "9.999999999E99");
-        // Measured on an original HP-15C (issue 14): 90 CHS TAN overflows positive.
+        // Hardware check 110: 90 CHS TAN overflows positive.
         let t = tan(r(true, 90, 0), AngleMode::Deg);
         assert!(t.overflow && !t.value.is_negative());
         assert_eq!(t.value.to_string(), "9.999999999E99");
-        // Unverified: the other poles follow the same rule.
+        // Hardware check 13: the other poles follow the same rule.
         let t = tan(r(true, 270, 0), AngleMode::Deg);
         assert!(t.overflow && !t.value.is_negative());
         let t = tan(n(270), AngleMode::Deg);

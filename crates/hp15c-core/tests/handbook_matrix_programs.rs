@@ -218,9 +218,9 @@ fn solving_a_large_system_of_complex_equations() {
     assert_display(&mut c, "f CHS 1", "C     4  2");
     assert_display(&mut c, "f 8 4", "C     4  2");
     // The Handbook prints Re(I1) as 1.9550 -04. The firmware's 13-digit arithmetic gives
-    // 1.9950 -04 (the HP-15C ROM in a simulator, 2026-12-14; the exact solution is
-    // 1.9958 -04, the system is ill-conditioned), and the Handbook's own |I1| = 4.1013 -03
-    // and Arg(I1) = 87.212 degrees fit it. The printed 1.9550 reads as a misprint.
+    // 1.9950 -04 (the HP-15C ROM in a simulator; the exact solution is 1.9958 -04, the
+    // system is ill-conditioned), and the Handbook's own |I1| = 4.1013 -03 and Arg(I1) =
+    // 87.212 degrees fit it. The printed 1.9550 reads as a misprint.
     let currents = [
         ("1.9950  -04", "4.0964  -03", "4.1013  -03", "8.7212   01"),
         (

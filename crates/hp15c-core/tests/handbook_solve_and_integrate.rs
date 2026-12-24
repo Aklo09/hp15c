@@ -192,10 +192,9 @@ fn halted_xs(c: &mut Calculator, keys: &str) -> Vec<f64> {
     }
 }
 
-/// Page 192: the first two runs are at the two estimates, Y first; with a single
-/// estimate (X equal to Y) the first is one count in the 7th digit away from zero (1E-7
-/// for 0) and the second is the estimate itself. Measured on an original HP-15C
-/// (2026-12-09), checks 29, 29b and 29c.
+/// Page 192: the first two runs are at the two estimates, Y first; with a single estimate
+/// (X equal to Y) the first is one count in the 7th digit away from zero (1E-7 for 0) and
+/// the second is the estimate itself. Hardware checks 29, 29b and 29c.
 #[test]
 fn estimates_and_the_single_estimate_rule_p192() {
     let mut c = programs(&[CUBE_HALTING]);
@@ -903,9 +902,9 @@ const SINGLE_DIGIT_QUADRATIC: Lines = &[
     ("g GSB", "43 32"),
 ];
 
-/// SST on a SOLVE line starts the search and runs the function's LBL line, stopping at the
-/// line after it (check 72 in docs/checks-round4.md); SST through the function's RTN lets
-/// the solver run, and the last SST ends as SOLVE does.
+/// SST on a SOLVE line starts the search and runs the function's LBL line, stopping at
+/// the line after it (hardware check 72); SST through the function's RTN lets the solver
+/// run, and the last SST ends as SOLVE does.
 #[test]
 fn single_step_through_a_solve() {
     let mut c = programs(&[SOLVE_IN_A_PROGRAM, SINGLE_DIGIT_QUADRATIC]);
@@ -975,10 +974,9 @@ fn missing_label_and_descriptor_estimates() {
 }
 
 /// In Complex mode SOLVE samples the real axis: before each call it puts x in the real X,
-/// Y, Z and T and sets the imaginary X, Y, Z and T to zero, and the real part of X is f(x)
-/// (p. 181 and the Advanced Functions Handbook p. 63; the zeroing was measured on a real
-/// HP-15C for ∫, see `docs/measurements.md`). The function adds a register to X, so the
-/// imaginary stack is still zero when SOLVE ends.
+/// Y, Z and T and sets the imaginary X, Y, Z and T to zero, and the real part of X is
+/// f(x) (p. 181 and the Advanced Functions Handbook p. 63; hardware check 2). The
+/// function adds a register to X, so the imaginary stack is still zero when SOLVE ends.
 #[test]
 fn complex_mode_uses_the_real_stack() {
     let add_r5: Lines = &[
@@ -1115,7 +1113,7 @@ fn bessel_integrals_pp196_198() {
     let mut c = programs(&[COS_SIN, COS_THETA_MINUS_SIN]);
     assert_display(&mut c, ZERO_TO_PI_RADIANS, "3.1416");
     // Page 196: 2.4040. The value is 2.404005432, which an original HP-15C also returns
-    // (docs/measurements.md runs 2, 3, 10 and 12); the exact integral is 2.40393943.
+    // (hardware check 113, runs 2, 3, 10 and 12); the exact integral is 2.40393943.
     assert_eq!(run_keys(&mut c, "f * 0"), "2.4040");
     assert_close(c.x().to_f64(), 2.404_005_432, 1e-8, "J0(1) × π");
     assert_display(&mut c, "g EEX /", "0.7652");
@@ -1809,8 +1807,8 @@ fn missing_label_and_descriptors() {
 }
 
 /// Error 0 (and every other error) inside the function stops the program at the failing
-/// line and keeps the ∫, as it does for a SOLVE (check 28b; for ∫, check 63 in `docs/checks-round3.md`): R/S runs
-/// the failing line again, and a keyboard RTN drops the ∫.
+/// line and keeps the ∫, as it does for a SOLVE (hardware check 28b; for ∫, check 63):
+/// R/S runs the failing line again, and a keyboard RTN drops the ∫.
 #[test]
 fn an_error_in_the_function_keeps_the_integral() {
     let reciprocal: Lines = &[("f SST 1", "42,21, 1"), ("1/x", "15"), ("g GSB", "43 32")];
@@ -1957,8 +1955,8 @@ fn negative_digit_counts_from_i_p247() {
 
 /// In Complex mode ∫ samples the real axis: before each call the imaginary X, Y, Z and T
 /// are set to zero, and the real part of X is f(x) (Advanced Functions Handbook p. 63;
-/// measured on a real HP-15C, see `docs/measurements.md`). The function adds a register to
-/// X, so the imaginary stack is still zero when ∫ ends.
+/// hardware checks 1 and 114). The function adds a register to X, so the imaginary stack
+/// is still zero when ∫ ends.
 #[test]
 fn complex_mode_uses_the_real_stack_for_an_integral() {
     let add_r5: Lines = &[
@@ -2094,9 +2092,8 @@ fn mantissa(x: hp15c_core::Real) -> i64 {
     x.digits().parse().unwrap()
 }
 
-/// Measured on an original HP-15C, docs/measurements.md, "∫ (2026-12-06)": sixteen
-/// integrals in RAD mode, each with X and Y as ten digits and the number of function
-/// evaluations counted by the integrand itself in R0.
+/// Hardware check 113: sixteen integrals in RAD mode, each with X and Y as ten digits and
+/// the number of function evaluations counted by the integrand itself in R0.
 ///
 /// The sample count, X and Y agree to every digit in all sixteen runs: the integrator
 /// follows the firmware's 13-digit arithmetic (see `math::integrate`). Runs 1 and 2 were

@@ -327,7 +327,7 @@ fn overflow_clamps_and_sets_flag_9() {
         ("1 0 0 0 f 0", false),
         ("9 0 TAN", false),
         ("2 7 0 TAN", false),
-        // Measured on an original HP-15C (issue 14): a positive overflow, not negative.
+        // Hardware check 110: a positive overflow, not negative.
         ("9 0 CHS TAN", false),
         ("g 9 1 0 0 TAN", false),
         ("1 EEX 9 9 ENTER 1 EEX 9 9 *", false),
@@ -777,23 +777,24 @@ fn random_number_handbook_example() {
     assert_display(&mut calc, "RCL ENTER", "0.2809");
 }
 
-/// Measured on an original HP-15C (issue 5): a seed below 0.1 comes back unchanged.
+/// Hardware check 106: a seed below 0.1 comes back unchanged.
 #[test]
 fn sto_random_keeps_a_seed_below_one_tenth() {
     let mut calc = Calculator::new();
     assert_display(&mut calc, ". 0 5 STO ENTER RCL ENTER", "0.0500");
     assert_eq!(calc.x().to_f64(), 0.05);
     assert_display(&mut calc, ". 5 STO ENTER RCL ENTER", "0.5000");
-    // 0.0123456789 keeps all ten decimals (the case of issue 16 stored as a seed).
+    // 0.0123456789 keeps all ten decimals (the case of hardware check 112 stored as a
+    // seed).
     let mut calc = Calculator::new();
     calc.press_keys("1 . 2 3 4 5 6 7 8 9 1 EEX CHS 2 STO ENTER RCL ENTER")
         .unwrap();
     assert_eq!(calc.x().to_f64(), 0.0123456789);
 }
 
-/// Measured on an original HP-15C in FIX 4 (issue 15): a rounding carry past E99 is not
-/// rounded. The display shows the first seven mantissa digits, cut, and RND changes
-/// nothing. SCI and ENG apply the same rule, *unverified*.
+/// Hardware checks 7 and 111: a rounding carry past E99 is not rounded. The display shows
+/// the first seven mantissa digits, cut, and RND changes nothing. SCI and ENG apply the
+/// same rule.
 #[test]
 fn rounding_carry_past_e99_is_not_rounded() {
     let mut calc = Calculator::new();
@@ -810,7 +811,7 @@ fn rounding_carry_past_e99_is_not_rounded() {
     let mut calc = Calculator::new();
     assert_display(&mut calc, "f 7 9 1 EEX 9 9 ENTER 1 0 *", "9.999999 99");
     assert!(calc.display().blinking);
-    // Unverified: SCI 2 and ENG 2.
+    // Hardware check 7: SCI 2 and ENG 2.
     let mut calc = Calculator::new();
     assert_display(
         &mut calc,
@@ -820,8 +821,7 @@ fn rounding_carry_past_e99_is_not_rounded() {
     assert_display(&mut calc, "f 9 2", "9.999960 99");
 }
 
-/// Measured on an original HP-15C in FIX 9 (issue 13): →H.MS rounds to 10 digits after
-/// each of two passes.
+/// Hardware check 109, in FIX 9: →H.MS rounds to 10 digits after each of two passes.
 #[test]
 fn to_hms_matches_the_hardware() {
     for (keys, expected) in [
@@ -836,9 +836,9 @@ fn to_hms_matches_the_hardware() {
     }
 }
 
-/// Measured on an original HP-15C in FIX 9 (issue 5): `STO RAN#` then `RCL RAN#`. Below 1
-/// the seed is the first ten decimals of |X|, cut and not rounded; from 1 up it is the
-/// mantissa digits as a fraction, with the exponent ignored; the sign is dropped.
+/// Hardware check 106, in FIX 9: `STO RAN#` then `RCL RAN#`. Below 1 the seed is the
+/// first ten decimals of |X|, cut and not rounded; from 1 up it is the mantissa digits as
+/// a fraction, with the exponent ignored; the sign is dropped.
 #[test]
 fn sto_random_seed_rule_matches_the_hardware() {
     for (keys, text, digits) in [
@@ -871,8 +871,8 @@ fn sto_random_seed_rule_matches_the_hardware() {
     }
 }
 
-/// Measured on an original HP-15C in FIX 9 (issue 5): the ten digits of the first three
-/// numbers after seed .5764, beyond the four digits the Handbook shows.
+/// Hardware check 106, in FIX 9: the ten digits of the first three numbers after seed
+/// .5764, beyond the four digits the Handbook shows.
 #[test]
 fn random_number_generator_digits_match_the_hardware() {
     let mut calc = Calculator::new();

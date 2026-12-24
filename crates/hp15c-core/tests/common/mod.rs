@@ -176,12 +176,12 @@ pub fn run_to_stop(calc: &mut Calculator) {
 }
 
 /// The display text of program line `line` whose Handbook listing is `listing`
-/// (`"44,40, 1"`, `"43 32"`, `"42,21,.2"`), cell by cell: the line number and `mark`, then
-/// the keycodes right-aligned in 6 of the 10 digit cells. A `.n` field is a blank cell
-/// with the point, then `n` (in a two-field line the joining blank is that cell); points
-/// and commas take no cell. A two-field line that ends in one digit (`"44  1"`) shows
-/// one blank between its fields (`44 1`), as the firmware does (measured on the HP-15C
-/// ROM in a simulator, 2026-12-14).
+/// (`"44,40, 1"`, `"43 32"`, `"42,21,.2"`), cell by cell: the line number and `mark`,
+/// then the keycodes right-aligned in 6 of the 10 digit cells. A `.n` field is a blank
+/// cell with the point, then `n` (in a two-field line the joining blank is that cell);
+/// points and commas take no cell. A two-field line that ends in one digit (`"44  1"`)
+/// shows one blank between its fields (`44 1`), as the firmware does (measured on the
+/// HP-15C ROM in a simulator).
 pub fn shown_line(line: usize, mark: char, listing: &str) -> String {
     let listing = match listing.as_bytes() {
         [a, b, b' ', b' ', d] if a.is_ascii_digit() && b.is_ascii_digit() && d.is_ascii_digit() => {
