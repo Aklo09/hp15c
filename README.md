@@ -4,7 +4,7 @@
 
 An emulator of the HP-15C scientific calculator, written in Rust. **Try it in your browser: <https://aklo09.github.io/hp15c/>**
 
-It covers every function on the keyboard: programming, complex numbers, matrices, SOLVE and ∫ included. It reimplements the calculator's behavior, with no HP code (ROM) inside.
+It covers every function on the keyboard: programming, complex numbers, matrices, SOLVE and ∫ included. It reimplements the calculator's behavior and contains no HP code (ROM).
 
 The repository has two parts:
 - **`hp15c-core`**, a library that takes key presses and gives the display and the state of the calculator.
@@ -35,9 +35,12 @@ cargo run -p hp15c-app --release
 
 ## How faithful it is
 
-The tests run the worked examples of the *HP-15C Owner's Handbook*. Where the Handbook leaves the behavior open, 105 checks on an original HP-15C settled most of the questions; each is recorded with its result, in [rounds 1 and 2](docs/measurements.md), [3](docs/checks-round3.md), [4](docs/checks-round4.md) and [5](docs/checks-round5.md).
+The behavior comes from three sources:
+- **HP's Handbooks:** the tests run the worked examples of the *HP-15C Owner's Handbook* and the *Advanced Functions Handbook*.
+- **An original HP-15C:** more than 100 [keystroke checks](docs/hardware-checks.md) show what it does where the Handbooks are silent.
+- **The original firmware, run in a simulator:** it showed how the calculator rounds inside matrices, SOLVE and ∫, so that the emulator can follow it to the last digit.
 
-[docs/open-issues.md](docs/open-issues.md) lists the known differences, such as the last digit of some results, and what could not be checked.
+[Known differences](docs/known-differences.md) lists where the emulator still differs, such as the last digit of some results, and what has not been checked.
 
 ## Using the library
 
@@ -69,7 +72,7 @@ while calc.step(1000) != RunState::Stopped {}
 assert_eq!(calc.display().text, "49.0000");
 ```
 
-`save_program` writes the program as text and `load_program` reads it. A line looks as in the Handbook's listings, with an optional comment: `001-42,21,11  # LBL A`. To load a listing from the Handbook, type its line numbers and keycodes. The format is described in [docs/decisions.md](docs/decisions.md#program-files).
+`save_program` writes the program as text and `load_program` reads it. A line looks as in the Handbook's listings, with an optional comment: `001-42,21,11  # LBL A`. To load a listing from the Handbook, type its line numbers and keycodes. The crate's documentation describes the format; `cargo doc -p hp15c-core --open` shows it.
 
 ### Building a front end
 
@@ -120,7 +123,7 @@ cd crates/hp15c-app
 trunk serve --release        # then open http://localhost:8080
 ```
 
-The design is explained in [docs/decisions.md](docs/decisions.md), and the history and plan are in [docs/plan.md](docs/plan.md).
+[Architecture](docs/architecture.md) shows how the code is laid out, and [Behavior and design decisions](docs/decisions.md) explains why it does what it does.
 
 ## License
 

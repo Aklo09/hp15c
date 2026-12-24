@@ -16,11 +16,7 @@ Both articles are by William M. Kahan and describe the HP-34C, whose SOLVE and â
 
 Copies of the issues are at <https://www.hparchive.com/Journals/HPJ-1979-12.pdf> and <https://www.hparchive.com/Journals/HPJ-1980-08.pdf>.
 
-The Museum of HP Calculators (<https://www.hpmuseum.org>) distributes HP's calculator manuals with HP's permission. The build and tests do not read these files, so the names above only matter to people and agents looking things up.
-
-## Reading them with Claude Code
-
-The `Read` tool renders PDF pages with poppler. Install it with `brew install poppler`; without it, the PDFs cannot be read. Poppler also provides `pdftotext`, which is quicker for searching: `pdftotext -f 27 -l 27 <file> -` prints PDF page 27, which is not the same as printed page 27.
+The Museum of HP Calculators (<https://www.hpmuseum.org>) distributes HP's calculator manuals with HP's permission. The build and the tests do not read these files.
 
 ## Citing them
 
