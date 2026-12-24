@@ -680,7 +680,7 @@ fn integer_power(z: Complex, n: u64, negative: bool) -> Option<(f64, f64)> {
         return Some(result);
     }
     let den = result.0 * result.0 + result.1 * result.1;
-    (den.is_finite() && den > 0.0).then(|| (result.0 / den, -result.1 / den))
+    (den.is_finite() && den > 0.0).then_some((result.0 / den, -result.1 / den))
 }
 
 /// Returns the sine and cosine of `x·k·π/2` for a `Real` `x` and `k` of 1 or 2.
