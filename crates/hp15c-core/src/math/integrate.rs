@@ -62,7 +62,7 @@
 //! late when the test of step 6 is within a few percent of its limit, and the offsets of
 //! columns 2 and 3 for large function values. The calculator's limit on iterations is above
 //! 16 (runs reached 131 071 and 262 143 samples) and was not found, so [`MAX_ITERATIONS`] is
-//! *unverified*. The model does not cover equal limits.
+//! this crate's own.
 //!
 //! With the `serde` feature, a `Wide` is saved as text, `-123E-5` for
 //! −0.00123, so that a state saved in the middle of an integration continues exactly.

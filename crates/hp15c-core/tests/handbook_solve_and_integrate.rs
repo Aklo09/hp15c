@@ -1356,7 +1356,7 @@ fn run_stop_halts_and_resumes_the_integral_p257() {
 }
 
 /// SST on a ∫ line starts the integral and runs the function's LBL line, stopping at the
-/// line after it (by analogy with SOLVE, *unverified*); SST through the function's RTN lets
+/// line after it (as for SOLVE); SST through the function's RTN lets
 /// the integrator run, and the last SST ends as ∫ does.
 #[test]
 fn single_step_through_an_integral() {

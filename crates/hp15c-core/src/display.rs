@@ -278,7 +278,7 @@ pub struct Annunciators {
     /// `true` while the `f` prefix is active, or an instruction waiting for its argument
     /// was followed by `f`.
     pub f: bool,
-    /// `true` while the `g` prefix is active.
+    /// `true` while the `g` prefix is active, or `STO g` or `RCL g` waits for a matrix.
     pub g: bool,
     /// `true` while the angle mode is radians.
     pub rad: bool,

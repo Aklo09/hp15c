@@ -25,6 +25,10 @@ This lists where the emulator is known to differ from the calculator, or where n
 - **1/x of an LU form with a 0 on its diagonal** is Error 0 in both. When the matrix is also the result matrix, the firmware leaves it partly changed, and the emulator leaves it as it was.
 - **A negative row or column,** such as −1 in R0: the emulator and the firmware use its absolute value, but a real calculator showed `Error 3` once (check 52). It has not been checked again.
 
+## Descriptors
+
+- **A SOLVE or ∫ function that returns a matrix descriptor** is Error 1 here. The firmware computes with the descriptor's bits as if they were a number. That number means nothing: a SOLVE whose function always returns a descriptor ends in Error 8, as for a constant function.
+
 ## Limits
 
 - **∫ stops after 65,535 samples.** The firmware goes on beyond 262,143, and its own limit is not known.

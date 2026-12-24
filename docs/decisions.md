@@ -30,11 +30,12 @@ The emulator reimplements the calculator's behavior and contains no HP code. Its
 - **At most 10 digits.** The leading 0 of a number keyed in from `.` counts as one, so `.` followed by ten 9s keeps nine.
 - **Leading zeros** are kept, shown with thousands separators, and count towards the 10 digits (checks 82 and 88).
 - **The decimal point** shows only if `.` was pressed: `3`, not `3.` (checks 37 and 67).
-- **CHS on a zero** being keyed in is ignored, and no sign comes back when a digit follows (check 89). If ← leaves only zeros after a minus sign, the sign is dropped (*unverified*).
+- **CHS on a zero** being keyed in is ignored, and no sign comes back when a digit follows (check 89). If ← leaves only zeros after a minus sign, the sign is dropped. CHS on a finished zero does nothing either, so after `CLx CHS` the next number still overwrites X.
 - **EEX:**
   - The display shows at most seven mantissa digits beside the exponent, cut. The number keeps every digit typed (checks 8, 35 and 112).
-  - A zero mantissa becomes 1 (checks 36, 67, 69 and 82).
-  - EEX is ignored when more than seven digits precede the point, or when the mantissa is nonzero and below 0.000001. Entry goes on as if it had not been pressed (check 8). Leading zeros count towards the seven digits (*unverified*).
+  - A mantissa of zeros only, however many, becomes 1 (checks 36, 67, 69 and 82).
+  - With a nonzero mantissa, EEX is ignored when more than seven digits precede the point, leading zeros included, or when the first seven digits are all zeros. Entry goes on as if it had not been pressed (check 8).
+  - ← removes the digits of the exponent, then its minus sign, then the exponent: `1 EEX CHS 2` goes through `-00` and ` 00`.
 - **What ends entry:** every instruction except the digit-entry keys (digits, `.`, EEX, CHS, ←), including MEM, P/R, USER and CLEAR PREFIX (Appendix B, p. 209; checks 9, 37 and 38). SST on a digit line leaves the entry open, and the next digit line continues the number, as in a running program (checks 72 and 99).
 
 ## Stack
@@ -45,7 +46,7 @@ The emulator reimplements the calculator's behavior and contains no HP code. Its
   |---|---|
   | Disable | ENTER, CLx, ← (clearing X), Σ+, Σ− |
   | Neutral | FIX, SCI, ENG, DEG, RAD, GRAD, GTO CHS nnn, SST, BST, MEM, USER, CLEAR PREFIX, CLEAR REG, CLEAR Σ, PSE, R/S, P/R |
-  | Enable | everything else, including STO, RCL, and CHS on a finished number |
+  | Enable | everything else, including STO, RCL, and CHS on a finished number other than zero |
 
   The lift happens when digit entry starts, so `2 ENTER 7` overwrites X and `2 ENTER STO 1 7` lifts.
 - **LASTx** is left alone by STO and RCL arithmetic (p. 212, check 107), `f I` (checks 3 and 108), x̄, s, L.R. and RCL Σ+ (check 46).
@@ -55,7 +56,8 @@ The emulator reimplements the calculator's behavior and contains no HP code. Its
 
 - **An operation that fails** shows its error and changes nothing. The next key only clears the error. The text has the number right-aligned in two cells, ` Error  3` or ` Error 10`, as in the firmware.
 - **Overflow** sets flag 9, and the display blinks until ← (which then clears only the flag), ON or CF 9. Other keys run normally.
-- **Cancelling an instruction:** a key that does not fit an instruction waiting for its argument cancels it, and then acts as a fresh key: `GTO SIN` is SIN (check 31b), and `GTO R/S` runs the program (check 43). After the `f` inside an instruction, the key acts as if pressed right after that `f`: `GTO f SIN` starts DIM (checks 41, 65 and 71). ← only cancels, and ON resets the parser.
+- **Cancelling an instruction:** a key that does not fit an instruction waiting for its argument cancels it, and then acts as a fresh key: `GTO SIN` is SIN (check 31b), and `GTO R/S` runs the program (check 43). After the `f` inside an instruction, the key acts as if pressed right after that `f`: `GTO f SIN` starts DIM (checks 41, 65 and 71). After `STO g` and `RCL g` it acts as if pressed after `g`: `STO g TAN` is TAN⁻¹. ON resets the parser.
+- **← that cancels an instruction** also acts as a key. In Run mode it clears X, even with a number being keyed in or the display blinking: `5 6 STO ←` leaves 0. In P/R mode it deletes the line. After the `f` of an instruction it is CLEAR PREFIX.
 
 ## Display
 
@@ -70,7 +72,7 @@ The LCD has a sign cell and 10 digit cells. A `.` or `,` shares the cell before 
 - **`running`** starts in the second digit cell, as ` Error  0` does. The firmware puts it there.
 - **Segments:** the app draws the seven-segment characters itself, with the segments the firmware lights and the proportions of a photo of an HP-15C. The `r`, `u` and `n` of `running` are in the upper half of the cell, and those of `Error` and `null` in the lower half.
 - *Unverified:* the shape of the comma's tail, and the `u` of a program line (`001u 44 11`). The app draws that `u` in the lower half, from memory of the calculator, but the firmware lights the upper half.
-- **Annunciators:** HYP and an instruction that waits for its argument light nothing (check 10). A front end can read `Calculator::pending()` instead.
+- **Annunciators:** HYP and an instruction that waits for its argument light nothing (check 10), except that `STO g` and `RCL g` keep the `g` lit. A front end can read `Calculator::pending()` instead.
 - **Digit separators:** the calculator swaps `.` and `,` when ON/. is pressed (p. 61). Switching off is not modeled, so the swap is a method, `Calculator::swap_digit_separators`. It changes numbers and the keycodes of program lines, but not MEM, descriptors or program files (checks 5, 6, 6b and 40).
 
 ## Held keys
@@ -78,14 +80,15 @@ The LCD has a sign cell and 10 digit cells. A `.` or `,` shares the cell before 
 Most keys act when they go down (check 85). `Calculator::hold(key)` puts a key down and `Calculator::release()` lets it go; `press` is a whole keystroke.
 
 - **Shown while held:** MEM; `f (i)`, the imaginary part of X (p. 124); `f CLEAR PREFIX`, the 10 mantissa digits without a sign (p. 60, check 84); and BST in Run mode, the line it moved to (check 87). After `press`, the first three stay until the next key, so that a typed key can be read.
-- **Acting on release,** in Run mode only: SST shows its line and then runs it (p. 83). The matrix letter that ends a STO or RCL of an element shows the element, `A  1,1` (p. 144, check 86). A matrix operation shows the descriptor of its result (p. 149).
-- **`null`:** after about 3 seconds an element or a matrix operation shows `null`, with no annunciator lit, and does nothing on release (check 86). The core has no clock, so the front end calls `Calculator::hold_timeout()`, or lets `Driver` do it.
-- *Unverified:* the element display outside USER mode, for STO and RCL arithmetic, and for a two-digit row or column; the `null` of a matrix operation; the descriptor shown during one.
+- **Acting on release,** in Run mode only: SST shows its line and then runs it (p. 83). The key that ends an instruction on a matrix element shows the element, `A  1,1` (p. 144, check 86). The instructions are STO and RCL in all their forms, x⇄, DSE and ISG, with a matrix letter or with (i) when I holds a descriptor. A matrix operation shows the descriptor of its result as it is before the operation (p. 149).
+- **`null`:** after about 3 seconds an element or a matrix operation shows `null`, with no annunciator lit, and does nothing on release (check 86), except that a number being keyed in has ended. The core has no clock, so the front end calls `Calculator::hold_timeout()`, or lets `Driver` do it.
+- **Errors while held:** an element that does not exist shows its error when the key goes down, and so does a matrix operation that fails, except that Error 10, and Error 0 for a 0 on the diagonal of an LU form, wait for the release. An error that depends on the value of the element, such as `STO ÷ A` by 0, also waits.
 
 A held SST or BST does not scroll through the program in P/R mode, as it does on the calculator.
 
 ## Functions
 
+- **Poles that overflow:** TANH⁻¹ of ±1 is ±9.999999999E99 with flag 9 set, and Error 0 only beyond that, as the Handbook lists it. x! of a negative integer is −9.999999999E99 with flag 9 set.
 - **tan at an exact pole** overflows to +9.999999999E99 whatever the sign of the angle (checks 13 and 110).
 - **→H.MS** works in two passes, with every operation rounded to 10 digits: step(v) = int(v) + 0.6 × frac(v), and the result is step(step(|x|) × 100) ÷ 100 with the sign of x. This model is fitted to checks 14 and 109; it is not taken from HP's routine. →H is exact and rounded once.
 - **RAN#** uses seed′ = (1574352261 × seed + 1017980433) mod 10¹⁰, with an initial seed of 0. STO RAN# drops the sign. Below 1 the seed is the first ten decimals, cut; from 1 up it is the mantissa as a fraction, so 12.5 gives 0.125 (pp. 48–49, check 106).
@@ -106,10 +109,11 @@ A held SST or BST does not scroll through the program in P/R mode, as it does on
 
 ## Programs
 
-- **Position:** the current line runs next; at line 000 that is line 001. Running or skipping past the last line acts as RTN.
+- **Position:** the current line runs next; at line 000 that is line 001. Running past the last line acts as RTN and, like RTN, enables stack lift. A skip on the last line goes on at line 001.
+- **Stopping past the last line,** with SST or with R/S as the last line, leaves the position at line 000 and the returns pending. The next SST or R/S takes them first: it goes on after the GSB, or gives f(x) to a SOLVE or ∫. A number that SST keyed in from the last line stays open.
 - **`Calculator::step(max_ops)`** runs at most `max_ops` lines and returns `Running`, `Paused` (after PSE) or `Stopped`, so an endless program cannot hang the caller. Each line runs through the same code as a key press, so digit entry, stack lift and flag 9 follow the same rules.
 - **A key pressed while a program runs** stops it and does nothing else (check 19).
-- **Branches** search forward from the line after the branch and wrap around (p. 77). GTO I and GSB I take a label from a positive I and a line number from a negative one (p. 109, check 21). `Label` holds the number of the indirect-branching table (p. 107): 0–9, then .0–.9 as 10–19, then A–E as 20–24.
+- **Branches** search forward from the line after the branch and wrap around (p. 77). GTO I and GSB I take a label from a positive I and a line number from a negative one (p. 109, check 21). Between −1 and 0 it is label 0. `Label` holds the number of the indirect-branching table (p. 107): 0–9, then .0–.9 as 10–19, then A–E as 20–24.
 - **An error** stops the program at the failing line. R/S in a program stops at the line after it (check 20).
 - **Pending returns** are cleared from the keyboard by RTN, GSB, GTO, GTO CHS nnn and CLEAR PRGM, and by any edit (checks 23, 23b and 44), so a return never points into a changed program. The limit is seven (p. 105).
 - **P/R mode** records every programmable key. ←, SST, BST, GTO CHS nnn, CLEAR PRGM and MEM edit or show the program instead. SST and BST wrap at the ends (check 18). Nothing changes the stack, the registers or the flags, except that ON still clears flag 9.
@@ -122,17 +126,17 @@ A held SST or BST does not scroll through the program in P/R mode, as it does on
 - **A new number zeroes imaginary X,** after the lift, unless the last operation that was not neutral was ← or CLx. ← and CLx clear a pending zeroing, which is the only rule that fits the diagrams on both p. 126 and p. 127.
 - **Angles:** the trigonometric functions use radians in complex mode, and →P and →R the angle mode.
 - **Principal branches** follow AFH pp. 60–62. A point on a cut takes the value of the side drawn solid: √, LN and LOG the upper side of the negative real axis, SIN⁻¹ the lower side for x > 1.
-- **Real arguments** give the real-mode result when every imaginary part is 0, so 2³ is exactly 8. Where the real function would be Error 0, the complex value is given instead: √−5, LN −1. An undefined point is Error 0 (p. 130, checks 49 and 80); the poles of the inverse functions are *unverified*.
+- **Real arguments** give the real-mode result when every imaginary part is 0, so 2³ is exactly 8. Where the real function would be Error 0, the complex value is given instead: √−5, LN −1. An undefined point is Error 0 (p. 130, checks 49 and 80). The poles of TAN⁻¹ (±i) and TANH⁻¹ (±1) overflow instead: the infinite part is ±9.999999999E99 and the other part 0.
 - **Accuracy:** + − × and x² round once for each part. The other functions are computed in `f64`, with a relative error of about 5×10⁻¹⁰. A yˣ whose angle is above about 10⁶ radians can lose a digit or two.
 - **Tests:** x=0, TEST 0, TEST 5 and TEST 6 compare complex numbers (p. 132), and the others the real parts.
-- **Statistics:** x̄ and RCL Σ+ push twice. After ← or CLx, both pushed values keep the old imaginary X (check 50; for s, L.R. and RCL Σ+ *unverified*). ŷ,r lifts the imaginary stack once and zeroes imaginary X and Y (check 81).
+- **Statistics:** x̄ and RCL Σ+ push twice. So do s and L.R. After ← or CLx, both pushed values keep the old imaginary X (check 50). ŷ,r lifts the imaginary stack once and zeroes imaginary X and Y (check 81).
 
 ## Matrices
 
 ### Values and elements
 
 - **A register holds a `Value`,** a number or the descriptor of a matrix. `Real::try_from(value)` fails for a descriptor, so it cannot be taken for the number 0. The imaginary stack holds only numbers. A descriptor used as a number is Error 1, and a number where a matrix is needed Error 11.
-- **Row and column** are the absolute values of the integer parts of R0 and R1, or of Y and X in the `g` forms. Outside the matrix is Error 3.
+- **Row and column** are the absolute values of the integer parts of R0 and R1, or of Y and X in the `g` forms. Outside the matrix is Error 3. A descriptor as the row or column is Error 1, unless the other one is 0 or the column is 100 or more, which is Error 3.
 - **USER mode** moves R1, then R0, to the next element after each STO or RCL, and after the last one sets both to 1 (pp. 144–146). In a program, that last step skips the next line (p. 176). The register that moves keeps its sign and fraction: −1.5 becomes −2.5. STO and RCL of an element keyed in in USER mode are instructions of their own, shown with `u` in the listing.
 - **With a number in I,** `STO g (i)` and `RCL g (i)` use register (i). They consume the row and the column but ignore them, even if they are descriptors (checks 25, 25b, 25c and 54). The USER forms of STO (i) and RCL (i) then leave R0 and R1 alone (checks 53 and 78).
 - **DIM** keeps the elements in row order, drops extra ones and adds zeros (pp. 142–143). A row or column count of 0 gives a 0×0 matrix.
@@ -162,11 +166,11 @@ Both run the function through the program executor. `math/solve.rs` and `math/in
 - **Before each call** x fills X, Y, Z and T. In complex mode the imaginary stack is zeroed too, and only the real part of the result is used (AFH p. 63, checks 1, 2 and 114).
 - **SOLVE's first calls** are at the estimate in Y, then at the one in X (check 29b). If both are the same, the first call is at that value moved by one unit in its seventh digit, away from zero (checks 29 and 29c).
 - **Results of SOLVE:** the root in X, the previous estimate in Y and the function value in Z (p. 192). Without a root it is Error 8, or, in a program, it skips the next line.
-- **Results of ∫:** the integral in X, its uncertainty in Y and the limits in Z and T (pp. 201–202). LASTx holds the current approximation while it runs (p. 257). Equal limits give 0 with the uncertainty 0 (*unverified*).
+- **Results of ∫:** the integral in X, its uncertainty in Y and the limits in Z and T (pp. 201–202). LASTx holds the current approximation while it runs (p. 257). Equal limits give 0 with the uncertainty 0.
 - **The uncertainty** comes from the display format: each sample adds half a unit in the last digit that the display would show of it (pp. 245–248).
 - **From the keyboard,** starting either one clears the pending returns. In a program it needs a return of its own and one for each call (p. 192), or it is Error 5. SOLVE inside SOLVE and ∫ inside ∫ are Error 7, but each works inside the other.
-- **An error in the function** stops at the failing line, and R/S runs that line again and goes on (checks 28b and 63). A descriptor returned by the function is Error 1 and ends the SOLVE or ∫ (*unverified*).
-- **SST** on a SOLVE line also runs the function's LBL line. SST on the function's RTN stops at that line for the next call (check 72). For ∫ this is *unverified*.
+- **An error in the function** stops at the failing line, and R/S runs that line again and goes on (checks 28b and 63). A descriptor returned by the function is Error 1 and ends the SOLVE or ∫, which differs from the firmware (see [known-differences.md](known-differences.md)).
+- **SST** on a SOLVE or ∫ line also runs the function's LBL line. SST on the function's RTN stops at that line for the next call (check 72).
 - **Limits that are the emulator's own:** a search ends after 100,000 calls (`solve::MAX_EVALUATIONS`) and an integration after 65,535 samples (`integrate::MAX_ITERATIONS`). They stop a function that would otherwise run for ever.
 
 ## Program files

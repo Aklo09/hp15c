@@ -108,12 +108,12 @@ impl Entry {
 
     /// Types EEX, which starts the exponent.
     ///
-    /// With no digits typed, or a zero mantissa, the mantissa becomes 1 (a typed decimal
-    /// point is dropped). Ignored if the exponent has been started already, if more than
-    /// seven digits precede the decimal point (leading zeros count, which is
-    /// *unverified*), or if the mantissa is nonzero and smaller than 0.000001 (Owner's
-    /// Handbook, section 1, "Keying in exponents"; hardware check 8). Entry then goes on
-    /// as if EEX had not been pressed.
+    /// With no digits typed, or a zero mantissa of any length, the mantissa becomes 1 (a
+    /// typed decimal point is dropped). Ignored if the exponent has been started already.
+    /// Also ignored, for a nonzero mantissa, if more than seven digits precede the decimal
+    /// point or if the first seven digits are all zeros, as in 0.0000001 (Owner's
+    /// Handbook, section 1, "Keying in exponents"; hardware check 8). Leading zeros count
+    /// as digits. Entry then goes on as if EEX had not been pressed.
     ///
     /// `0` EEX shows `1       00` and `0.0` EEX does too, then `5` shows `1       05`
     /// (hardware checks 36 and 67); `0 0 EEX` and `. EEX` show it too (checks 82 and 88).
@@ -122,19 +122,19 @@ impl Entry {
         if self.exponent.is_some() {
             return;
         }
-        let int_len = self.point.unwrap_or(self.digits.len());
-        if int_len > EXPONENT_MANTISSA_DIGITS {
-            return;
-        }
-        // Position of the first nonzero digit; its place value is 10^(int_len - 1 - k).
-        if let Some(k) = self.digits.iter().position(|&d| d != Digit::D0)
-            && k > int_len + 5
-        {
-            return;
-        }
-        if self.digits.iter().all(|&d| d == Digit::D0) {
-            self.digits = vec![Digit::D1];
-            self.point = None;
+        match self.digits.iter().position(|&d| d != Digit::D0) {
+            None => {
+                self.digits = vec![Digit::D1];
+                self.point = None;
+            }
+            // The exponent leaves room for seven digits, which must hold every digit
+            // before the point and at least one that is not 0.
+            Some(first_nonzero) => {
+                let int_len = self.point.unwrap_or(self.digits.len());
+                if int_len > EXPONENT_MANTISSA_DIGITS || first_nonzero >= EXPONENT_MANTISSA_DIGITS {
+                    return;
+                }
+            }
         }
         self.exponent = Some(ExponentEntry::default());
     }
@@ -157,19 +157,22 @@ impl Entry {
 
     /// Deletes the last character typed (`←`).
     ///
-    /// The characters, last first, are: the exponent digits (one per press, then the
-    /// exponent itself), the decimal point if it ends the number, then mantissa digits.
+    /// The characters, last first, are: the exponent digits (one per press), the minus
+    /// sign of the exponent, the exponent itself, the decimal point if it ends the number,
+    /// then mantissa digits.
     ///
     /// A mantissa left at zero loses its minus sign, as the calculator has no negative
-    /// zero during entry (`0 1 CHS ←` shows `0`; *unverified*).
+    /// zero during entry: `0 1 CHS ←` shows `0`.
     ///
     /// Returns `false` when nothing is left to show.
     pub fn backspace(&mut self) -> bool {
         if let Some(exp) = &mut self.exponent {
-            if exp.value == 0 {
-                self.exponent = None;
-            } else {
+            if exp.value != 0 {
                 exp.value /= 10;
+            } else if exp.negative {
+                exp.negative = false;
+            } else {
+                self.exponent = None;
             }
         } else if self.point == Some(self.digits.len()) {
             self.point = None;
@@ -339,13 +342,21 @@ mod tests {
         assert_eq!(typed("1234567e").text(), "1,234,567 00");
         assert_eq!(typed(".000001e").text(), "0.000001 00");
         assert_eq!(typed(".000001e").value(), Real::from_scaled(1, -6));
-        // Leading zeros count towards the seven digits (*unverified*); a zero mantissa is
-        // replaced by 1.
+        // Leading zeros count towards the seven digits; a zero mantissa is replaced by 1,
+        // whatever its length. The original firmware gives all of these.
         assert_eq!(typed("00000001e").text(), "00,000,001");
         assert_eq!(typed("0000001e").text(), "0,000,001 00");
         assert_eq!(typed("001e").text(), "001     00");
         assert_eq!(typed("0e").text(), "1       00");
         assert_eq!(typed("0.0000000e").text(), "1       00");
+        assert_eq!(typed("00000000e").text(), "1       00");
+        assert_eq!(typed("00000000.e").text(), "1       00");
+        assert_eq!(typed("0000000000.5e3").text(), "1       03");
+        // Seven zeros first, then something else: ignored.
+        assert_eq!(typed("0000000.5e3").text(), "0,000,000.53");
+        assert_eq!(typed("00000.00001e").text(), "00,000.00001");
+        assert_eq!(typed("00000.001e").text(), "00,000.001");
+        assert_eq!(typed("00000.01e").text(), "00,000.01 00");
     }
 
     #[test]
@@ -389,11 +400,33 @@ mod tests {
         assert_eq!(typed("0e~5").text(), "1      -05");
         assert_eq!(typed("1~").text(), "-1");
         assert_eq!(typed("1~~").text(), "1");
-        // Backspacing down to zero drops the sign (*unverified*).
+        // Backspacing down to zero drops the sign, as in the original firmware.
         let e = typed("01~<");
         assert_eq!(e.text(), "0");
         assert_eq!(e.value(), Real::ZERO);
         assert_eq!(typed("01~<5").text(), "05");
+    }
+
+    #[test]
+    fn backspace_drops_the_sign_of_the_exponent_before_the_exponent() {
+        // From the original firmware.
+        let mut e = typed("2.5e12~");
+        let shown: Vec<_> = (0..6)
+            .map(|_| {
+                e.backspace();
+                e.text()
+            })
+            .collect();
+        let expected = [
+            "2.5     -01",
+            "2.5     -00",
+            "2.5      00",
+            "2.5",
+            "2.",
+            "2",
+        ];
+        assert_eq!(shown, expected);
+        assert_eq!(typed("1e~<3").text(), "1       03");
     }
 
     #[test]

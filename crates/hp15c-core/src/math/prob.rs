@@ -19,6 +19,7 @@
 
 // The random number generator behind RAN# is `Rng` below. It is internal to the calculator.
 
+use super::sci::rounded;
 use super::wide::{Rounding, Wide};
 use crate::error::Error;
 use crate::invariant::Invariant;
@@ -144,7 +145,7 @@ fn gamma_plus_one(x: Real) -> f64 {
     PI / (sign * (PI * d.to_f64()).sin() * gamma(-x.to_f64()))
 }
 
-/// Returns `x!` for a non-negative integer `x`, or Γ(x + 1) when `x` is not an integer.
+/// Returns `x!` for a non-negative integer `x`, or Γ(x + 1) for any other number.
 ///
 /// An integer from 0 to 69 is computed with 27 digits and rounded once to 10: `69!` is
 /// `1.711224524E98`. From `70!` up, and for an integer of 10 digits or more, the result
@@ -156,45 +157,48 @@ fn gamma_plus_one(x: Real) -> f64 {
 /// so the result keeps its digits. A result above the range clamps and sets `overflow`;
 /// one below `1E-99` becomes 0.
 ///
-/// # Errors
-///
-/// Returns [`Error::ImproperMath`] if `x` is a negative integer.
+/// At a negative integer, where Γ has a pole, the result is `-9.999999999E99` and sets
+/// `overflow`.
 ///
 /// # Examples
 ///
 /// ```
+/// use hp15c_core::Real;
 /// use hp15c_core::math::prob::factorial;
-/// use hp15c_core::{Error, Real};
 ///
-/// assert_eq!(factorial(Real::from(5_u8))?.value, Real::from(120_u8));
+/// assert_eq!(factorial(Real::from(5_u8)).value, Real::from(120_u8));
 ///
 /// // 70! is above the range.
-/// let too_big = factorial(Real::from(70_u8))?;
+/// let too_big = factorial(Real::from(70_u8));
 /// assert!(too_big.overflow);
 /// assert_eq!(too_big.value, "9.999999999e99".parse()?);
 ///
 /// // Γ(1.5) is √π / 2, and (−½)! is Γ(½) = √π.
-/// assert_eq!(factorial("0.5".parse()?)?.value.to_string(), "8.862269255E-1");
-/// assert_eq!(factorial("-0.5".parse()?)?.value.to_string(), "1.772453851E0");
+/// assert_eq!(factorial("0.5".parse()?).value.to_string(), "8.862269255E-1");
+/// assert_eq!(factorial("-0.5".parse()?).value.to_string(), "1.772453851E0");
 ///
-/// assert_eq!(factorial(-Real::ONE), Err(Error::ImproperMath));
+/// // (−1)! is Γ(0), a pole.
+/// let pole = factorial(-Real::ONE);
+/// assert!(pole.overflow);
+/// assert_eq!(pole.value, "-9.999999999e99".parse()?);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub fn factorial(x: Real) -> Result<Arith, Error> {
+pub fn factorial(x: Real) -> Arith {
     if x.is_integer() {
         if x.is_negative() {
-            return Err(Error::ImproperMath);
+            // The original firmware gives this sign at every pole.
+            return Real::from_wide(true, 1, 200);
         }
         let Some(n) = x.to_i64().map(i64::unsigned_abs).filter(|&n| n < 70) else {
-            return Ok(Real::from_wide(false, 1, 200));
+            return Real::from_wide(false, 1, 200);
         };
         let mut product = Wide::ONE;
         for i in 2..=n {
             product = times(product, int(i));
         }
-        return Ok(product.to_real());
+        return product.to_real();
     }
-    Real::from_f64(gamma_plus_one(x))
+    rounded(gamma_plus_one(x))
 }
 
 /// Checks that `y` and `x` are non-negative integers below 10^10 with `x ≤ y`.
@@ -364,18 +368,20 @@ mod tests {
 
     #[test]
     fn exact_factorials() {
-        assert_eq!(factorial(n(0)).unwrap().value, n(1));
-        assert_eq!(factorial(n(5)).unwrap().value, n(120));
-        assert_eq!(factorial(n(10)).unwrap().value, n(3_628_800));
-        let big = factorial(n(69)).unwrap();
+        assert_eq!(factorial(n(0)).value, n(1));
+        assert_eq!(factorial(n(5)).value, n(120));
+        assert_eq!(factorial(n(10)).value, n(3_628_800));
+        let big = factorial(n(69));
         assert_eq!(big.value.to_string(), "1.711224524E98");
         assert!(!big.overflow);
-        assert!(factorial(n(70)).unwrap().overflow);
-        assert!(factorial(Real::from_scaled(1, 20)).unwrap().overflow);
-        assert_eq!(
-            factorial(-Real::from_scaled(3, 0)),
-            Err(Error::ImproperMath)
-        );
+        assert!(factorial(n(70)).overflow);
+        assert!(factorial(Real::from_scaled(1, 20)).overflow);
+        // The poles, with the sign the original firmware gives at every one.
+        for x in [n(1), n(2), n(3), Real::from_scaled(1, 50)] {
+            let pole = factorial(-x);
+            assert_eq!(pole.value, -Real::MAX);
+            assert!(pole.overflow);
+        }
     }
 
     #[test]
@@ -400,7 +406,7 @@ mod tests {
         // So x! = 10⁹ / 1.00000000042278 = 999 999 999.57722, which rounds to
         // 9.999999996E8.
         let x = -Real::from_scaled(2_000_000_001, -9);
-        assert_eq!(factorial(x).unwrap().value.to_string(), "9.999999996E8");
+        assert_eq!(factorial(x).value.to_string(), "9.999999996E8");
     }
 
     #[test]
@@ -409,7 +415,7 @@ mod tests {
         // with ε = −10⁻⁹ and ψ(3) = 1.5 − γ = 0.92278433509. So Γ = −5·10⁸ · (1 −
         // 0.92278433509·10⁻⁹) = −499 999 999.53861, which rounds to −4.999999995E8.
         let x = -Real::from_scaled(3_000_000_001, -9);
-        assert_eq!(factorial(x).unwrap().value.to_string(), "-4.999999995E8");
+        assert_eq!(factorial(x).value.to_string(), "-4.999999995E8");
     }
 
     #[test]
@@ -418,18 +424,18 @@ mod tests {
         // ψ(11) = H₁₀ − γ = 2.9289682540 − 0.5772156649 = 2.3517525891. So
         // 3 628 800 · (1 − 2.3517525891·10⁻⁹) = 3 628 799.9914660.
         let x = Real::from_scaled(9_999_999_999, -9);
-        assert_eq!(factorial(x).unwrap().value.to_string(), "3.628799991E6");
+        assert_eq!(factorial(x).value.to_string(), "3.628799991E6");
         // x = 9.876543219: Γ(10.876543219), from a 50-digit Stirling series, is
         // 2 716 353.37044.
         let x = Real::from_scaled(9_876_543_219, -9);
-        assert_eq!(factorial(x).unwrap().value.to_string(), "2.716353370E6");
+        assert_eq!(factorial(x).value.to_string(), "2.716353370E6");
     }
 
     #[test]
     fn non_integer_factorial() {
-        let half = factorial(Real::from_scaled(5, -1)).unwrap().value;
+        let half = factorial(Real::from_scaled(5, -1)).value;
         assert_eq!(half.to_string(), "8.862269255E-1");
-        assert!(factorial(Real::from_scaled(695, -1)).is_ok());
+        assert!(!factorial(Real::from_scaled(695, -1)).overflow);
     }
 
     #[test]

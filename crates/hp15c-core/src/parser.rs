@@ -284,6 +284,13 @@ impl Parser {
         self.gold
     }
 
+    /// Returns `true` after `STO g` and `RCL g`, which wait for a matrix.
+    ///
+    /// The calculator shows the `g` annunciator in this state.
+    pub fn awaiting_blue_argument(&self) -> bool {
+        matches!(self.pending, Some(Pending::RowCol { .. }))
+    }
+
     /// Returns `true` if USER mode is on.
     pub fn user_mode(&self) -> bool {
         self.user
@@ -306,28 +313,24 @@ impl Parser {
         };
     }
 
-    /// Processes one key press and returns the completed op, if this key completes one.
-    ///
-    /// `ON` resets the parser. `f` and `g` set the prefix, replacing the other one. A key
-    /// that does not fit after a pending instruction cancels the instruction and is then
-    /// handled as a fresh key, or as a key after `f` if the instruction had an `f` (see
-    /// [`Parser::feed_checked`]).
+    /// Processes one key press like [`Parser::feed_checked`] and returns only the op.
+    #[cfg(test)]
     pub fn feed(&mut self, key: Key) -> Option<Op> {
         self.feed_checked(key).0
     }
 
-    /// Processes one key press like [`Parser::feed`], and also says whether the key
-    /// cancelled a pending instruction because it did not fit.
+    /// Processes one key press. Returns the completed op, if this key completes one, and
+    /// whether the key cancelled a pending instruction because it did not fit.
     ///
-    /// A cancelled key still gives its own op, if it completes one, so a caller that
-    /// needs exactly the keys of one instruction checks the flag.
+    /// `f` and `g` set the prefix, replacing the other one, and `ON` resets the parser.
     ///
-    /// The cancelling key is then handled as if no instruction had been pending: `f` and
-    /// `g` start their prefix, and any other key acts as itself (`GTO SIN` gives SIN).
-    /// The exceptions are `ON`, which resets the parser, and `←`, which only cancels.
-    /// After the `f` of a pending instruction the key is handled as if it followed that
-    /// `f` (`GTO f SIN` starts DIM and `GTO f CHS` starts MATRIX; hardware checks 41, 65
-    /// and 71).
+    /// A cancelling key still gives its own op, if it completes one, so a caller that
+    /// needs exactly the keys of one instruction checks the flag. The key is handled as if
+    /// no instruction had been pending: `f` and `g` start their prefix, and any other key
+    /// acts as itself (`GTO SIN` gives SIN and `GTO ←` gives ←). After the `f` of a
+    /// pending instruction it is handled as if it followed that `f` (`GTO f SIN` starts
+    /// DIM and `GTO f CHS` starts MATRIX; hardware checks 41, 65 and 71). The `g` of
+    /// `STO g` and `RCL g` works the same way (`STO g TAN` gives TAN⁻¹).
     pub fn feed_checked(&mut self, key: Key) -> (Option<Op>, bool) {
         if key == Key::On {
             self.reset();
@@ -348,13 +351,13 @@ impl Parser {
                 return (op, false);
             }
         }
-        if key == Key::Backspace {
-            return (None, true);
-        }
         // After the `f` of the instruction the key is handled as if pressed right after
-        // that `f` (`GTO f SIN` is DIM, `GTO f CHS` is MATRIX; checks 41 and 65).
+        // that `f` (`GTO f SIN` is DIM, `GTO f CHS` is MATRIX; checks 41 and 65). The
+        // original firmware treats the `g` of `STO g` and `RCL g` the same way.
         if gold {
             self.prefix = Prefix::F;
+        } else if matches!(pending, Pending::RowCol { .. }) {
+            self.prefix = Prefix::G;
         }
         (self.feed_fresh(key), true)
     }
@@ -849,14 +852,14 @@ mod tests {
             run(&[Key::Gto, Key::F, Key::F, Key::D7, Key::D2]),
             vec![Op::Format(FormatKind::Fix, FormatArg::Number(Digit::D2))]
         );
-        // ← only cancels, also after the f inside the instruction; ON resets.
+        // So is ←, which is CLEAR PREFIX after the f inside the instruction; ON resets.
         assert_eq!(
             run(&[Key::Gto, Key::Backspace, Key::D1]),
-            vec![Op::Digit(Digit::D1)]
+            vec![Op::Backspace, Op::Digit(Digit::D1)]
         );
         assert_eq!(
             run(&[Key::Gto, Key::F, Key::Backspace, Key::D1]),
-            vec![Op::Digit(Digit::D1)]
+            vec![Op::ClearPrefix, Op::Digit(Digit::D1)]
         );
         assert_eq!(
             run(&[Key::Gto, Key::On, Key::D1]),
@@ -879,7 +882,7 @@ mod tests {
         );
         assert!(p.is_idle());
         assert_eq!(p.feed_checked(Key::Sto), (None, false));
-        assert_eq!(p.feed_checked(Key::Backspace), (None, true));
+        assert_eq!(p.feed_checked(Key::Backspace), (Some(Op::Backspace), true));
         assert_eq!(p.feed_checked(Key::Sto), (None, false));
         assert_eq!(p.feed_checked(Key::D1), (Some(Op::Sto(reg_n(1))), false));
     }
@@ -1465,18 +1468,21 @@ mod tests {
             vec![Op::RclRowCol(ElementArg::Indirect)]
         );
         // After STO g only A to E and (i) are valid, and neither f nor an operator may
-        // come between: the key cancels STO and is then a fresh key. A fresh f or g starts
-        // its prefix, so the 7 is FIX's argument (no op yet) or g 7, DEG.
+        // come between: the key cancels STO and is then handled as if it followed that g.
+        // A fresh f or g starts its prefix, so the 7 is FIX's argument (no op yet) or
+        // g 7, DEG. From the original firmware.
         let seven = Op::Digit(Digit::D7);
-        for (bad, fresh) in [
-            (Key::Tan, vec![Op::Monadic(MonadicFn::Tan), seven]),
-            (Key::D1, vec![Op::Digit(Digit::D1), seven]),
-            (Key::Sin, vec![Op::Monadic(MonadicFn::Sin), seven]),
+        for (bad, after_g) in [
+            (Key::Tan, vec![Op::Monadic(MonadicFn::Atan), seven]),
+            (Key::D1, vec![Op::ToPolar, seven]),
+            (Key::Sin, vec![Op::Monadic(MonadicFn::Asin), seven]),
+            (Key::Backspace, vec![Op::ClearX, seven]),
+            (Key::D4, vec![Op::SetFlag(FlagArg::Number(Digit::D7))]),
             (Key::F, vec![]),
             (Key::G, vec![Op::SetAngle(AngleMode::Deg)]),
-            (Key::RunStop, vec![Op::RunStop, seven]),
+            (Key::RunStop, vec![Op::ProgramMode, seven]),
         ] {
-            assert_eq!(run(&[Key::Sto, Key::G, bad, Key::D7]), fresh, "{bad:?}");
+            assert_eq!(run(&[Key::Sto, Key::G, bad, Key::D7]), after_g, "{bad:?}");
         }
         assert_eq!(
             run(&[Key::Sto, Key::Add, Key::G, Key::Sqrt]),

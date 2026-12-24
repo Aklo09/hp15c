@@ -2,10 +2,9 @@
 
 use crate::exec::Run;
 use crate::keys;
+use crate::matrix::Value;
 use crate::storage::Place;
-use crate::{
-    Calculator, ElementArg, Key, MatrixFn, MatrixName, MonadicFn, Op, ParseKeyError, RegArg,
-};
+use crate::{Calculator, Error, Key, MatrixFn, MatrixName, MonadicFn, Op, ParseKeyError};
 
 /// What the display shows in place of its usual content until the next key press.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -139,13 +138,16 @@ impl Calculator {
     ///
     /// - `SST` shows the program line it will run, such as `001-42,21,11` (Owner's
     ///   Handbook p. 83).
-    /// - The matrix letter A to E that completes a `STO` or `RCL` of an element (with or
-    ///   without `+ − × ÷`, and in USER mode) shows the matrix name and the element's row
-    ///   and column, such as `A  1,1`. The advance of R0 and R1 in USER mode also waits
-    ///   for the release. If the element does not exist, or R0 or R1 holds a descriptor,
-    ///   the key acts at once and the error shows.
+    /// - The last key of an instruction on a matrix element shows the matrix name and the
+    ///   element's row and column, such as `A  1,1`. The instructions are `STO` and `RCL`
+    ///   in all their forms, `x⇄`, `DSE` and `ISG`, with a matrix letter or with `(i)`
+    ///   when I holds a descriptor. The advance of R0 and R1 in USER mode also waits for
+    ///   the release. If the element does not exist, or its row or column is a
+    ///   descriptor, the key acts at once and the error shows.
     /// - A matrix operation that stores into the result matrix (`+ − × ÷` and `1/x` with
-    ///   a descriptor, MATRIX 5, 6 and 9) shows the descriptor of the result matrix.
+    ///   a descriptor, MATRIX 5, 6 and 9) shows the descriptor of the result matrix. If it
+    ///   fails, the key acts at once and the error shows, except that Error 10, and
+    ///   Error 0 for a matrix that cannot be inverted, wait for the release.
     ///
     /// The displays of MEM, `f (i)` and `f CLEAR PREFIX` end at the release. `BST` in Run
     /// mode moves back one line at once and shows that line until the release; with
@@ -198,9 +200,10 @@ impl Calculator {
 
     /// Tells the calculator that the held key has been down for about 3 seconds.
     ///
-    /// This cancels a matrix element STO or RCL, or a matrix operation, that waits for
+    /// This cancels an instruction on a matrix element, or a matrix operation, that waits for
     /// the release (see [`Calculator::hold`]). The display shows `null` without
-    /// annunciators until the release, which then does nothing. Any other held key is
+    /// annunciators until the release, which then does nothing. A number that was being
+    /// keyed in is complete: the next digit starts a new one. Any other held key is
     /// unaffected: `SST` still runs its line at the release. Does nothing if no key is
     /// held.
     ///
@@ -226,12 +229,13 @@ impl Calculator {
     /// # Ok::<(), hp15c_core::ParseKeyError>(())
     /// ```
     pub fn hold_timeout(&mut self) {
-        // Measured for the element of a USER-mode STO (hardware check 86); the other
-        // cases are inferred.
+        // Measured for the element of a USER-mode STO (hardware check 86), and for the
+        // other cases and the end of the number on the original firmware.
         if let Some(Held::Deferred { cancel, .. }) = &mut self.held
             && *cancel == Cancel::Armed
         {
             *cancel = Cancel::Cancelled;
+            self.end_entry();
         }
     }
 
@@ -281,8 +285,13 @@ impl Calculator {
             self.flags.set_overflow(false);
             return;
         }
-        let Some(op) = self.parser.feed(key) else {
-            return;
+        let (op, cancelled) = self.parser.feed_checked(key);
+        let op = match op {
+            // A ← that cancels an instruction clears X, even with a number being keyed in
+            // or flag 9 set. The original firmware does this.
+            Some(Op::Backspace) if cancelled && !self.program_mode => Op::ClearX,
+            Some(op) => op,
+            None => return,
         };
         if hold && let Some((shows, cancel)) = self.defer(op) {
             self.held = Some(Held::Deferred { op, shows, cancel });
@@ -301,43 +310,61 @@ impl Calculator {
     /// Returns what a held key shows and whether a timeout cancels it, or `None` if `op`
     /// acts at once.
     ///
-    /// The operations that act on release are `SST`, the element of a matrix STO or RCL,
-    /// and a matrix operation that stores into the result matrix.
+    /// The operations that act on release are `SST`, one that reads or writes a matrix
+    /// element, and a matrix operation that stores into the result matrix.
     fn defer(&self, op: Op) -> Option<(Shown, Cancel)> {
         if self.program_mode {
             return None;
         }
         match op {
             Op::SingleStep => {
-                let line = self.program.current().max(1);
+                let Some(line) = self.next_line() else {
+                    return Some((Shown::Line(0), Cancel::Never));
+                };
                 // SST defers nothing on a line that does not exist.
                 self.program
                     .line(line)
                     .is_some()
                     .then_some((Shown::Line(line), Cancel::Never))
             }
-            Op::Sto(reg @ RegArg::Matrix(_))
-            | Op::Rcl(reg @ RegArg::Matrix(_))
-            | Op::StoArith(_, reg @ RegArg::Matrix(_))
-            | Op::RclArith(_, reg @ RegArg::Matrix(_)) => self.shown_element(reg),
-            Op::StoUser(arg) | Op::RclUser(arg) if matches!(arg, ElementArg::Matrix(_)) => {
-                self.shown_element(arg.into())
+            Op::Sto(reg)
+            | Op::Rcl(reg)
+            | Op::StoArith(_, reg)
+            | Op::RclArith(_, reg)
+            | Op::Exchange(reg)
+            | Op::Isg(reg)
+            | Op::Dse(reg) => Self::shown_element(self.resolve(reg)),
+            Op::StoUser(arg) | Op::RclUser(arg) => Self::shown_element(self.resolve(arg.into())),
+            Op::StoRowCol(arg) | Op::RclRowCol(arg) => {
+                Self::shown_element(self.element_by_stack(arg))
             }
-            op if self.writes_result_matrix(op) => {
+            op if self.writes_result_matrix(op) && !self.fails_at_once(op) => {
                 Some((Shown::Descriptor(self.matrices.result()), Cancel::Armed))
             }
             _ => None,
         }
     }
 
-    /// Returns the display of the element `reg` names at R0 and R1, which a timeout
-    /// cancels, or `None` if the element cannot be resolved.
-    fn shown_element(&self, reg: RegArg) -> Option<(Shown, Cancel)> {
+    /// Returns `true` if the matrix operation `op` shows an error as soon as its key goes
+    /// down. Two errors wait for the release: Error 10, for a result matrix that does not
+    /// fit in memory, and Error 0 for a zero on the diagonal of an LU form. A division by
+    /// the number 0 does not wait.
+    fn fails_at_once(&self, op: Op) -> bool {
+        match self.clone().press_op(op) {
+            Ok(()) | Err(Error::InsufficientMemory) => false,
+            Err(Error::ImproperMath) => matches!(self.stack.x_value(), Value::Number(_)),
+            Err(_) => true,
+        }
+    }
+
+    /// Returns the display of the matrix element at `place`, which a timeout cancels, or
+    /// `None` if `place` is a register or an error.
+    fn shown_element(place: Result<Place, Error>) -> Option<(Shown, Cancel)> {
         let Ok(Place::Element {
             matrix,
             row,
             column,
-        }) = self.resolve(reg)
+        }) = place
         else {
             return None;
         };

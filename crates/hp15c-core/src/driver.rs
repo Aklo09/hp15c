@@ -451,7 +451,7 @@ mod tests {
         assert_eq!(calc.display().text, "null");
         assert_eq!(driver.tick(&mut calc, 5.0), Wake::Idle);
         driver.release(&mut calc);
-        assert_eq!(calc.display().text, "7");
+        assert_eq!(calc.display().text, "7.0000");
     }
 
     #[test]

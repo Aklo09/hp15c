@@ -1346,6 +1346,31 @@ fn elements_out_of_range_are_error_3() {
     }
 }
 
+/// With a descriptor as the row or column and an impossible number as the other, the
+/// number decides the error. From the original firmware.
+#[test]
+fn a_descriptor_index_beside_a_bad_number() {
+    let descriptor = "RCL CHS sqrt";
+    for (row, column, error) in [
+        (descriptor, "1", 1),
+        (descriptor, "9 9", 1),
+        (descriptor, "1 0 0", 3),
+        (descriptor, "0", 3),
+        ("0", descriptor, 3),
+        ("1 0 0", descriptor, 1),
+        ("1 EEX 1 2", descriptor, 1),
+        (descriptor, descriptor, 1),
+    ] {
+        let mut calc = with_a_one_to_six();
+        calc.press_keys(&format!("{row} STO 0 {column} STO 1"))
+            .unwrap();
+        assert_fails_unchanged(&mut calc, "RCL sqrt", error);
+        let mut calc = with_a_one_to_six();
+        calc.press_keys(&format!("{row} ENTER {column}")).unwrap();
+        assert_fails_unchanged(&mut calc, "RCL g sqrt", error);
+    }
+}
+
 /// A descriptor where a number is needed is Error 1, and a matrix element holds a number.
 #[test]
 fn descriptors_with_elements_are_error_1() {

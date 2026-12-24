@@ -1109,29 +1109,30 @@ pub fn acos(z: Complex) -> Arith<Complex> {
 /// belongs to the right half-plane and the lower cut to the left one, so the real part on
 /// the axis is `+π/2` for `y > 1` and `−π/2` for `y < −1` (p. 61).
 ///
-/// # Errors
-///
-/// Returns [`Error::ImproperMath`] at the poles `z = ±i`.
+/// At the poles `z = ±i` the real part is 0, and the imaginary part clamps to
+/// `±9.999999999E99` and sets `overflow`.
 ///
 /// # Examples
 ///
 /// ```
 /// use hp15c_core::math::complex::{Complex, atan};
-/// use hp15c_core::Error;
 ///
 /// let z = Complex::new("1".parse()?, "1".parse()?);
-/// let w = atan(z)?.value;
+/// let w = atan(z).value;
 /// assert_eq!(w, Complex::new("1.017221968".parse()?, "0.4023594781".parse()?));
 /// // On the cut above `i`, the real part is +π/2.
 /// let on_cut = Complex::new("0".parse()?, "2".parse()?);
-/// let w = atan(on_cut)?.value;
+/// let w = atan(on_cut).value;
 /// assert_eq!(w, Complex::new("1.570796327".parse()?, "0.5493061443".parse()?));
-/// assert_eq!(atan(Complex::new("0".parse()?, "1".parse()?)), Err(Error::ImproperMath));
+///
+/// let pole = atan(Complex::new("0".parse()?, "1".parse()?));
+/// assert!(pole.overflow);
+/// assert_eq!(pole.value, Complex::new("0".parse()?, "9.999999999e99".parse()?));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub fn atan(z: Complex) -> ComplexResult {
+pub fn atan(z: Complex) -> Arith<Complex> {
     if let Some(r) = real_value(z, |x| sci::atan(x, AngleMode::Rad)) {
-        return Ok(r);
+        return r;
     }
     // The definition is Re = ½ atan2(2x, 1 − x² − y²) and
     // Im = ¼ ln((x² + (y + 1)²) / (x² + (y − 1)²)). The code evaluates Im as
@@ -1140,7 +1141,9 @@ pub fn atan(z: Complex) -> ComplexResult {
     let ym1 = minus_one(y_abs);
     let den = xf * xf + ym1 * ym1;
     if den == 0.0 {
-        return Err(Error::ImproperMath);
+        // The original firmware overflows here, with the sign of the imaginary part.
+        let im = Real::from_wide(z.im.is_negative(), 1, 200);
+        return im.map(|im| Complex::new(Real::ZERO, im));
     }
     let im = 0.25 * (4.0 * y_abs.to_f64() / den).ln_1p();
     let yf = z.im.to_f64();
@@ -1153,7 +1156,7 @@ pub fn atan(z: Complex) -> ComplexResult {
         // On the imaginary axis the real part is +π/2 above i and −π/2 below −i.
         re = -re;
     }
-    finish(re, if z.im.is_negative() { -im } else { im })
+    rounded_pair(re, if z.im.is_negative() { -im } else { im })
 }
 
 /// Returns the principal inverse hyperbolic sine `SINH⁻¹ z`, which is `−i SIN⁻¹(iz)` (p.
@@ -1215,28 +1218,28 @@ pub fn acosh(z: Complex) -> Arith<Complex> {
 /// The cuts are the real axis beyond ±1, inherited from [`atan`]: `TANH⁻¹ x` has
 /// imaginary part `−π/2` for `x > 1` and `+π/2` for `x < −1`.
 ///
-/// # Errors
-///
-/// Returns [`Error::ImproperMath`] at the poles `z = ±1`.
+/// At the poles `z = ±1` the real part clamps to `±9.999999999E99` and sets `overflow`,
+/// and the imaginary part is 0.
 ///
 /// # Examples
 ///
 /// ```
 /// use hp15c_core::math::complex::{Complex, atanh};
-/// use hp15c_core::Error;
 ///
 /// let z = Complex::real("2".parse()?);
-/// let w = atanh(z)?.value;
+/// let w = atanh(z).value;
 /// assert_eq!(w, Complex::new("0.5493061443".parse()?, "-1.570796327".parse()?));
-/// assert_eq!(atanh(Complex::real("1".parse()?)), Err(Error::ImproperMath));
+///
+/// let pole = atanh(Complex::real("1".parse()?));
+/// assert!(pole.overflow);
+/// assert_eq!(pole.value, Complex::real("9.999999999e99".parse()?));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub fn atanh(z: Complex) -> ComplexResult {
+pub fn atanh(z: Complex) -> Arith<Complex> {
     if let Some(r) = real_answer(z, sci::atanh) {
-        return Ok(r);
+        return r;
     }
-    let w = atan(Complex::new(-z.im, z.re))?;
-    Ok(w.map(|w| Complex::new(w.im, -w.re)))
+    atan(Complex::new(-z.im, z.re)).map(|w| Complex::new(w.im, -w.re))
 }
 
 /// Returns the result of the one-number function `f` on `z`, or `None` for a function
@@ -1272,13 +1275,13 @@ pub fn monadic(f: MonadicFn, z: Complex) -> Option<ComplexResult> {
         MonadicFn::Tan => tan(z),
         MonadicFn::Asin => Ok(asin(z)),
         MonadicFn::Acos => Ok(acos(z)),
-        MonadicFn::Atan => atan(z),
+        MonadicFn::Atan => Ok(atan(z)),
         MonadicFn::Sinh => Ok(sinh(z)),
         MonadicFn::Cosh => Ok(cosh(z)),
         MonadicFn::Tanh => tanh(z),
         MonadicFn::Asinh => Ok(asinh(z)),
         MonadicFn::Acosh => Ok(acosh(z)),
-        MonadicFn::Atanh => atanh(z),
+        MonadicFn::Atanh => Ok(atanh(z)),
         MonadicFn::Int
         | MonadicFn::Frac
         | MonadicFn::Round
@@ -1425,13 +1428,13 @@ mod tests {
             "tan" => tan(y),
             "asin" => Ok(asin(y)),
             "acos" => Ok(acos(y)),
-            "atan" => atan(y),
+            "atan" => Ok(atan(y)),
             "sinh" => Ok(sinh(y)),
             "cosh" => Ok(cosh(y)),
             "tanh" => tanh(y),
             "asinh" => Ok(asinh(y)),
             "acosh" => Ok(acosh(y)),
-            "atanh" => atanh(y),
+            "atanh" => Ok(atanh(y)),
             "div" => div(y, x),
             "pow" => power(y, x),
             other => panic!("no function {other}"),
@@ -1704,7 +1707,7 @@ mod tests {
             ((tanh, |x| Ok(sci::tanh(x))), "1"),
             ((|z| Ok(asinh(z)), |x| Ok(sci::asinh(x))), "1"),
             ((|z| Ok(acosh(z)), sci::acosh), "2"),
-            ((atanh, sci::atanh), "0.5"),
+            ((|z| Ok(atanh(z)), sci::atanh), "0.5"),
             ((|z| Ok(exp(z)), |x| Ok(sci::exp(x))), "-3.5"),
             ((|z| Ok(sqrt(z)), sci::sqrt), "2"),
         ];
@@ -1722,7 +1725,7 @@ mod tests {
             (tan, "1", "1.557407725"),
             (|z| Ok(asin(z)), "0.5", "0.5235987756"),
             (|z| Ok(acos(z)), "0.5", "1.047197551"),
-            (atan, "1", "0.7853981634"),
+            (|z| Ok(atan(z)), "1", "0.7853981634"),
         ];
         for (f, x, expected) in rad_table {
             assert_value(f(z(x, "0")), expected, "0");
@@ -1838,11 +1841,20 @@ mod tests {
         assert_eq!(div(Complex::ZERO, Complex::ZERO), bad);
         assert_eq!(ln(Complex::ZERO), bad);
         assert_eq!(log10(Complex::ZERO), bad);
-        // The poles of TAN⁻¹ and TANH⁻¹.
-        assert_eq!(atan(z("0", "1")), bad);
-        assert_eq!(atan(z("0", "-1")), bad);
-        assert_eq!(atanh(z("1", "0")), bad);
-        assert_eq!(atanh(z("-1", "0")), bad);
+    }
+
+    /// The original firmware clamps the infinite part and sets flag 9; the other part is 0.
+    #[test]
+    fn inverse_tangents_overflow_at_their_poles() {
+        for (w, re, im) in [
+            (atan(z("0", "1")), "0", "9.999999999e99"),
+            (atan(z("0", "-1")), "0", "-9.999999999e99"),
+            (atanh(z("1", "0")), "9.999999999e99", "0"),
+            (atanh(z("-1", "0")), "-9.999999999e99", "0"),
+        ] {
+            assert_eq!(w.value, z(re, im));
+            assert!(w.overflow);
+        }
         // Next to the poles the values are finite.
         assert_value(atanh(z("1.000000001", "0")), "10.70820651", "-1.570796327");
         assert_value(atan(z("0", "1.000000001")), "1.570796327", "10.70820651");
@@ -2017,12 +2029,8 @@ mod tests {
             // SINH⁻¹ z = −i SIN⁻¹(iz) and TANH⁻¹ z = −i TAN⁻¹(iz).
             let s = asin(i_times(w)).value;
             assert_eq!(asinh(w).value, Complex::new(s.im, -s.re));
-            if let Ok(t) = atan(i_times(w)) {
-                assert_eq!(
-                    atanh(w).unwrap().value,
-                    Complex::new(t.value.im, -t.value.re)
-                );
-            }
+            let t = atan(i_times(w)).value;
+            assert_eq!(atanh(w).value, Complex::new(t.im, -t.re));
             // LOG z = LN z / LN 10 to within rounding.
             let (l, ln10) = (ln(w).unwrap().value, ln(z("10", "0")).unwrap().value);
             let lg = log10(w).unwrap().value;

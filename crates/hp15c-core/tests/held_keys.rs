@@ -1,11 +1,8 @@
 //! Held keys: `Calculator::hold`, `release` and `hold_timeout`.
 //!
-//! Readings from an original HP-15C (hardware checks 84 to 86) and the Owner's Handbook.
-//! Inferred, not measured: the STO and RCL forms other than the USER-mode STO, two-digit
-//! rows and columns, the radix mark in the element text, the descriptor shown while a
-//! result-matrix operation is held, the `null` of that operation, the display after a
-//! `null` and its release (the digits keyed in, with entry going on), and SST ignoring
-//! the timeout.
+//! Readings from an original HP-15C (hardware checks 84 to 86) and the Owner's Handbook,
+//! and for the rest the original firmware run in a simulator. Inferred, not measured: the
+//! radix mark in the element text.
 
 mod common;
 
@@ -204,10 +201,39 @@ fn user_sto_timeout_shows_null_and_the_release_does_nothing() {
     c.hold_timeout();
     assert_eq!(c.display().text, "null");
     c.release();
-    assert_eq!(c.display().text, "7");
+    assert_eq!(c.display().text, "7.0000");
     assert_eq!(c.matrix(MatrixName::A).get(1, 1).unwrap().to_f64(), 0.0);
     c.press_keys("RCL 0 RCL 1").unwrap();
     assert_eq!((c.y().to_f64(), c.x().to_f64()), (1.0, 1.0));
+}
+
+/// `null` ends the number being keyed in: the next digit starts a new one over it, and
+/// `←` clears it whole.
+#[test]
+fn a_timeout_ends_the_number_being_keyed_in() {
+    for keys in ["RCL", "STO", "STO +", "RCL +"] {
+        let mut c = matrix_a_2x3();
+        c.press_keys("8 ENTER 4 . 5 EEX 2").unwrap();
+        c.press_keys(keys).unwrap();
+        c.hold(Key::Sqrt);
+        c.hold_timeout();
+        c.release();
+        assert_eq!(c.display().text, "450.0000", "{keys}");
+        let mut cleared = c.clone();
+        c.press_keys("3").unwrap();
+        assert_eq!(c.display().text, "3", "{keys}");
+        assert_eq!((c.y().to_f64(), c.z().to_f64()), (450.0, 8.0), "{keys}");
+        cleared.press_keys("BSP").unwrap();
+        assert_eq!(cleared.display().text, "0.0000", "{keys}");
+    }
+    // Without a number being keyed in, the stack lift stays off after ENTER.
+    let mut c = matrix_a_2x3();
+    c.press_keys("8 ENTER 4 ENTER RCL").unwrap();
+    c.hold(Key::Sqrt);
+    c.hold_timeout();
+    c.release();
+    c.press_keys("3").unwrap();
+    assert_eq!((c.x().to_f64(), c.y().to_f64()), (3.0, 4.0));
 }
 
 /// The firmware lights no annunciator while it shows `null`, with USER, RAD, GRAD or
@@ -230,7 +256,7 @@ fn null_shows_no_annunciator() {
     }
 }
 
-/// The other STO and RCL forms with a matrix letter, inferred from check 86. R0 = 2 and
+/// The other STO and RCL forms with a matrix letter wait like the one of check 86. R0 = 2 and
 /// R1 = 3 name the element A(2,3), which holds 4; X is 9.
 #[test]
 fn every_element_form_waits_for_the_release() {
@@ -244,6 +270,12 @@ fn every_element_form_waits_for_the_release() {
         ("RCL -", 4.0, 5.0),
         ("f RCL STO", 9.0, 9.0),
         ("f RCL RCL", 4.0, 4.0),
+        // x⇄, DSE and ISG of an element, and the row and column from Y and X.
+        ("f 4", 9.0, 4.0),
+        ("f 5", 3.0, 9.0),
+        ("f 6", 5.0, 9.0),
+        ("ENTER 2 ENTER 3 STO g", 9.0, 9.0),
+        ("ENTER 2 ENTER 3 RCL g", 4.0, 4.0),
     ];
     for (keys, element, x) in cases {
         let mut c = matrix_a_2x3();
@@ -273,7 +305,28 @@ fn every_element_form_waits_for_the_release() {
     }
 }
 
-/// The forms that are not an element of a matrix letter act at once.
+/// `(i)` with a descriptor in I names an element too, and a timeout cancels it.
+#[test]
+fn an_element_named_through_i_waits_for_the_release() {
+    for keys in ["STO", "RCL", "STO +", "f 4", "f 5"] {
+        let mut c = matrix_a_2x3();
+        c.press_keys("RCL CHS sqrt STO TAN 9").unwrap(); // I holds the descriptor of A
+        c.press_keys(keys).unwrap();
+        c.hold(Key::Cos);
+        assert_eq!(c.display().text, "A  1,1", "{keys}");
+        c.hold_timeout();
+        assert_eq!(c.display().text, "null", "{keys}");
+        c.release();
+        assert_eq!(c.x().to_f64(), 9.0, "{keys}");
+        assert_eq!(
+            c.matrix(MatrixName::A).get(1, 1).unwrap().to_f64(),
+            0.0,
+            "{keys}"
+        );
+    }
+}
+
+/// The forms that do not name a matrix element act at once.
 #[test]
 fn other_store_and_recall_forms_act_at_hold() {
     let mut c = matrix_a_2x3();
@@ -285,7 +338,7 @@ fn other_store_and_recall_forms_act_at_hold() {
     c.hold(Key::D5);
     assert_eq!(c.x().to_f64(), 9.0);
     c.release();
-    // STO g and RCL g with a matrix letter are not elements.
+    // RCL MATRIX recalls the descriptor.
     c.press_keys("RCL CHS").unwrap();
     c.hold(Key::Sqrt);
     assert_eq!(c.stack(StackRegister::X), Value::Matrix(MatrixName::A));
@@ -312,7 +365,7 @@ fn an_unresolvable_element_acts_at_once() {
     assert_eq!(c.display().text, " Error  3");
 }
 
-/// Two-digit rows and columns and the radix mark are inferred.
+/// The firmware shows two-digit rows and columns like this; the radix mark is inferred.
 #[test]
 fn the_element_text_aligns_the_row_and_swaps_the_radix_mark() {
     let mut c = Calculator::new();
@@ -360,6 +413,53 @@ fn a_result_matrix_operation_timeout_cancels_it() {
     c.release();
     assert_eq!(c.stack(StackRegister::X), Value::Matrix(MatrixName::B));
     assert_eq!(c.matrix(MatrixName::C).rows(), 0);
+}
+
+/// An operation on matrices whose sizes do not fit, or a division by zero, shows its error
+/// at once and has nothing to cancel. The firmware does this.
+#[test]
+fn a_result_matrix_operation_that_fails_shows_the_error_at_once() {
+    for (keys, key, error) in [
+        ("RCL CHS 10x", Key::Add, " Error 11"), // C has no elements yet
+        ("0", Key::Divide, " Error  0"),
+    ] {
+        let mut c = a_and_b_in_the_stack();
+        c.press_keys(keys).unwrap();
+        c.hold(key);
+        assert_eq!(c.display().text, error);
+        c.hold_timeout();
+        assert_eq!(c.display().text, error);
+        c.release();
+        assert_eq!(c.display().text, error);
+    }
+}
+
+/// Not enough memory for the result matrix is an error that waits for the release.
+#[test]
+fn a_result_matrix_that_does_not_fit_fails_on_the_release() {
+    let mut c = a_and_b_in_the_stack();
+    c.press_keys("5 5 f SIN COS RCL CHS sqrt 2").unwrap(); // R0 to R55
+    c.hold(Key::Multiply);
+    assert_eq!(c.display().text, "C     0  0");
+    c.release();
+    assert_eq!(c.display().text, " Error 10");
+}
+
+/// A 0 on the diagonal of an LU form is found only at the release, unlike a division by the
+/// number 0. The firmware does this.
+#[test]
+fn a_zero_on_the_diagonal_fails_on_the_release() {
+    let mut c = Calculator::new();
+    c.press_keys("2 ENTER f SIN sqrt f CHS 1 f RCL 4 STO sqrt 3 STO sqrt 2 STO sqrt 5 STO sqrt")
+        .unwrap();
+    c.press_keys("f RCL f EEX sqrt RCL CHS sqrt f CHS 9")
+        .unwrap();
+    c.press_keys("1 STO 0 STO 1 0 STO sqrt f EEX 10x RCL CHS sqrt")
+        .unwrap();
+    c.hold(Key::Reciprocal);
+    assert_eq!(c.display().text, "C     0  0");
+    c.release();
+    assert_eq!(c.display().text, " Error  0");
 }
 
 /// Every operation that stores into the result matrix waits; the others act at once.
@@ -443,17 +543,16 @@ fn press_while_held_releases_the_first_key() {
     assert_eq!(c.display().text, "5");
 }
 
-/// A failing deferred action shows its error at the release.
+/// An operation on an element that fails with the element's value shows its error at the
+/// release.
 #[test]
 fn an_error_in_the_deferred_operation_shows_at_the_release() {
-    let mut c = Calculator::new();
-    c.press_keys("2 ENTER 3 f SIN sqrt 2 ENTER 2 f SIN ex RCL CHS sqrt RCL CHS ex")
-        .unwrap();
-    // A is 2 x 3 and B is empty: the dimensions do not match for +.
-    c.hold(Key::Add);
-    assert_eq!(c.display().text, "A     2  3");
+    let mut c = matrix_a_2x3();
+    c.press_keys("0 STO /").unwrap();
+    c.hold(Key::Sqrt);
+    assert_eq!(c.display().text, "A  1,1");
     c.release();
-    assert_eq!(c.display().text, " Error 11");
+    assert_eq!(c.display().text, " Error  0");
 }
 
 /// A key that halts a running program does nothing more, and release has nothing to do.

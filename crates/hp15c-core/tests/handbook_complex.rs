@@ -940,7 +940,7 @@ fn last_x_holds_both_parts_after_a_function() {
 }
 
 /// An undefined point is Error 0 and changes nothing, LASTx included: 1/0, ÷ by 0, LN 0,
-/// LOG 0, 0⁰, and the poles of TAN⁻¹ (±i) and TANH⁻¹ (±1).
+/// LOG 0 and 0⁰.
 #[test]
 fn undefined_points_are_errors() {
     // X = 0 + 0i with 7 + 3i below it, so a drop would show.
@@ -951,22 +951,6 @@ fn undefined_points_are_errors() {
         let before = snapshot(&c);
         assert_display(&mut c, keys, " Error  0");
         assert_eq!(snapshot(&c), before, "after {keys}");
-    }
-    // TAN⁻¹(i) and TAN⁻¹(−i): g TAN.
-    for setup in ["0 ENTER 1 f TAN", "0 ENTER 1 CHS f TAN"] {
-        let mut c = Calculator::new();
-        c.press_keys(setup).unwrap();
-        let before = snapshot(&c);
-        assert_display(&mut c, "g TAN", " Error  0");
-        assert_eq!(snapshot(&c), before);
-    }
-    // TANH⁻¹(1) and TANH⁻¹(−1): g GTO TAN, with flag 8 set.
-    for setup in ["g 4 8 1", "g 4 8 1 CHS"] {
-        let mut c = Calculator::new();
-        c.press_keys(setup).unwrap();
-        let before = snapshot(&c);
-        assert_display(&mut c, "g GTO TAN", " Error  0");
-        assert_eq!(snapshot(&c), before);
     }
     // 0⁰ and 0 to a power with a negative real part; y⁰ = 1 for any other y.
     for setup in ["g 4 8 0 ENTER 0", "g 4 8 0 ENTER 1 CHS"] {
@@ -980,6 +964,23 @@ fn undefined_points_are_errors() {
     let mut c = Calculator::new();
     c.press_keys("g 4 8 0 ENTER 2").unwrap();
     assert_display(&mut c, "yx", "0.0000");
+}
+
+/// The poles of TAN⁻¹ (±i) and TANH⁻¹ (±1) overflow instead: the infinite part is clamped
+/// and flag 9 is set, in the original firmware.
+#[test]
+fn inverse_tangent_poles_overflow() {
+    for (keys, re, im) in [
+        ("0 ENTER 1 f TAN g TAN", "0.0000", "9.999999 99"),
+        ("0 ENTER 1 CHS f TAN g TAN", "0.0000", "-9.999999 99"),
+        ("g 4 8 1 g GTO TAN", "9.999999 99", "0.0000"),
+        ("g 4 8 1 CHS g GTO TAN", "-9.999999 99", "0.0000"),
+    ] {
+        let mut c = Calculator::new();
+        assert_display(&mut c, keys, re);
+        assert!(c.display().blinking, "{keys}");
+        assert_parts(&mut c, re, im);
+    }
 }
 
 /// Overflow in one component clamps it and sets flag 9.

@@ -168,7 +168,7 @@ impl Calculator {
             Annunciators {
                 user: self.parser.user_mode(),
                 f: prefix == Prefix::F || self.parser.awaiting_gold_argument(),
-                g: prefix == Prefix::G,
+                g: prefix == Prefix::G || self.parser.awaiting_blue_argument(),
                 rad: self.angle == AngleMode::Rad,
                 grad: self.angle == AngleMode::Grad,
                 complex: self.flags.complex(),

@@ -1024,9 +1024,9 @@ impl Op {
     /// `STO` and `RCL` forms of `MATRIX`, `DIM` and `RESULT`: a recalled descriptor lifts
     /// the stack like a recalled number (p. 175).
     ///
-    /// While a number is being keyed in, the digit-entry keys leave the flag unchanged
-    /// whatever this returns (Appendix B, footnote); [`Calculator`](crate::Calculator)
-    /// applies that rule.
+    /// There are two exceptions, which [`Calculator`](crate::Calculator) applies. While a
+    /// number is being keyed in, the digit-entry keys leave the flag unchanged whatever
+    /// this returns (Appendix B, footnote). `CHS` leaves it unchanged when X is 0.
     ///
     /// # Examples
     ///
@@ -1606,9 +1606,9 @@ pub enum Target {
     ///
     /// If I holds a number, the target depends on its sign. A number that is not negative
     /// gives the label whose index is the integer part of I (see [`Label`]), and it is
-    /// Error 4 above 24. A negative number gives a line instead: the program position
+    /// Error 4 above 24. A number of -1 or less gives a line instead: the program position
     /// goes to the line numbered by the integer part of |I|, which is Error 4 if the
-    /// program has fewer lines than that.
+    /// program has fewer lines than that. Between -1 and 0 the target is label 0.
     ///
     /// It is also Error 4 if the label is not in the program.
     Indirect,

@@ -62,9 +62,8 @@ use crate::op::{AngleMode, ArithOp, DyadicFn, MonadicFn};
 ///
 /// Returns [`Error::ImproperMath`] when `x` is outside the domain of `f`: a negative `x`
 /// for `Sqrt`, zero for `Reciprocal`, zero or a negative `x` for `Ln` and `Log10`,
-/// `|x| > 1` for `Asin` and `Acos`, `x < 1` for `Acosh`, `|x| ≥ 1` for `Atanh`, and a
-/// negative integer for `Factorial`. The other functions never fail. See the functions of
-/// [`sci`], [`conv`] and [`prob`].
+/// `|x| > 1` for `Asin`, `Acos` and `Atanh`, and `x < 1` for `Acosh`. The other functions
+/// never fail. See the functions of [`sci`], [`conv`] and [`prob`].
 ///
 /// # Examples
 ///
@@ -110,7 +109,7 @@ pub fn monadic(
         MonadicFn::Asinh => Ok(sci::asinh(x)),
         MonadicFn::Acosh => sci::acosh(x),
         MonadicFn::Atanh => sci::atanh(x),
-        MonadicFn::Factorial => prob::factorial(x),
+        MonadicFn::Factorial => Ok(prob::factorial(x)),
         MonadicFn::ToHms => Ok(conv::to_hms(x)),
         MonadicFn::ToHours => Ok(conv::to_hours(x)),
         MonadicFn::ToRad => Ok(conv::to_radians(x)),

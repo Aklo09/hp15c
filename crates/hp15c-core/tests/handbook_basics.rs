@@ -65,6 +65,27 @@ fn stack_lift_after_enter_clx_and_operations() {
 }
 
 #[test]
+fn chs_on_a_zero_keeps_lift_state() {
+    // From the original firmware. (keys, X and Y after them, with 8 in Y and 4 in X first)
+    for (keys, x, y) in [
+        ("g BSP CHS 3", 3.0, 8.0),
+        ("sqrt BSP CHS CHS 3", 3.0, 8.0),
+        ("g BSP f 7 2 CHS 3", 3.0, 8.0),
+        ("g BSP CHS RCL 0", 0.0, 8.0),
+        ("g BSP ENTER CHS 3", 3.0, 0.0),
+        // Something else in between turns the lift on.
+        ("g BSP STO 5 CHS 3", 3.0, 0.0),
+        // A nonzero X turns it on.
+        ("ENTER CHS 3", 3.0, -4.0),
+    ] {
+        let mut c = Calculator::new();
+        c.press_keys("8 ENTER 4").unwrap();
+        c.press_keys(keys).unwrap();
+        assert_eq!((c.x().to_f64(), c.y().to_f64()), (x, y), "{keys}");
+    }
+}
+
+#[test]
 fn neutral_operations_keep_lift_state() {
     // After ENTER (lift off), STO enables lift and FIX then leaves it on.
     let mut calc = Calculator::new();
@@ -198,11 +219,18 @@ fn rcl_arithmetic_leaves_last_x_alone() {
 
 #[test]
 fn backspace_cancels_a_pending_sto_and_f_gives_the_gold_key() {
+    // The ← cancels the STO and clears X, even with a number being keyed in, and the 1 is
+    // a fresh digit. From the original firmware.
     let mut calc = Calculator::new();
-    calc.press_keys("5 ENTER STO BSP 1").unwrap();
-    // The ← cancels the STO, and the 1 is keyed in as a fresh digit.
+    calc.press_keys("5 ENTER 6 7 STO BSP").unwrap();
+    assert_stack(&calc, [0.0, 5.0, 0.0, 0.0]);
+    calc.press_keys("1").unwrap();
     assert_eq!(reg(&calc, 1, false), 0.0);
     assert_stack(&calc, [1.0, 5.0, 0.0, 0.0]);
+    // In program mode it deletes the line, as ← does.
+    let mut calc = Calculator::new();
+    calc.press_keys("g R/S 1 2 3 GTO BSP").unwrap();
+    assert_eq!(calc.display().text, "002-     2");
     // (`STO SIN` cancels the STO the same way, and SIN is then a fresh key.) After the f
     // inside the STO the key is handled as if it followed that f (hardware checks 41, 65
     // and 71): `f 1` is →R.
@@ -493,6 +521,11 @@ fn prefix_annunciators() {
     assert!(!a.f && !a.g);
     // Executing a function clears the prefix.
     calc.press_keys("g ENTER").unwrap();
+    assert!(!calc.display().annunciators.g);
+    // STO g and RCL g light the g until the matrix is named, as in the original firmware.
+    calc.press_keys("RCL g").unwrap();
+    assert!(calc.display().annunciators.g);
+    calc.press_keys("BSP").unwrap();
     assert!(!calc.display().annunciators.g);
 }
 

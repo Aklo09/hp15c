@@ -38,7 +38,12 @@ impl Calculator {
         }
         let skip = self.apply(op)?;
         if self.entry.is_none() {
-            let effect = op.lift_effect();
+            let effect = match op {
+                // CHS on a zero does nothing at all, as while a zero is keyed in: after
+                // `CLx CHS` the next number still overwrites X. The firmware does this.
+                Op::Chs if self.stack.x_value() == Value::Number(Real::ZERO) => LiftEffect::Neutral,
+                _ => op.lift_effect(),
+            };
             let lift = match effect {
                 LiftEffect::Enable => true,
                 LiftEffect::Disable => false,

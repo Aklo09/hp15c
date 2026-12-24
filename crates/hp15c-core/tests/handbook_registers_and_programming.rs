@@ -1046,6 +1046,91 @@ fn pse_pauses() {
     assert_eq!(c.step(100), RunState::Stopped);
 }
 
+/// I between -1 and 0 is label 0, not line 000. From the original firmware.
+#[test]
+fn goto_indirect_with_a_negative_fraction_is_label_0() {
+    let mut c = with_program("7 R/S f SST 0 8 R/S");
+    c.press_keys(". 5 CHS STO TAN GTO TAN").unwrap();
+    assert_eq!(c.current_line(), 3);
+    let mut c = with_program("7 R/S");
+    c.press_keys(". 5 CHS STO TAN GTO TAN").unwrap();
+    assert_eq!(c.display().text, " Error  4");
+}
+
+/// SST on a digit in the last line leaves the number open for the keyboard, and the next
+/// SST starts a new one. From the original firmware.
+#[test]
+fn single_step_leaves_the_number_of_the_last_line_open() {
+    let mut c = with_program("5 6");
+    c.press_keys("8 ENTER SST SST").unwrap();
+    assert_eq!(c.display().text, "56");
+    c.press_keys("7").unwrap();
+    assert_stack(&c, [567.0, 8.0, 0.0, 0.0]);
+    let mut c = with_program("5 6");
+    c.press_keys("8 ENTER SST SST SST").unwrap();
+    assert_eq!(c.display().text, "5");
+    assert_stack(&c, [5.0, 56.0, 8.0, 0.0]);
+}
+
+/// The automatic RTN after the last line enables stack lift, as a RTN does. From the
+/// original firmware.
+#[test]
+fn running_past_the_end_enables_stack_lift() {
+    let mut c = with_program("5 ENTER");
+    c.press_keys("R/S").unwrap();
+    run_to_stop(&mut c);
+    c.press_keys("3").unwrap();
+    assert_stack(&c, [3.0, 5.0, 5.0, 0.0]);
+}
+
+/// A test on the last line that skips goes on at line 001. From the original firmware.
+#[test]
+fn a_skip_on_the_last_line_goes_to_line_001() {
+    let mut c = with_program("f SST 1 g 6 1");
+    c.press_keys("GTO 1 SST SST").unwrap();
+    assert_eq!(c.current_line(), 1);
+    c.press_keys("GSB 1").unwrap();
+    assert_eq!(c.step(1000), RunState::Running);
+}
+
+/// Stopped past the last line, the position is line 000 and the returns stay pending: the
+/// next SST or R/S takes them. From the original firmware.
+#[test]
+fn stopping_on_the_last_line_keeps_the_pending_return() {
+    // 001 GSB 1, 002 9, 003 R/S, 004 LBL 1, 005 5, 006 R/S.
+    let mut c = with_program("GSB 1 9 R/S f SST 1 5 R/S");
+    c.press_keys("R/S").unwrap();
+    run_to_stop(&mut c);
+    assert_eq!(c.current_line(), 0);
+    c.hold(Key::Sst);
+    assert_eq!(c.display().text, "002-     9");
+    c.release();
+    assert_eq!(c.display().text, "9");
+    // R/S does the same.
+    let mut c = with_program("GSB 1 9 R/S f SST 1 5 R/S");
+    c.press_keys("R/S").unwrap();
+    run_to_stop(&mut c);
+    c.press_keys("R/S").unwrap();
+    run_to_stop(&mut c);
+    assert_eq!(c.display().text, "9.0000");
+    assert_eq!(c.current_line(), 4);
+    // A SOLVE that waits for f(x) shows line 000 and takes X.
+    let mut c = with_program("f SST 1 3 - R/S");
+    c.press_keys("0 ENTER 4 f / 1").unwrap();
+    run_to_stop(&mut c);
+    assert_eq!(c.display().text, "-3.0000");
+    c.hold(Key::Sst);
+    assert_eq!(c.display().text, "000-");
+    c.release();
+    assert_eq!(c.display().text, "4.0000");
+    assert_eq!(c.current_line(), 1);
+    for _ in 0..3 {
+        c.press_keys("R/S").unwrap();
+        run_to_stop(&mut c);
+    }
+    assert_eq!(c.x().to_f64(), 3.0);
+}
+
 /// A program that runs off the end acts as RTN, also from a subroutine.
 #[test]
 fn automatic_return_at_end_of_memory() {

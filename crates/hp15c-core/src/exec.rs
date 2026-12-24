@@ -3,8 +3,13 @@
 //!
 //! The program position ([`Program::current`](crate::Program::current)) is the line that
 //! runs next, except that line 000 holds nothing and runs line 001. A line that runs
-//! without branching moves the position to the next line, and moving past the last line
-//! acts as `RTN`.
+//! without branching moves the position to the next line.
+//!
+//! Moving past the last line acts as `RTN` in a running program. When `SST` or `R/S`
+//! stops the program there, the position is line 000 and the returns stay pending. An
+//! `SST` or `R/S` from line 000 first acts as that `RTN`, so line 001 runs only if no
+//! return is pending. A line that skips the next one, on the last line, goes on at line
+//! 001. The original firmware does all of this.
 //!
 //! SOLVE and ∫ run the user's function through the same executor: each evaluation pushes a
 //! `Return::Solver` or `Return::Integrator` marker and branches to the label, and the
@@ -146,6 +151,21 @@ impl ReturnStack {
 
     fn pop(&mut self) -> Option<Return> {
         self.0.pop()
+    }
+
+    /// Returns the line that a `RTN` in a program of `len` lines goes to and how many
+    /// entries it takes, or `None` if there is no such line: nothing is pending, or f(x)
+    /// goes to a SOLVE or ∫.
+    fn next_line(&self, len: usize) -> Option<(usize, usize)> {
+        for (i, entry) in self.0.iter().rev().enumerate() {
+            match *entry {
+                Return::Line(line) if line <= len => return Some((line, i + 1)),
+                // A line past the end returns again.
+                Return::Line(_) => {}
+                Return::Solver | Return::Integrator => return None,
+            }
+        }
+        None
     }
 
     /// Drops the entries a SOLVE or ∫ added: everything from its `marker` up, and the
@@ -333,14 +353,14 @@ impl Calculator {
         if let Run::Paused { end_after } = self.execution.run {
             self.execution.run = Run::Running;
             if end_after {
-                self.return_or_stop();
+                self.run_past_end();
             }
         }
         for _ in 0..max_ops {
             if self.execution.run != Run::Running {
                 break;
             }
-            self.run_line();
+            self.run_line(false);
         }
         self.execution.run.state()
     }
@@ -419,25 +439,29 @@ impl Calculator {
     ///   ended first and the line continues it, as in a running program (hardware check
     ///   99). A number keyed in at the keyboard is ended first (Owner's Handbook,
     ///   appendix B).
+    /// - A number that the last line of the program keys in stays open too, but the next
+    ///   `SST` ends it.
     /// - A SOLVE or ∫ line starts the search and also runs the function's LBL line, so it
-    ///   stops at the line after the label (check 72). The ∫ case is *unverified*.
+    ///   stops at the line after the label (check 72).
+    /// - At line 000 it takes the pending return first, and runs the line that goes to. A
+    ///   SOLVE or ∫ that waits for f(x) takes X instead.
     fn single_step(&mut self, continue_entry: bool) -> Result<(), Error> {
-        let line = self.program.current().max(1);
+        let line = self.next_line().unwrap_or(0);
         let line_op = self.program.line(line);
         let keys_digits = line_op.is_some_and(|op| !op.terminates_entry() && op != Op::Backspace);
         if !(continue_entry && keys_digits && self.entry.is_some()) {
             self.execute(Op::SingleStep)?;
         }
         self.execution.run = Run::Running;
-        self.run_line();
+        self.run_line(true);
         if matches!(line_op, Some(Op::Solve(_) | Op::Integrate(_)))
             && self.execution.run == Run::Running
             && self.function_starts_here()
         {
-            self.run_line();
+            self.run_line(true);
         }
         if self.execution.run == (Run::Paused { end_after: true }) {
-            self.return_or_stop();
+            self.set_line(0);
         }
         let keeps_entry = keys_digits && self.entry.is_some();
         if self.execution.run != Run::Stopped {
@@ -447,7 +471,7 @@ impl Calculator {
             }
         }
         if let Some(entry) = &mut self.entry {
-            entry.set_from_program(keeps_entry);
+            entry.set_from_program(keeps_entry && self.program.current() == line + 1);
         }
         Ok(())
     }
@@ -472,8 +496,21 @@ impl Calculator {
     ///
     /// A SOLVE or ∫ in progress and its return markers stay, so R/S runs the failing line
     /// again and the iteration goes on (hardware checks 28b and 63).
-    fn run_line(&mut self) {
-        let line = self.program.current().max(1);
+    ///
+    /// `stepping` says that the program stops after this line, which matters past the last
+    /// one (see the module documentation).
+    fn run_line(&mut self, stepping: bool) {
+        let Some(line) = self.next_line() else {
+            self.return_or_stop();
+            return;
+        };
+        if self.program.current() == 0
+            && let Some((_, taken)) = self.execution.returns.next_line(self.program.len())
+        {
+            for _ in 0..taken {
+                self.execution.returns.pop();
+            }
+        }
         let Some(op) = self.program.line(line) else {
             self.return_or_stop();
             return;
@@ -484,6 +521,7 @@ impl Calculator {
                 self.error = Some(e);
                 self.stop();
             }
+            Ok(Flow::Next) if stepping && line >= self.program.len() => self.set_line(0),
             Ok(Flow::Next) => self.advance(line + 1),
             Ok(Flow::Skip) => self.advance(line + 2),
             Ok(Flow::Jump(to)) => self.set_line(to),
@@ -557,7 +595,9 @@ impl Calculator {
                 Value::Matrix(name) => Label::from(name),
                 Value::Number(i) => {
                     let index = self.index_magnitude()?;
-                    if i.is_negative() {
+                    // From -1 to 0 the integer part is 0, which has no sign: label 0. The
+                    // original firmware does this.
+                    if i.is_negative() && index != 0 {
                         return usize::try_from(index)
                             .ok()
                             .filter(|&line| line <= self.program.len())
@@ -575,18 +615,48 @@ impl Calculator {
             .ok_or(Error::ImproperLine)
     }
 
-    /// Moves to `line`; running past the last line acts as `RTN`.
+    /// Moves to `line`. One past the last line acts as `RTN`, and a line after that, which
+    /// a skip on the last line gives, is line 001.
     fn advance(&mut self, line: usize) {
-        if line > self.program.len() {
-            self.return_or_stop();
-        } else {
+        let len = self.program.len();
+        if line <= len {
             self.set_line(line);
+        } else if line == len + 1 {
+            self.run_past_end();
+        } else {
+            self.set_line(1);
         }
+    }
+
+    /// Acts as the `RTN` that a running program has after its last line.
+    fn run_past_end(&mut self) {
+        self.end_entry();
+        // As for a `RTN` in the program (see `Calculator::execute`).
+        self.stack.set_lift(true);
+        self.stack.set_clear_imaginary(true);
+        self.return_or_stop();
     }
 
     /// Moves to `line`, or to line 000 if there is no such line.
     fn advance_or_rewind(&mut self, line: usize) {
         self.set_line(if line > self.program.len() { 0 } else { line });
+    }
+
+    /// Returns the line that an `SST` or `R/S` runs next, or `None` if the position is line
+    /// 000 and a SOLVE or ∫ waits for f(x).
+    ///
+    /// From line 000 this is the line the pending returns lead to, or line 001 if there
+    /// are none.
+    pub(crate) fn next_line(&self) -> Option<usize> {
+        let returns = &self.execution.returns;
+        match self.program.current() {
+            0 => match returns.next_line(self.program.len()) {
+                Some((line, _)) => Some(line),
+                None if returns.0.iter().all(|r| matches!(r, Return::Line(_))) => Some(1),
+                None => None,
+            },
+            line => Some(line),
+        }
     }
 
     /// `RTN`: continues at the last pending return line, or stops at line 000 if there is

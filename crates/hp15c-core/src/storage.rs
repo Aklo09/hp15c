@@ -78,15 +78,30 @@ impl Calculator {
         self.stack.push(cols);
     }
 
-    /// The row or column number an element index register holds: the absolute value of
-    /// the integer part of the number, which is 0 when it is too large to be a position.
+    /// The row or column number `value` gives: the absolute value of its integer part, or
+    /// `usize::MAX` when that is too large to be a position.
     fn element_number(value: Value) -> Result<usize, Error> {
         let x = Real::try_from(value)?.trunc().abs();
-        Ok(x.to_i64().map_or(0, |n| usize::try_from(n).unwrap_or(0)))
+        Ok(x.to_i64()
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(usize::MAX))
     }
 
     /// Returns the element of `matrix` at `row` and `column`, counted from 1.
-    fn element(&self, matrix: MatrixName, row: usize, column: usize) -> Result<Place, Error> {
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`Error::ImproperRegister`] if the matrix has no such element and with
+    /// [`Error::ImproperMatrixOperation`] if `row` or `column` is a descriptor. If both
+    /// apply, a row or column of 0 or a column of 100 or more is `ImproperRegister`, and
+    /// any other number is `ImproperMatrixOperation`.
+    fn element(&self, matrix: MatrixName, row: Value, column: Value) -> Result<Place, Error> {
+        let (row, column) = (Self::element_number(row), Self::element_number(column));
+        // The order of these checks is that of the original firmware.
+        if row == Ok(0) || column.is_ok_and(|c| c == 0 || c >= 100) {
+            return Err(Error::ImproperRegister);
+        }
+        let (row, column) = (row?, column?);
         match self.matrices.get(matrix).get(row, column) {
             Some(_) => Ok(Place::Element {
                 matrix,
@@ -101,11 +116,10 @@ impl Calculator {
     ///
     /// # Errors
     ///
-    /// Fails with [`Error::ImproperMatrixOperation`] if R0 or R1 holds a descriptor and
-    /// with [`Error::ImproperRegister`] if the matrix has no such element.
+    /// Fails as [`Calculator::element`] does.
     fn element_by_registers(&self, matrix: MatrixName) -> Result<Place, Error> {
-        let row = Self::element_number(self.memory.read(Slot::Number(0))?)?;
-        let column = Self::element_number(self.memory.read(Slot::Number(1))?)?;
+        let row = self.memory.read(Slot::Number(0))?;
+        let column = self.memory.read(Slot::Number(1))?;
         self.element(matrix, row, column)
     }
 
@@ -129,9 +143,7 @@ impl Calculator {
                 Value::Number(_) => return self.resolve(RegArg::Indirect),
             },
         };
-        let row = Self::element_number(self.stack.y_value())?;
-        let column = Self::element_number(self.stack.x_value())?;
-        self.element(matrix, row, column)
+        self.element(matrix, self.stack.y_value(), self.stack.x_value())
     }
 
     /// The register or matrix element that `arg` names. For `(i)` with a number in I this

@@ -829,11 +829,13 @@ pub fn acosh(x: Real) -> Result<Arith, Error> {
 
 /// Returns the inverse hyperbolic tangent of `x`, rounded to 10 digits.
 ///
-/// Near ±1 the result keeps all its digits, because `1 − |x|` is formed exactly.
+/// Near ±1 the result keeps all its digits, because `1 − |x|` is formed exactly. At ±1
+/// itself the function is infinite: the result clamps to `±9.999999999E99` and sets
+/// `overflow`.
 ///
 /// # Errors
 ///
-/// Returns [`Error::ImproperMath`] if `|x| ≥ 1`.
+/// Returns [`Error::ImproperMath`] if `|x| > 1`.
 ///
 /// # Examples
 ///
@@ -843,12 +845,20 @@ pub fn acosh(x: Real) -> Result<Arith, Error> {
 ///
 /// let x: Real = "0.9999999999".parse()?;
 /// assert_eq!(atanh(x)?.value.to_string(), "1.185949906E1");
-/// assert_eq!(atanh(Real::ONE), Err(Error::ImproperMath));
+///
+/// let infinite = atanh(Real::ONE)?;
+/// assert!(infinite.overflow);
+/// assert_eq!(infinite.value, "9.999999999e99".parse()?);
+/// assert_eq!(atanh("1.5".parse()?), Err(Error::ImproperMath));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn atanh(x: Real) -> Result<Arith, Error> {
-    if x.abs() >= Real::ONE {
+    if x.abs() > Real::ONE {
         return Err(Error::ImproperMath);
+    }
+    if x.abs() == Real::ONE {
+        // The original firmware overflows here, with the sign of x.
+        return Ok(Real::from_wide(x.is_negative(), 1, 200));
     }
     let d = Real::ONE.minus(x.abs()).value;
     let magnitude = if d <= Real::HALF {
@@ -987,8 +997,17 @@ mod tests {
         assert_eq!(atan(n(1), AngleMode::Grad).value, n(50));
         assert_eq!(acos(n(2), AngleMode::Deg), Err(Error::ImproperMath));
         assert_eq!(acosh(r(false, 5, -1)), Err(Error::ImproperMath));
-        assert_eq!(atanh(n(1)), Err(Error::ImproperMath));
+        assert_eq!(atanh(n(2)), Err(Error::ImproperMath));
         assert_eq!(acosh(n(1)).unwrap().value, Real::ZERO);
+    }
+
+    #[test]
+    fn atanh_overflows_at_its_poles() {
+        for (x, expected) in [(n(1), Real::MAX), (-n(1), -Real::MAX)] {
+            let result = atanh(x).unwrap();
+            assert_eq!(result.value, expected);
+            assert!(result.overflow);
+        }
     }
 
     #[test]
