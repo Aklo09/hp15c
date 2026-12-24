@@ -128,7 +128,7 @@ impl Calculator {
         if let Some(e) = self.error {
             format!(" Error {:>2}", e.number())
         } else if self.run_state() == RunState::Running {
-            "running".to_string()
+            " running".to_string()
         } else if let Some(Held::Deferred { shows, cancel, .. }) = held {
             if cancel == Cancel::Cancelled {
                 "null".to_string()

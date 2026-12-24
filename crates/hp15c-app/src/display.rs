@@ -5,6 +5,8 @@ use eframe::egui::{
 };
 use hp15c_core::{Annunciators, Lcd};
 
+use crate::segments;
+
 /// Whether blinking digits are lit at `time` (seconds): they toggle every 0.25 s, so
 /// they blink at 2 Hz. Steady digits are always lit.
 pub fn digits_lit(blinking: bool, time: f64) -> bool {
@@ -25,7 +27,10 @@ pub fn annunciator_slots(a: &Annunciators) -> [(&'static str, bool); 6] {
     ]
 }
 
-const LCD_BACKGROUND: Color32 = Color32::from_rgb(160, 176, 150);
+/// The display while a program runs, whose letters have segments of their own.
+const RUNNING: &str = " running";
+
+const LCD_BACKGROUND: Color32 = Color32::from_rgb(200, 197, 173);
 const LCD_INK: Color32 = Color32::from_rgb(28, 34, 26);
 const CELL_SIZE: Vec2 = Vec2::new(28.0, 40.0);
 /// Space between the LCD's sides and the cells.
@@ -69,28 +74,12 @@ pub fn show(ui: &mut Ui, display: &Lcd, time: f64, scale: f32) {
             .request_repaint_after(std::time::Duration::from_millis(125));
     }
     if digits_lit(display.blinking, time) {
-        let digit_font = FontId::monospace(36.0 * scale);
-        let mark_font = FontId::monospace(24.0 * scale);
+        let raised = display.text == RUNNING;
         let origin = rect.min + Vec2::new(SIDE_MARGIN, TOP_MARGIN) * scale;
-        for (i, cell) in display.cells().iter().enumerate() {
+        for (i, cell) in display.cells().into_iter().enumerate() {
             let cell_rect =
                 Rect::from_min_size(origin + Vec2::new(cell_size.x * to_f32(i), 0.0), cell_size);
-            painter.text(
-                cell_rect.center(),
-                Align2::CENTER_CENTER,
-                cell.ch,
-                digit_font.clone(),
-                LCD_INK,
-            );
-            if let Some(mark) = cell.mark {
-                painter.text(
-                    cell_rect.right_bottom() + Vec2::new(0.0, -2.0 * scale),
-                    Align2::CENTER_BOTTOM,
-                    mark.char(),
-                    mark_font.clone(),
-                    LCD_INK,
-                );
-            }
+            painter.extend(segments::shapes(cell, raised, cell_rect, LCD_INK));
         }
     }
 
@@ -122,6 +111,14 @@ mod tests {
         assert!(!digits_lit(true, 0.3));
         assert!(digits_lit(true, 0.5));
         assert!(!digits_lit(true, 0.8));
+    }
+
+    #[test]
+    fn the_text_of_a_running_program_is_recognised() {
+        let mut calc = hp15c_core::Calculator::new();
+        calc.press_keys("g R/S f SST sqrt GTO sqrt g R/S GSB sqrt")
+            .unwrap();
+        assert_eq!(calc.display().text, RUNNING);
     }
 
     #[test]

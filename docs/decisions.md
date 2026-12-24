@@ -64,6 +64,9 @@ The LCD has a sign cell and 10 digit cells. A `.` or `,` shares the cell before 
 - **MEM** shows `dd uu pp-b` with the first three fields right-aligned in two cells: `19 46  0-0`, ` 1 64  0-0` (checks 11, 11b and 39).
 - **A matrix descriptor** has the letter in the first cell, the rows right-aligned in the next six and the columns in the last three: `A     2  3`. An LU form has two dashes after the letter: `A--   2  2`. B and D show as `b` and `d`.
 - **A program line** has four cells for the number and its dash, and the keycodes right-aligned in the other six. A field is two cells, or a blank cell with the point and a digit for `.n`. Three fields are joined by commas and two by a blank cell. A single digit in the second of two fields is not padded: `001-  44 1`, `001-  44 .3`, `001-42,21, .2` (checks 40, 66 and 70).
+- **`running`** starts in the second digit cell, as ` Error  0` does. The firmware puts it there.
+- **Segments:** the app draws the seven-segment characters itself, with the segments the firmware lights and the proportions of a photo of an HP-15C. The `r`, `u` and `n` of `running` are in the upper half of the cell, and those of `Error` and `null` in the lower half.
+- *Unverified:* the shape of the comma's tail, and the `u` of a program line (`001u 44 11`). The app draws that `u` in the lower half, from memory of the calculator, but the firmware lights the upper half.
 - **Annunciators:** HYP and an instruction that waits for its argument light nothing (check 10). A front end can read `Calculator::pending()` instead.
 - **Digit separators:** the calculator swaps `.` and `,` when ON/. is pressed (p. 61). Switching off is not modeled, so the swap is a method, `Calculator::swap_digit_separators`. It changes numbers and the keycodes of program lines, but not MEM, descriptors or program files (checks 5, 6, 6b and 40).
 

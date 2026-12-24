@@ -77,6 +77,7 @@ A running program takes its `Op`s from program memory instead of the parser, and
 | `src/app.rs` | the application: held keys, saved state and the window |
 | `src/layout.rs` | the size of the calculator and the place of the panel |
 | `src/display.rs`, `src/keyboard.rs`, `src/panel.rs` | the LCD, the keys and the side panel |
+| `src/segments.rs` | the seven-segment characters of the LCD |
 | `src/fonts.rs` | the font for the symbols on the labels |
 | `src/window_tests.rs` | tests that run the app without a window |
 | `index.html`, `Trunk.toml`, `web/` | the web page, its build, and the icon and manifest for a phone |

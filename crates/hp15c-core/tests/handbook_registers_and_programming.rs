@@ -699,13 +699,13 @@ fn program_a_falling_time() {
     assert_eq!(c.run_state(), RunState::Stopped);
     c.press_keys("f sqrt").unwrap();
     assert_eq!(c.run_state(), RunState::Running);
-    assert_eq!(c.display().text, "running");
+    assert_eq!(c.display().text, " running");
     assert_eq!(c.step(3), RunState::Running);
     run_to_stop(&mut c);
     assert_eq!(c.display().text, "7.8313");
     assert_eq!(c.current_line(), 0);
     // GSB A does the same.
-    assert_display(&mut c, "3 0 0 . 5 1 GSB sqrt", "running");
+    assert_display(&mut c, "3 0 0 . 5 1 GSB sqrt", " running");
     run_to_stop(&mut c);
     assert_eq!(c.display().text, "7.8313");
 }
@@ -743,13 +743,13 @@ fn can_program_runs_with_stops_and_pauses() {
     assert_eq!(c.run_state(), RunState::Running);
     assert_eq!(c.step(1000), RunState::Stopped);
     assert_eq!(c.display().text, "50.2655");
-    assert_display(&mut c, "1 0 . 5 R/S", "running");
+    assert_display(&mut c, "1 0 . 5 R/S", " running");
     assert_eq!(run_pauses(&mut c), ["527.7876"]);
     assert_eq!(c.display().text, "364.4247");
-    assert_display(&mut c, "4 . 5 R/S", "running");
+    assert_display(&mut c, "4 . 5 R/S", " running");
     assert_eq!(run_pauses(&mut c), Vec::<String>::new());
     assert_eq!(c.display().text, "63.6173");
-    assert_display(&mut c, "4 R/S", "running");
+    assert_display(&mut c, "4 R/S", " running");
     assert_eq!(run_pauses(&mut c), ["254.4690"]);
     assert_eq!(c.display().text, "240.3318");
     // The three sums: base areas in R1, volumes in R2, surface areas in R3.
@@ -1022,7 +1022,7 @@ fn key_halts_running_program() {
     assert!(!c.display().annunciators.f);
     assert_eq!(c.step(10), RunState::Stopped);
     assert_eq!(reg(&c, 0, false), before);
-    assert_ne!(c.display().text, "running");
+    assert_ne!(c.display().text, " running");
     // The key was not executed: the next key is not shifted.
     c.press_keys("1").unwrap();
     assert_eq!(c.display().text, "1");

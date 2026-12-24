@@ -299,7 +299,7 @@ impl Calculator {
     /// calc.press_keys("g R/S f SST sqrt 2 * g GSB g R/S")?;
     /// calc.press_keys("5 f sqrt")?; // f A
     /// assert_eq!(calc.run_state(), RunState::Running);
-    /// assert_eq!(calc.display().text, "running");
+    /// assert_eq!(calc.display().text, " running");
     /// let mut state = calc.step(2);
     /// while state != RunState::Stopped {
     ///     state = calc.step(100);

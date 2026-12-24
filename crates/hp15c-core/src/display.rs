@@ -1201,7 +1201,7 @@ mod tests {
         }
         // The sweep reached each kind of display.
         for expected in [
-            "running",
+            " running",
             "null",
             "A  1,1",
             "A--   2  2",

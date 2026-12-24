@@ -466,7 +466,7 @@ fn hold_stops_a_running_program() {
     assert_eq!(c.run_state(), RunState::Stopped);
     assert!(!c.is_held());
     c.release();
-    assert_ne!(c.display().text, "running");
+    assert_ne!(c.display().text, " running");
 }
 
 /// In program mode `hold` acts as `press` does.

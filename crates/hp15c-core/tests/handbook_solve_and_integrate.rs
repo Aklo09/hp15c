@@ -799,7 +799,7 @@ fn halted_solve_holds_its_registers() {
     let free = c.memory_status().uncommitted_registers;
     c.press_keys("0 ENTER 1 0 f / 0").unwrap();
     assert_eq!(c.run_state(), RunState::Running);
-    assert_eq!(c.display().text, "running");
+    assert_eq!(c.display().text, " running");
     // Any key halts the function at the current line.
     c.step(3);
     c.press_keys("ON").unwrap();
