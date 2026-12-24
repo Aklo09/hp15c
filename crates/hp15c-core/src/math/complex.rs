@@ -467,7 +467,7 @@ pub fn abs(z: Complex) -> Arith {
     if z.is_real() {
         return Arith::exact(z.re.abs());
     }
-    sci::rounded(z.re.to_f64().hypot(z.im.to_f64()))
+    conv::distance(z.re, z.im)
 }
 
 /// Returns `1 / z`, which is `x/|z|² − i·y/|z|²` for `z = x + iy`.
@@ -1805,6 +1805,28 @@ mod tests {
                 Err(Error::ImproperMath),
                 "{exponent:?}"
             );
+        }
+    }
+
+    /// Results that lie exactly between two 10-digit numbers: a quotient rounds away from
+    /// zero and an absolute value down. The original firmware gives these.
+    #[test]
+    fn exact_ties_round_as_in_the_firmware() {
+        for (dividend, half) in [
+            ("2.000000001e10", "1.000000001e10"),
+            ("2.000000003e10", "1.000000002e10"),
+        ] {
+            assert_value(
+                div(z(dividend, "0"), z("1", "1")),
+                half,
+                &format!("-{half}"),
+            );
+        }
+        for (re, im, expected) in [
+            ("8000000004", "6000000003", "1e10"),
+            ("8000000012", "6000000009", "1.000000001e10"),
+        ] {
+            assert_value(abs(z(re, im)).map(Complex::real), expected, "0");
         }
     }
 

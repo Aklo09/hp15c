@@ -14,7 +14,7 @@ This lists where the emulator is known to differ from the calculator, or where n
   | cos 1.570796327 in RAD | −2.051033808E−10 | −2.05E−10 |
   | tan 1.570796326 in RAD | 1.258025227E9 | 1.257861635E9 |
 
-- **An exact tie in a function computed in `f64`** can round the wrong way: 5 ENTER 15 yˣ gives 3.051757812E10 instead of 3.051757813E10 ([issue 52](https://github.com/Aklo09/hp15c/issues/52)).
+- **yˣ when the exact result lies between two 10-digit numbers** can differ by one in the last digit: 65⁶ gives 7.541889062E10 and the firmware 7.541889063E10. 5¹⁵ gives 3.051757812E10 in both.
 - **RAD trigonometry from 10⁸ up** uses plain `f64`, so the last digits can be wrong.
 - **∫** agrees with the firmware digit for digit in about 98.5% of random integrals, and in all sixteen measured ones (check 113). In the rest the last digits differ, or it stops one iteration earlier or later.
 - **SOLVE** searches exactly as the firmware does when the function values are the same. A function that uses one of the results above can lead it along another path.

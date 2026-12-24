@@ -64,7 +64,7 @@ A running program takes its `Op`s from program memory instead of the parser, and
 | File in `src/math/` | Contents |
 |---|---|
 | `sci.rs`, `angle.rs`, `conv.rs`, `prob.rs`, `stats.rs`, `complex.rs` | the calculator's functions |
-| `wide.rs` | the 13-digit arithmetic inside matrices, SOLVE and ∫ |
+| `wide.rs` | the 13-digit arithmetic inside matrices, SOLVE, ∫ and the radius of →P |
 | `linalg.rs` | matrix arithmetic |
 | `solve.rs`, `integrate.rs` | the search of SOLVE and the method of ∫ |
 | `accumulator.rs` | an exact sum, for tests only |

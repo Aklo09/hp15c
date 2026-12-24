@@ -314,7 +314,10 @@ pub fn power(y: Real, x: Real) -> Result<Arith, Error> {
         base.to_f64().powf(xf)
     };
     let negative = y.is_negative() && is_odd_integer(x);
-    Real::from_f64(if negative { -magnitude } else { magnitude })
+    // The firmware rounds an exact tie either way, as its own logarithm happens to err. Ties
+    // to even agree with it more often than ties away from zero: for 5^15, 55^6 and most
+    // squares, though not for 65^6.
+    Real::from_f64_ties_even(if negative { -magnitude } else { magnitude })
 }
 
 /// Returns `x` percent of `y`, which is `y × x / 100`, rounded once to 10 digits.
@@ -926,6 +929,23 @@ mod tests {
     fn radians_are_not_special() {
         let s = sin(PI, AngleMode::Rad).value;
         assert_eq!(s.to_string(), "-4.102067615E-10");
+    }
+
+    /// Powers that lie exactly between two 10-digit numbers, with what the original firmware
+    /// gives. It gives 7541889063 for 65^6, which is the one of these that differs.
+    #[test]
+    fn powers_that_are_exact_ties() {
+        for (y, x, digits) in [
+            (5_u32, 15_u32, "3051757812"),
+            (55, 6, "2768064062"),
+            (105, 5, "1276281562"),
+            (125, 5, "3051757812"),
+            (145, 5, "6409734062"),
+            (65, 6, "7541889062"),
+        ] {
+            let power = power(Real::from(y), Real::from(x)).unwrap().value;
+            assert_eq!(power.digits(), digits, "{y}^{x}");
+        }
     }
 
     #[test]

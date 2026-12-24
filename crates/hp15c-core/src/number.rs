@@ -509,6 +509,10 @@ impl Real {
 
     /// Converts a binary floating-point number, rounding it to 10 significant digits.
     ///
+    /// It rounds the shortest decimal number that reads back as `x`, the one that `{x}`
+    /// prints, with ties going away from zero. So the result is the same as from parsing
+    /// that text.
+    ///
     /// An infinity or a magnitude that is too large gives `±9.999999999E99` with
     /// [`Arith::overflow`] set. A magnitude below `1E-99` gives zero, and so does `-0.0`.
     ///
@@ -523,29 +527,40 @@ impl Real {
     ///
     /// // The binary sum is 0.30000000000000004.
     /// assert_eq!(Real::from_f64(0.1 + 0.2)?.value, Real::from_scaled(3, -1));
+    /// // A tie: the 11th digit is a 5 and nothing follows it.
+    /// assert_eq!(Real::from_f64(1_000_000_000.5)?.value.to_string(), "1.000000001E9");
     /// assert!(Real::from_f64(f64::INFINITY)?.overflow);
     /// assert_eq!(Real::from_f64(f64::NAN), Err(Error::ImproperMath));
     /// # Ok::<(), Error>(())
     /// ```
     pub fn from_f64(x: f64) -> Result<Arith, Error> {
+        Real::from_f64_text(x, &format!("{:e}", x.abs()))
+    }
+
+    /// Converts `x` as [`Real::from_f64`] does, but rounds an exact tie to an even 10th
+    /// digit.
+    pub(crate) fn from_f64_ties_even(x: f64) -> Result<Arith, Error> {
+        Real::from_f64_text(x, &format!("{:.9e}", x.abs()))
+    }
+
+    /// Converts `x`, whose magnitude `text` gives in the form `d.ddde±n`, rounding the text
+    /// half away from zero.
+    fn from_f64_text(x: f64, text: &str) -> Result<Arith, Error> {
         if x.is_nan() {
             return Err(Error::ImproperMath);
-        }
-        if x == 0.0 {
-            return Ok(Arith::exact(Real::ZERO));
         }
         let negative = x.is_sign_negative();
         if x.is_infinite() {
             return Ok(normalize(negative, 1, i32::MAX));
         }
-        let text = format!("{:.9e}", x.abs());
         let (digits, exp) = text.split_once('e').ok_or(Error::ImproperMath)?;
-        let mag: u128 = digits
-            .replace('.', "")
+        let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+        let mag: u128 = format!("{whole}{fraction}")
             .parse()
             .map_err(|_| Error::ImproperMath)?;
         let exp: i32 = exp.parse().map_err(|_| Error::ImproperMath)?;
-        Ok(normalize(negative, mag, exp - 9))
+        let decimals = i32::try_from(fraction.len()).map_err(|_| Error::ImproperMath)?;
+        Ok(normalize(negative, mag, exp - decimals))
     }
 
     /// Returns the `f64` nearest to this number.
@@ -1316,6 +1331,29 @@ mod tests {
         assert_eq!(Real::from_f64(-0.0).unwrap().value, Real::ZERO);
         assert_eq!(Real::from_f64(f64::NAN), Err(Error::ImproperMath));
         assert_eq!(Real::from_f64(1e-120).unwrap().value, Real::ZERO);
+    }
+
+    /// A tie rounds as in the arithmetic and in parsing, whether or not its binary form is
+    /// exact: `0.10000000005` is not.
+    #[test]
+    fn f64_ties_go_away_from_zero() {
+        for text in [
+            "1000000000.5",
+            "-1000000000.5",
+            "30517578125",
+            "0.10000000005",
+            "0.10000000015",
+            "1.2345678905e-20",
+            "9999999999.5",
+        ] {
+            let x: f64 = text.parse().unwrap();
+            let parsed: Real = text.parse().unwrap();
+            assert_eq!(Real::from_f64(x).unwrap().value, parsed, "{text}");
+        }
+        assert_eq!(
+            Real::from_f64_ties_even(1_000_000_000.5).unwrap().value,
+            Real::from(1_000_000_000_u32)
+        );
     }
 
     #[test]

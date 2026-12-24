@@ -20,7 +20,10 @@ The emulator reimplements the calculator's behavior and contains no HP code. Its
   - RAD trigonometry reduces by π/2 held to 29 decimals, for |x| from 1 up to 10⁸.
   - SIN⁻¹ and COS⁻¹ near ±1, COSH⁻¹ near 1 and TANH⁻¹ near ±1 use the exact distance from 1.
   - x! takes Γ(x + 1) from x itself, because x + 1 can need 11 digits.
-- **13-digit arithmetic:** matrices, SOLVE and ∫ compute as the firmware does, with 13 digits cut toward zero inside a routine and 10 rounded digits in a register. The type is `Wide` in `math/wide.rs`.
+- **13-digit arithmetic:** matrices, SOLVE, ∫, the radius of →P and the absolute value of a complex number compute as the firmware does, with 13 digits cut toward zero inside a routine and 10 rounded digits in a register. The type is `Wide` in `math/wide.rs`.
+- **Exact ties,** results that lie exactly between two 10-digit numbers, round away from zero, as in the firmware's + − × ÷ and complex ÷. Some functions differ:
+  - The radius of →P and the complex absolute value round down, because the 13-digit arithmetic cuts the digits that make the tie. →R rounds down too, such as half of an odd radius at 30° or 60°.
+  - yˣ rounds to an even last digit. The firmware goes either way, as its own logarithm happens to err. This rule agrees with it in 60% of 364 ties tried, and rounding away from zero in 41%.
 
 ## Digit entry
 

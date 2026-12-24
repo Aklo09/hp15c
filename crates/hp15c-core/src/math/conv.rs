@@ -25,6 +25,7 @@
 //! ```
 
 use super::sci::{from_radians, rounded, sin_cos};
+use super::wide::Wide;
 use crate::invariant::Invariant;
 use crate::number::{Arith, Real};
 use crate::op::AngleMode;
@@ -34,6 +35,15 @@ use crate::op::AngleMode;
 /// A number of smaller magnitude, which has more decimals, goes through `scaled`, a `Real`
 /// multiplication and a division.
 const EXACT_DECIMALS: i32 = 20;
+
+/// Returns the distance of the point `(x, y)` from the origin, as the firmware computes it.
+///
+/// The squares and their sum are cut to 13 digits, so a distance that is an exact tie at
+/// the 10th digit rounds down: (6000000003, 8000000004) gives 1E10 and not 1.000000001E10.
+pub(crate) fn distance(x: Real, y: Real) -> Arith {
+    let square = |v: Real| Wide::from(v).mul13(Wide::from(v));
+    square(x).add13(square(y)).sqrt10()
+}
 
 /// Returns the polar form `(r, θ)` of the point `(x, y)`, with θ in `mode` units.
 ///
@@ -59,7 +69,7 @@ const EXACT_DECIMALS: i32 = 20;
 /// ```
 pub fn to_polar(x: Real, y: Real, mode: AngleMode) -> Arith<(Real, Real)> {
     let (xf, yf) = (x.to_f64(), y.to_f64());
-    let r = rounded(xf.hypot(yf));
+    let r = distance(x, y);
     let theta = from_radians(yf.atan2(xf), mode);
     r.zip(theta)
 }
@@ -263,6 +273,24 @@ pub fn to_degrees(x: Real) -> Arith {
 mod tests {
     use super::*;
     use crate::test_util::r;
+
+    /// A radius exactly between two 10-digit numbers rounds down. The original firmware
+    /// gives these.
+    #[test]
+    fn a_radius_that_is_a_tie_rounds_down() {
+        for (y, x, radius) in [
+            (8_000_000_004, 6_000_000_003, 1_000_000_000),
+            (8_000_000_012, 6_000_000_009, 1_000_000_001),
+        ] {
+            let polar = to_polar(r(false, x, 0), r(false, y, 0), AngleMode::Deg).value;
+            assert_eq!(polar.0, Real::from_scaled(radius, 1));
+        }
+        // The cut to 13 digits does not change an exact radius.
+        for x in [r(false, 9_999_999_999, 0), r(true, 1, -99), r(false, 7, 98)] {
+            let polar = to_polar(x, Real::ZERO, AngleMode::Deg).value;
+            assert_eq!(polar.0, x.abs());
+        }
+    }
 
     #[test]
     fn hours_to_hms_and_back() {

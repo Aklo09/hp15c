@@ -1,6 +1,6 @@
 //! The firmware's 13-digit internal number, shared by the matrix arithmetic
-//! ([`linalg`](super::linalg)), ∫ ([`integrate`](super::integrate)) and SOLVE
-//! ([`solve`](super::solve)).
+//! ([`linalg`](super::linalg)), ∫ ([`integrate`](super::integrate)), SOLVE
+//! ([`solve`](super::solve)) and the radius of →P ([`conv`](super::conv)).
 //!
 //! A [`Wide`] is `mantissa × 10^exp10`. The calculator computes with 13 digits, cut
 //! toward zero, and stores 10 digits, rounded half away from zero (called "half up" for
